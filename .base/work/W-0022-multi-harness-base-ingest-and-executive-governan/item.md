@@ -1,8 +1,8 @@
 ---
 id: W-0022
 title: Multi-harness base ingest and executive governance scorecard
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-11-28
 tags:
 - ingest

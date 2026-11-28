@@ -1,8 +1,8 @@
 ---
 id: W-0021
 title: Add Cursor native adapter, refresh adapter verification, and add prebuilt install docs
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-11-28
 tags:
 - adapters

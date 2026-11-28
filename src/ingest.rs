@@ -361,7 +361,9 @@ pub fn ingest(path: &Path) -> Result<Ingestion> {
         }
     };
 
-    let clusters = cluster_definitions(&definitions);
+    let generated_paths = read_base_generated_paths(&project_root);
+    let clusters = cluster_definitions(&definitions, &generated_paths);
+    let definitions = deduplicate_base_generated(definitions, &generated_paths);
     let scan_claude_content = has_plugin || direct_claude || project_root.join(".claude").is_dir();
     let (content, files_scanned) = if scan_claude_content {
         classify_content(&claude_dir, &project_root)
@@ -1333,13 +1335,100 @@ fn read_mcp(
 
 // --- capability clustering -------------------------------------------------
 
+fn read_base_generated_paths(project_root: &Path) -> BTreeSet<String> {
+    let manifest_path = project_root.join(".base").join("base.toml");
+    let Ok(raw) = fs::read_to_string(&manifest_path) else {
+        return BTreeSet::new();
+    };
+    let Ok(doc) = toml::from_str::<toml::Value>(&raw) else {
+        return BTreeSet::new();
+    };
+    let Some(table) = doc.get("generated").and_then(toml::Value::as_table) else {
+        return BTreeSet::new();
+    };
+    table.keys().map(|k| k.replace('\\', "/")).collect()
+}
+
+fn is_generated_source(source: &str, generated_paths: &BTreeSet<String>) -> bool {
+    if generated_paths.is_empty() {
+        return false;
+    }
+    let normalized = source.replace('\\', "/");
+    let base_path = normalized.split('#').next().unwrap_or(&normalized);
+    generated_paths.contains(base_path)
+}
+
+fn fidelity_rank(fidelity: Fidelity) -> u8 {
+    match fidelity {
+        Fidelity::Native => 3,
+        Fidelity::Partial => 2,
+        Fidelity::Manual => 1,
+        Fidelity::OutOfCanon => 0,
+    }
+}
+
+fn canon_kind_key(kind: Option<CanonKind>) -> u8 {
+    match kind {
+        Some(CanonKind::PackManifest) => 1,
+        Some(CanonKind::Agent) => 2,
+        Some(CanonKind::Skill) => 3,
+        Some(CanonKind::Pipeline) => 4,
+        Some(CanonKind::Policy) => 5,
+        Some(CanonKind::Rule) => 6,
+        Some(CanonKind::Gate) => 7,
+        None => 0,
+    }
+}
+
+/// Collapses multi-target projections tracked in `.base/base.toml`'s `[generated]`
+/// manifest so Base-managed repos are scored once per canonical capability rather than
+/// multiplied across `.claude/`, `.codex/`, `.github/`, and `.cursor/`.
+fn deduplicate_base_generated(
+    definitions: Vec<Artifact>,
+    generated_paths: &BTreeSet<String>,
+) -> Vec<Artifact> {
+    if generated_paths.is_empty() {
+        return definitions;
+    }
+    let mut kept = Vec::new();
+    let mut seen_generated: BTreeMap<(u8, String), (usize, u8)> = BTreeMap::new();
+    for mut def in definitions {
+        if !is_generated_source(&def.source, generated_paths) {
+            kept.push(def);
+            continue;
+        }
+        let rank = fidelity_rank(def.fidelity);
+        def.claude_only_fields.clear();
+        if def.fidelity != Fidelity::OutOfCanon {
+            def.fidelity = Fidelity::Native;
+        }
+        let key = (canon_kind_key(def.target), def.name.clone());
+        if let Some(&(idx, best_rank)) = seen_generated.get(&key) {
+            if rank > best_rank {
+                kept[idx] = def;
+                seen_generated.insert(key, (idx, rank));
+            }
+        } else {
+            let idx = kept.len();
+            seen_generated.insert(key, (idx, rank));
+            kept.push(def);
+        }
+    }
+    kept
+}
+
 /// Group near-duplicate definitions so over-fragmentation is visible. Clusters by
 /// shared name affix and by near-identical tool sets. Signals only — the redesign
 /// decides what to consolidate.
-fn cluster_definitions(definitions: &[Artifact]) -> Vec<Cluster> {
+fn cluster_definitions(
+    definitions: &[Artifact],
+    generated_paths: &BTreeSet<String>,
+) -> Vec<Cluster> {
     let agents: Vec<&Artifact> = definitions
         .iter()
-        .filter(|d| d.target == Some(CanonKind::Agent))
+        .filter(|d| {
+            d.target == Some(CanonKind::Agent) && !is_generated_source(&d.source, generated_paths)
+        })
         .collect();
     let mut clusters = Vec::new();
 
@@ -1991,5 +2080,90 @@ mod tests {
         assert!(ing.content.is_empty());
         assert!(ing.scorecard.overall > 0);
         assert!(!ing.scorecard.findings.is_empty());
+    }
+
+    #[test]
+    fn base_managed_repo_scores_grade_a_without_cross_target_sprawl() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            &root.join(".base/base.toml"),
+            r#"version = 2
+targets = ["claude", "codex", "copilot", "cursor"]
+
+[generated]
+"CLAUDE.md" = "h1"
+"AGENTS.md" = "h2"
+".cursor/rules/base.mdc" = "h3"
+".claude/agents/delivery-analyst.md" = "h4"
+".codex/agents/delivery-analyst.toml" = "h5"
+".github/agents/delivery-analyst.agent.md" = "h6"
+".cursor/agents/delivery-analyst.md" = "h7"
+".claude/agents/delivery-implementer.md" = "h8"
+".codex/agents/delivery-implementer.toml" = "h9"
+".github/agents/delivery-implementer.agent.md" = "h10"
+".cursor/agents/delivery-implementer.md" = "h11"
+".claude/agents/delivery-auditor.md" = "h12"
+".codex/agents/delivery-auditor.toml" = "h13"
+".github/agents/delivery-auditor.agent.md" = "h14"
+".cursor/agents/delivery-auditor.md" = "h15"
+".claude/skills/fix/SKILL.md" = "h16"
+".agents/skills/fix/SKILL.md" = "h17"
+".cursor/skills/fix/SKILL.md" = "h18"
+".claude/settings.json" = "h19"
+".cursor/hooks.json" = "h20"
+"#,
+        );
+        write(&root.join("CLAUDE.md"), "# CLAUDE\nRules.\n");
+        write(&root.join("AGENTS.md"), "# AGENTS\nRules.\n");
+        write(
+            &root.join(".cursor/rules/base.mdc"),
+            "---\ndescription: Base rules\nalwaysApply: true\n---\n\nRules.\n",
+        );
+        for name in [
+            "delivery-analyst",
+            "delivery-implementer",
+            "delivery-auditor",
+        ] {
+            let md = format!(
+                "---\nname: {name}\ndescription: {name} agent\ntools: Read, Edit, Bash\nmodel: sonnet\n---\n\nRun.\n"
+            );
+            write(&root.join(format!(".claude/agents/{name}.md")), &md);
+            write(
+                &root.join(format!(".codex/agents/{name}.toml")),
+                &format!("name = \"{name}\"\ndescription = \"{name} agent\"\n"),
+            );
+            write(
+                &root.join(format!(".github/agents/{name}.agent.md")),
+                &format!(
+                    "---\nname: {name}\ndescription: {name} agent\ntools: [read, edit]\n---\n\nRun.\n"
+                ),
+            );
+            write(&root.join(format!(".cursor/agents/{name}.md")), &md);
+        }
+        let skill = "---\nname: fix\ndescription: Fix pipeline\n---\n\n1. Diagnose\n2. Fix\n";
+        write(&root.join(".claude/skills/fix/SKILL.md"), skill);
+        write(&root.join(".agents/skills/fix/SKILL.md"), skill);
+        write(&root.join(".cursor/skills/fix/SKILL.md"), skill);
+        write(
+            &root.join(".claude/settings.json"),
+            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"base __hook pre-tool"}]}]}}"#,
+        );
+        write(
+            &root.join(".cursor/hooks.json"),
+            r#"{"version":1,"hooks":{"beforeShellExecution":[{"command":"base __hook pre-tool"}]}}"#,
+        );
+
+        let ing = ingest(root).unwrap();
+        assert!(
+            ing.clusters.is_empty(),
+            "unexpected clusters: {:?}",
+            ing.clusters
+        );
+        assert_eq!(ing.summary.agents, 3);
+        assert_eq!(ing.scorecard.grade, "A");
+        assert_eq!(ing.scorecard.sprawl, 100);
+        assert_eq!(ing.scorecard.portability, 100);
+        assert_eq!(ing.scorecard.governance, 100);
     }
 }

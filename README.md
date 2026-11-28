@@ -39,7 +39,7 @@ or Cargo:
 cargo binstall base-cli
 
 # Option B: Linux / macOS prebuilt binary (extract into ~/.local/bin)
-curl -fsSL https://github.com/smithdak/base/releases/download/v0.3.0/base-v0.3.0-$(uname -m | sed 's/arm64/aarch64/')-$(uname -s | sed 's/Darwin/apple-darwin/;s/Linux/unknown-linux-gnu/').tar.gz | tar -xz -C ~/.local/bin base
+curl -fsSL https://github.com/smithdak/base/releases/download/v0.3.1/base-v0.3.1-$(uname -m | sed 's/arm64/aarch64/')-$(uname -s | sed 's/Darwin/apple-darwin/;s/Linux/unknown-linux-gnu/').tar.gz | tar -xz -C ~/.local/bin base
 
 # Option C: Build from source (requires Rust 1.93, pinned in rust-toolchain.toml)
 cargo install --path .
@@ -48,7 +48,7 @@ cargo install --path .
 ```powershell
 # Windows (PowerShell) prebuilt binary into %USERPROFILE%\.local\bin
 $dir = "$env:USERPROFILE\.local\bin"; New-Item -ItemType Directory -Force $dir | Out-Null
-Invoke-WebRequest "https://github.com/smithdak/base/releases/download/v0.3.0/base-v0.3.0-x86_64-pc-windows-msvc.zip" -OutFile "$env:TEMP\base.zip"
+Invoke-WebRequest "https://github.com/smithdak/base/releases/download/v0.3.1/base-v0.3.1-x86_64-pc-windows-msvc.zip" -OutFile "$env:TEMP\base.zip"
 Expand-Archive "$env:TEMP\base.zip" "$env:TEMP\base-dist" -Force; Move-Item "$env:TEMP\base-dist\base.exe" "$dir\base.exe" -Force
 ```
 

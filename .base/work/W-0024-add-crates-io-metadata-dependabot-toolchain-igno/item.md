@@ -1,8 +1,8 @@
 ---
 id: W-0024
 title: Add crates.io metadata, Dependabot toolchain ignore, and reference packs showcase
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-11-28
 tags:
 - release
