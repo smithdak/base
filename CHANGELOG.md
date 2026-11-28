@@ -7,13 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed
-
-- `base canon new --pack <id>` no longer requires running inside an initialized Base project or Git
-  repository when scaffolding into the global pack library.
+## [0.3.0] - 2026-11-28
 
 ### Added
 
+- Direct pack adoption and upgrade from local directories and Git repositories via
+  `base adopt <pack> --from <PATH|GIT_URL> [--ref <REF>]` with pre-adoption canonical validation
+  (`D-032`).
 - Zero-setup multi-harness `base ingest` discovering Claude Code, Cursor, Codex, and GitHub Copilot
   surfaces with a deterministic Governance & Sprawl `Scorecard` and `--report <path>` standalone
   HTML / Markdown executive scorecard export (`D-031`).
@@ -29,6 +29,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   macOS (Apple Silicon and Intel), and Windows.
 - Dependabot configuration (`cargo` and `github-actions`), `SECURITY.md`, `CHANGELOG.md`, and
   `*.local.json` ignore rule.
+
+### Fixed
+
+- `base canon new --pack <id>` no longer requires running inside an initialized Base project or Git
+  repository when scaffolding into the global pack library.
 
 ## [0.2.0] - 2026-08-27
 
