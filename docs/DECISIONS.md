@@ -535,3 +535,20 @@ to. Newest entries at the bottom.
   Add `--report <PATH>` to emit either Markdown or a self-contained HTML executive scorecard.
 - **Commits us to:** keeping `base ingest` read-only with deterministic scoring grounded strictly in
   observed files and clusters, never guessing unverified runtime behavior.
+
+## D-032: Direct pack adoption from local paths and Git repositories
+
+- **Status:** accepted (2026-11-28)
+- **Context:** Vendored packs previously required first copying or scaffolding into
+  `~/.base/canon/packs/<id>/` before `base adopt <pack>` could install them. Teams sharing
+  internal or commercial domain packs across repositories need a reproducible way to adopt and
+  upgrade directly from a local folder or a Git repository (and pinned tag/branch/commit) without
+  requiring a hosted package registry (preserving SPEC §9).
+- **Decision:** Add `--from <PATH|GIT_URL>` and `--ref <REF>` to `base adopt <pack>`. When
+  `--from` is supplied, Base resolves the pack from a local directory or shallow-cloned Git
+  repository (supporting both multi-pack repos under `packs/<id>` or `canon/packs/<id>` and
+  single-pack repo roots containing `pack.md` + canon folders), validates canonical frontmatter via
+  `Canon::load_pack_dir` and pack integrity via `pack::build_record`, and installs or upgrades
+  `.base/packs/<id>/` using the same immutable SHA-256 contract.
+- **Commits us to:** keeping pack distribution git/filesystem-native with zero registry server
+  dependencies, while preserving hash-pinned immutability and local-edit protection.

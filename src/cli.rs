@@ -106,12 +106,20 @@ pub enum Command {
 
 #[derive(Debug, Args)]
 pub struct AdoptArgs {
-    /// Pack ID (folder name under BASE_HOME/canon/packs/).
+    /// Pack ID (folder name under BASE_HOME/canon/packs/ or in the remote source).
     pub pack: String,
 
     /// Replace an adopted pack with a strictly newer, immutable library version.
     #[arg(long)]
     pub upgrade: bool,
+
+    /// Adopt directly from a local directory or Git repository URL instead of BASE_HOME.
+    #[arg(long, value_name = "SOURCE")]
+    pub from: Option<String>,
+
+    /// Git tag, branch, or commit to fetch when `--from` points to a Git repository.
+    #[arg(long = "ref", value_name = "REF", requires = "from")]
+    pub git_ref: Option<String>,
 }
 
 #[derive(Debug, Args)]

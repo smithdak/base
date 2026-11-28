@@ -39,7 +39,7 @@ or Cargo:
 cargo binstall base-cli
 
 # Option B: Linux / macOS prebuilt binary (extract into ~/.local/bin)
-curl -fsSL https://github.com/smithdak/base/releases/download/v0.2.0/base-v0.2.0-$(uname -m | sed 's/arm64/aarch64/')-$(uname -s | sed 's/Darwin/apple-darwin/;s/Linux/unknown-linux-gnu/').tar.gz | tar -xz -C ~/.local/bin base
+curl -fsSL https://github.com/smithdak/base/releases/download/v0.3.0/base-v0.3.0-$(uname -m | sed 's/arm64/aarch64/')-$(uname -s | sed 's/Darwin/apple-darwin/;s/Linux/unknown-linux-gnu/').tar.gz | tar -xz -C ~/.local/bin base
 
 # Option C: Build from source (requires Rust 1.93, pinned in rust-toolchain.toml)
 cargo install --path .
@@ -48,7 +48,7 @@ cargo install --path .
 ```powershell
 # Windows (PowerShell) prebuilt binary into %USERPROFILE%\.local\bin
 $dir = "$env:USERPROFILE\.local\bin"; New-Item -ItemType Directory -Force $dir | Out-Null
-Invoke-WebRequest "https://github.com/smithdak/base/releases/download/v0.2.0/base-v0.2.0-x86_64-pc-windows-msvc.zip" -OutFile "$env:TEMP\base.zip"
+Invoke-WebRequest "https://github.com/smithdak/base/releases/download/v0.3.0/base-v0.3.0-x86_64-pc-windows-msvc.zip" -OutFile "$env:TEMP\base.zip"
 Expand-Archive "$env:TEMP\base.zip" "$env:TEMP\base-dist" -Force; Move-Item "$env:TEMP\base-dist\base.exe" "$dir\base.exe" -Force
 ```
 
@@ -150,7 +150,7 @@ Thirteen verbs, one binary. Every command accepts `--json`.
 | `base canon <new\|list> [--pack <id>]` | scaffold a definition; list what composes today |
 | `base sync [--check] [--force]` | compile canon to active harness surfaces |
 | `base check` | validate composition and report adapter fidelity |
-| `base adopt <pack> [--upgrade]` | vendor or upgrade an immutable versioned pack |
+| `base adopt <pack> [--upgrade] [--from <source>] [--ref <ref>]` | vendor or upgrade a versioned pack (global library, path, or Git) |
 | `base ingest <path> [--run] [--report <path>]` | audit any Claude/Cursor/Codex/Copilot repo and emit a governance scorecard |
 | `base pack <new\|check>` | scaffold or validate a library pack |
 | `base work <list\|new\|show\|move\|board>` | manage work items on a kanban board |

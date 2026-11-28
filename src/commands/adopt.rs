@@ -1,15 +1,18 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use semver::Version;
 use serde::Serialize;
+use walkdir::WalkDir;
 
 use crate::base_home;
+use crate::canon::Canon;
 use crate::cli::AdoptArgs;
-use crate::config::{Config, PackRecord};
+use crate::config::{Config, PackRecord, validate_id};
 use crate::lock::{LockMode, RepositoryLock};
 use crate::pack;
 
@@ -27,19 +30,30 @@ struct AdoptReport {
 
 pub fn run(project_root: &Path, args: AdoptArgs, json: bool) -> Result<()> {
     let mut config = Config::load(project_root)?;
-    let home = base_home()?;
-    let _global_lock = RepositoryLock::global(&home, LockMode::Shared)?;
-    let packs_root = home.join("canon").join("packs");
-    let source_root = pack::library_root(&home, &args.pack);
-    if !source_root.is_dir() {
-        bail!(
-            "no pack `{}` in {}; {}",
-            args.pack,
-            packs_root.display(),
-            available_packs(&packs_root)
-        );
-    }
+    let _global_lock;
+    let mut temp_dirs = Vec::new();
+    let source_root = if let Some(from) = &args.from {
+        resolve_external_pack(from, args.git_ref.as_deref(), &args.pack, &mut temp_dirs)?
+    } else {
+        let home = base_home()?;
+        _global_lock = RepositoryLock::global(&home, LockMode::Shared)?;
+        let packs_root = home.join("canon").join("packs");
+        let source_root = pack::library_root(&home, &args.pack);
+        if !source_root.is_dir() {
+            bail!(
+                "no pack `{}` in {}; {}",
+                args.pack,
+                packs_root.display(),
+                available_packs(&packs_root)
+            );
+        }
+        source_root
+    };
 
+    if args.from.is_some() {
+        Canon::load_pack_dir(&source_root, &args.pack)
+            .with_context(|| format!("pack `{}` failed canonical validation", args.pack))?;
+    }
     let incoming = pack::build_record(&source_root)?;
     if incoming.id != args.pack {
         bail!(
@@ -280,4 +294,151 @@ fn available_packs(packs_root: &Path) -> String {
     } else {
         format!("available packs: {}", packs.join(", "))
     }
+}
+
+fn resolve_external_pack(
+    source: &str,
+    git_ref: Option<&str>,
+    pack_id: &str,
+    temp_dirs: &mut Vec<tempfile::TempDir>,
+) -> Result<PathBuf> {
+    validate_id(pack_id, "pack")?;
+    let candidate = Path::new(source);
+    let root = if git_ref.is_none()
+        && candidate.is_dir()
+        && !is_bare_git_repo(candidate)
+        && find_pack_in_dir(candidate, pack_id).is_some()
+    {
+        candidate.to_path_buf()
+    } else {
+        let cloned = tempfile::tempdir().context("cannot create temporary git clone directory")?;
+        fetch_git_repo(source, git_ref, cloned.path())?;
+        let path = cloned.path().to_path_buf();
+        temp_dirs.push(cloned);
+        path
+    };
+
+    let Some(resolved) = find_pack_in_dir(&root, pack_id) else {
+        bail!("pack `{pack_id}` (with pack.md) was not found in `{source}`");
+    };
+    if resolved == root {
+        let staged = tempfile::tempdir().context("cannot create staged pack directory")?;
+        stage_single_pack_root(&resolved, staged.path())?;
+        let path = staged.path().to_path_buf();
+        temp_dirs.push(staged);
+        return Ok(path);
+    }
+    Ok(resolved)
+}
+
+fn is_bare_git_repo(path: &Path) -> bool {
+    path.join("HEAD").is_file() && path.join("objects").is_dir()
+}
+
+fn find_pack_in_dir(root: &Path, pack_id: &str) -> Option<PathBuf> {
+    let candidates = [
+        root.join("packs").join(pack_id),
+        root.join("canon").join("packs").join(pack_id),
+        root.join(pack_id),
+        root.to_path_buf(),
+    ];
+    candidates
+        .into_iter()
+        .find(|dir| dir.join("pack.md").is_file())
+}
+
+fn fetch_git_repo(source: &str, git_ref: Option<&str>, dest: &Path) -> Result<()> {
+    if let Some(reference) = git_ref {
+        run_git(&["init", "-q", dest.to_str().context("non-UTF8 temp path")?])?;
+        run_git(&[
+            "-C",
+            dest.to_str().unwrap(),
+            "remote",
+            "add",
+            "origin",
+            source,
+        ])?;
+        run_git(&[
+            "-C",
+            dest.to_str().unwrap(),
+            "fetch",
+            "--depth",
+            "1",
+            "--quiet",
+            "origin",
+            reference,
+        ])?;
+        run_git(&[
+            "-C",
+            dest.to_str().unwrap(),
+            "checkout",
+            "--quiet",
+            "--detach",
+            "FETCH_HEAD",
+        ])?;
+    } else {
+        run_git(&[
+            "clone",
+            "--depth",
+            "1",
+            "--quiet",
+            source,
+            dest.to_str().context("non-UTF8 temp path")?,
+        ])?;
+    }
+    Ok(())
+}
+
+fn run_git(args: &[&str]) -> Result<()> {
+    let output = Command::new("git")
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .context("failed to run `git`; install Git or pass a local pack path")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        if stderr.is_empty() {
+            bail!("git {} exited with {}", args.join(" "), output.status);
+        }
+        bail!("git {} failed: {stderr}", args.join(" "));
+    }
+    Ok(())
+}
+
+fn stage_single_pack_root(source_root: &Path, dest_root: &Path) -> Result<()> {
+    const CANON_DIRS: &[&str] = &[
+        "agents",
+        "knowledge",
+        "pipelines",
+        "policies",
+        "rules",
+        "skills",
+        "verifiers",
+    ];
+    fs::copy(source_root.join("pack.md"), dest_root.join("pack.md"))
+        .context("cannot copy pack.md from source root")?;
+    for dir in CANON_DIRS {
+        let src_dir = source_root.join(dir);
+        if !src_dir.is_dir() {
+            continue;
+        }
+        for entry in WalkDir::new(&src_dir).min_depth(1) {
+            let entry = entry.with_context(|| format!("cannot walk {}", src_dir.display()))?;
+            let rel = entry
+                .path()
+                .strip_prefix(source_root)
+                .expect("entry is under source_root");
+            let target = dest_root.join(rel);
+            if entry.file_type().is_dir() {
+                fs::create_dir_all(&target)?;
+            } else if entry.file_type().is_file() {
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::copy(entry.path(), &target)
+                    .with_context(|| format!("cannot copy {}", entry.path().display()))?;
+            }
+        }
+    }
+    Ok(())
 }

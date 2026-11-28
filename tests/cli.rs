@@ -2739,3 +2739,139 @@ fn ingest_discovers_multi_harness_surfaces_and_scores_governance() {
     assert!(report["scorecard"]["grade"].as_str().is_some());
     assert!(report["scorecard"]["findings"].as_array().is_some());
 }
+
+#[test]
+fn adopt_from_local_path_and_git_repo_with_ref_upgrade() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    success(project.path(), home.path(), &["init", "--project"]);
+
+    // 1. Local directory pack (no ~/.base/canon/packs/ entry needed).
+    let local_pack = TempDir::new().unwrap();
+    seed_file(
+        &local_pack.path().join("pack.md"),
+        "---\nid: localpack\nversion: 0.1.0\ndescription: Local pack.\n---\n\nLocal.\n",
+    );
+    seed_file(
+        &local_pack.path().join("rules/guard.md"),
+        "---\nid: local-guard\ndescription: Guard.\n---\n\n- Keep clean.\n",
+    );
+    success(
+        project.path(),
+        home.path(),
+        &[
+            "adopt",
+            "localpack",
+            "--from",
+            local_pack.path().to_str().unwrap(),
+        ],
+    );
+    assert!(
+        project
+            .path()
+            .join(".base/packs/localpack/rules/guard.md")
+            .is_file()
+    );
+
+    // 2. Single-pack Git repository with tagged v1.0.0 -> v1.1.0 upgrade.
+    let git_pack = TempDir::new().unwrap();
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(git_pack.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&["init", "-q"]);
+    run_git(&["config", "user.name", "Base Tester"]);
+    run_git(&["config", "user.email", "tester@example.com"]);
+    seed_file(&git_pack.path().join("README.md"), "# Corp Pack\n");
+    seed_file(
+        &git_pack.path().join("pack.md"),
+        "---\nid: corppack\nversion: 1.0.0\ndescription: Corp pack.\n---\n\nCorp.\n",
+    );
+    seed_file(
+        &git_pack.path().join("rules/corp.md"),
+        "---\nid: corp-rule\ndescription: Corp rule v1.\n---\n\n- Rule v1.\n",
+    );
+    run_git(&["add", "."]);
+    run_git(&["commit", "-q", "-m", "v1.0.0"]);
+    run_git(&["tag", "v1.0.0"]);
+
+    seed_file(
+        &git_pack.path().join("pack.md"),
+        "---\nid: corppack\nversion: 1.1.0\ndescription: Corp pack v1.1.\n---\n\nCorp.\n",
+    );
+    seed_file(
+        &git_pack.path().join("rules/corp.md"),
+        "---\nid: corp-rule\ndescription: Corp rule v1.1.\n---\n\n- Rule v1.1.\n",
+    );
+    run_git(&["add", "."]);
+    run_git(&["commit", "-q", "-m", "v1.1.0"]);
+    run_git(&["tag", "v1.1.0"]);
+
+    success(
+        project.path(),
+        home.path(),
+        &[
+            "adopt",
+            "corppack",
+            "--from",
+            git_pack.path().to_str().unwrap(),
+            "--ref",
+            "v1.0.0",
+        ],
+    );
+    let rule_v1 =
+        fs::read_to_string(project.path().join(".base/packs/corppack/rules/corp.md")).unwrap();
+    assert!(rule_v1.contains("Rule v1."));
+
+    success(
+        project.path(),
+        home.path(),
+        &[
+            "adopt",
+            "corppack",
+            "--from",
+            git_pack.path().to_str().unwrap(),
+            "--ref",
+            "v1.1.0",
+            "--upgrade",
+        ],
+    );
+    let rule_v2 =
+        fs::read_to_string(project.path().join(".base/packs/corppack/rules/corp.md")).unwrap();
+    assert!(rule_v2.contains("Rule v1.1."));
+
+    // 3. Invalid canonical frontmatter in remote pack fails before mutation.
+    let bad_pack = TempDir::new().unwrap();
+    seed_file(
+        &bad_pack.path().join("pack.md"),
+        "---\nid: badpack\nversion: 0.1.0\ndescription: Bad pack.\n---\n\nBad.\n",
+    );
+    seed_file(
+        &bad_pack.path().join("rules/bad.md"),
+        "---\nid: Bad_Id\ndescription: Invalid id.\n---\n\n- Bad.\n",
+    );
+    let failed = base(
+        project.path(),
+        home.path(),
+        &[
+            "adopt",
+            "badpack",
+            "--from",
+            bad_pack.path().to_str().unwrap(),
+        ],
+    );
+    assert!(!failed.status.success());
+    assert!(!project.path().join(".base/packs/badpack").exists());
+
+    success(project.path(), home.path(), &["check"]);
+    success(project.path(), home.path(), &["sync"]);
+}
