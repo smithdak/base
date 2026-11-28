@@ -1,8 +1,8 @@
 ---
 id: W-0018
 title: Coherence pass for onboarding authoring flow
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-08-24
 tags:
 - docs

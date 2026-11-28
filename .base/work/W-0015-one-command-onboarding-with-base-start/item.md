@@ -1,8 +1,8 @@
 ---
 id: W-0015
 title: One-command onboarding with base start
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-08-24
 tags:
 - cli

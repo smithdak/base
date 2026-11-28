@@ -1,8 +1,8 @@
 ---
 id: W-0016
 title: Start preserves existing harness surfaces
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-08-24
 tags:
 - cli

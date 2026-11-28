@@ -1,8 +1,8 @@
 ---
 id: W-0012
 title: 'Ingest engine: base ingest + base pack new/check'
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-07-21
 tags:
 - cli

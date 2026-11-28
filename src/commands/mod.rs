@@ -58,22 +58,23 @@ pub fn run(cli: Cli) -> Result<()> {
             ingest::run(&root, args, cli.json)
         }
         Command::Pack(args) => pack::run(args, cli.json),
-        Command::Canon(args) => {
-            let root = find_project_root(&start)?;
-            match &args.command {
-                crate::cli::CanonCommand::New { pack: Some(_), .. } => {
-                    canon::run(&root, args, cli.json)
-                }
-                crate::cli::CanonCommand::List { .. } => {
-                    let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
-                    canon::run(&root, args, cli.json)
-                }
-                crate::cli::CanonCommand::New { pack: None, .. } => {
-                    let _lock = RepositoryLock::project(&root, LockMode::Exclusive)?;
-                    canon::run(&root, args, cli.json)
-                }
+        Command::Canon(args) => match &args.command {
+            crate::cli::CanonCommand::New { pack: Some(_), .. } => {
+                let home = base_home()?;
+                let _lock = RepositoryLock::global(&home, LockMode::Exclusive)?;
+                canon::run(&start, args, cli.json)
             }
-        }
+            crate::cli::CanonCommand::List { .. } => {
+                let root = find_project_root(&start)?;
+                let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
+                canon::run(&root, args, cli.json)
+            }
+            crate::cli::CanonCommand::New { pack: None, .. } => {
+                let root = find_project_root(&start)?;
+                let _lock = RepositoryLock::project(&root, LockMode::Exclusive)?;
+                canon::run(&root, args, cli.json)
+            }
+        },
         Command::Work(args) => {
             let root = find_project_root(&start)?;
             let mode = match &args.command {

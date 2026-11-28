@@ -1,8 +1,8 @@
 ---
 id: W-0017
 title: Author canon with base canon new and list
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-08-24
 tags:
 - cli

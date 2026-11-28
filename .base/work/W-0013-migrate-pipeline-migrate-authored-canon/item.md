@@ -1,8 +1,8 @@
 ---
 id: W-0013
 title: 'Migrate pipeline: /migrate authored canon'
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-07-21
 tags:
 - canon

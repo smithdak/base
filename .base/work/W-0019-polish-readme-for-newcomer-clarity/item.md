@@ -1,8 +1,8 @@
 ---
 id: W-0019
 title: Polish README for newcomer clarity
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-08-24
 tags:
 - docs

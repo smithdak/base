@@ -1,4 +1,5 @@
 /target/
 *.local
+*.local.json
 
 *.stackdump

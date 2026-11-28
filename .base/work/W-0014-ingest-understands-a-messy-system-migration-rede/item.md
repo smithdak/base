@@ -1,8 +1,8 @@
 ---
 id: W-0014
 title: Ingest understands a messy system; migration redesigns it
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-07-21
 tags:
 - ingest
