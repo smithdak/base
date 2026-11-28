@@ -3025,15 +3025,27 @@ fn log_export_generates_verifiable_compliance_audit_packet_and_flags_drift() {
             "Approved for test",
         ],
     );
-    success(
+    let binary_dir = Path::new(env!("CARGO_BIN_EXE_base")).parent().unwrap();
+    let test_path = std::env::join_paths(std::iter::once(binary_dir.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let verify_out = base_with_path(
         project.path(),
         home.path(),
+        &test_path,
         &[
             "verify",
             "delivery-foundation",
             "--run",
             "2026-11-28-audit-demo",
         ],
+    );
+    assert!(
+        verify_out.status.success(),
+        "verify failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&verify_out.stdout),
+        String::from_utf8_lossy(&verify_out.stderr)
     );
 
     let packet_html = project.path().join("packet.html");
