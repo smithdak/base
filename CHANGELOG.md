@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-28
+
+### Added
+
+- `base ingest --min-score <0..=100>` CI governance gate (`W-0026`, `D-033`), always emitting `--json`, `--report`, and `--run` artifacts before exiting non-zero when `scorecard.overall` falls below the threshold.
+- First-party Composite GitHub Action ([`action.yml`](action.yml)) validating `base check` + `base sync --check`, computing the governance scorecard, enforcing optional `min-score`, writing `$GITHUB_STEP_SUMMARY`, and optionally posting/updating sticky PR scorecard comments.
+- SHA-256-verified 1-line installers (`scripts/install.sh` and `scripts/install.ps1`) that verify downloaded release archives against `SHA256SUMS.txt`.
+
 ## [0.3.1] - 2026-11-28
 
 ### Fixed

@@ -2875,3 +2875,52 @@ fn adopt_from_local_path_and_git_repo_with_ref_upgrade() {
     success(project.path(), home.path(), &["check"]);
     success(project.path(), home.path(), &["sync"]);
 }
+
+#[test]
+fn ingest_min_score_enforces_ci_governance_threshold() {
+    let scratch_cwd = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let target = TempDir::new().unwrap();
+    seed_file(
+        &target.path().join(".claude/agents/helper.md"),
+        "---\nname: helper\ndescription: Helper.\n---\n\nHelp.\n",
+    );
+    let report_path = target.path().join("scorecard.html");
+
+    let failed = base(
+        scratch_cwd.path(),
+        home.path(),
+        &[
+            "--json",
+            "ingest",
+            target.path().to_str().unwrap(),
+            "--report",
+            report_path.to_str().unwrap(),
+            "--min-score",
+            "95",
+        ],
+    );
+    assert!(
+        !failed.status.success(),
+        "expected min-score 95 to fail for un-governed repo"
+    );
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("below required minimum 95/100"),
+        "unexpected stderr: {stderr}"
+    );
+    let json: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert!(json["scorecard"]["overall"].as_u64().unwrap() < 95);
+    assert!(report_path.is_file());
+
+    success(
+        scratch_cwd.path(),
+        home.path(),
+        &[
+            "ingest",
+            target.path().to_str().unwrap(),
+            "--min-score",
+            "10",
+        ],
+    );
+}

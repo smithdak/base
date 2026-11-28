@@ -144,7 +144,7 @@ managed pack bytes, or manifest-listed generated output.
 | `base sync [--check] [--force]` | compile canon to active targets; stamp or verify generated hashes |
 | `base check` | validate composition and report gate plus definition-surface fidelity |
 | `base adopt <pack> [--upgrade] [--from] [--ref]` | vendor or safely upgrade an immutable versioned pack from the global library, a local path, or a Git repository |
-| `base ingest <path> [--run] [--report]` | inverse-read another system's harness surfaces into a portable inventory, governance scorecard, and migration report |
+| `base ingest <path> [--run] [--report] [--min-score]` | inverse-read another system's harness surfaces into a portable inventory, governance scorecard, and migration report |
 | `base pack <new\|check>` | scaffold a library pack skeleton or validate a drafted pack before adoption |
 | `base work <list\|new\|show\|move\|board>` | manage folder-backed work items and the kanban board |
 | `base log [<slug>]` | inspect run history or one run folder |

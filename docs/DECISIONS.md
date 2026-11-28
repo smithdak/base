@@ -552,3 +552,22 @@ to. Newest entries at the bottom.
   `.base/packs/<id>/` using the same immutable SHA-256 contract.
 - **Commits us to:** keeping pack distribution git/filesystem-native with zero registry server
   dependencies, while preserving hash-pinned immutability and local-edit protection.
+
+## D-033: CI governance gate via `base ingest --min-score` and first-party Composite GitHub Action
+
+- **Status:** accepted (2026-11-28)
+- **Context:** Engineering teams adopt Base across many repositories using GitHub Actions. Once a
+  team runs `base ingest` locally, they need an automated CI guardrail to block regressions in
+  multi-harness sync, AI sprawl, or governance controls on pull requests without deploying or
+  maintaining a hosted backend service, plus simple verified installation scripts (`install.sh` /
+  `install.ps1`) that check release SHA-256 digests before running binaries.
+- **Decision:** Add `--min-score <0..100>` to `base ingest` (always writing JSON/Markdown/HTML
+  reports before failing non-zero when `scorecard.overall < min_score` so CI artifacts and PR
+  summaries remain inspectable on failure). Ship a zero-server Composite GitHub Action (`action.yml`)
+  that downloads and SHA-256-verifies Base releases, enforces `base check` and `base sync --check`
+  when `.base/base.toml` is present, enforces optional `min-score`, writes `$GITHUB_STEP_SUMMARY`,
+  and optionally posts a sticky PR scorecard comment. Ship matching `scripts/install.sh` and
+  `scripts/install.ps1` release installers verified against `SHA256SUMS.txt`.
+- **Commits us to:** keeping CI enforcement, installer verification, and PR scorecard reporting
+  stateless, verifiable, and self-contained inside repository files and GitHub Releases with zero
+  telemetry or hosted runtime dependencies.
