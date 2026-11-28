@@ -60,7 +60,7 @@ jobs:
           Copy-Item README.md, LICENSE, CHANGELOG.md stage\
           Compress-Archive -Path stage\* -DestinationPath "dist\base-$refName-${{ matrix.target }}.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.target }}
           path: dist/*
