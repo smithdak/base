@@ -53,9 +53,13 @@ pub fn run(cli: Cli) -> Result<()> {
             adopt::run(&root, args, cli.json)
         }
         Command::Ingest(args) => {
-            let root = find_project_root(&start)?;
-            let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
-            ingest::run(&root, args, cli.json)
+            if args.run.is_some() {
+                let root = find_project_root(&start)?;
+                let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
+                ingest::run(Some(&root), args, cli.json)
+            } else {
+                ingest::run(None, args, cli.json)
+            }
         }
         Command::Pack(args) => pack::run(args, cli.json),
         Command::Canon(args) => match &args.command {

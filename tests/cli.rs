@@ -2666,3 +2666,76 @@ fn start_migrate_native_preserves_cursor_rules() {
     assert!(composed.contains("Keep tests green."));
     success(project.path(), home.path(), &["sync", "--check"]);
 }
+
+#[test]
+fn ingest_runs_zero_setup_outside_a_base_project_and_writes_html_scorecard() {
+    let scratch_cwd = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let target = TempDir::new().unwrap();
+    seed_file(
+        &target.path().join(".cursor/rules/team.mdc"),
+        "---\ndescription: Always test.\nalwaysApply: true\n---\n\nRun tests.\n",
+    );
+    seed_file(
+        &target.path().join(".cursor/agents/helper.md"),
+        "---\nname: helper\ndescription: Helps out <safely> & quickly.\n---\n\nHelp.\n",
+    );
+    let report_path = scratch_cwd.path().join("out/scorecard.html");
+
+    let output = success(
+        scratch_cwd.path(),
+        home.path(),
+        &[
+            "ingest",
+            target.path().to_str().unwrap(),
+            "--report",
+            report_path.to_str().unwrap(),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Executive scorecard"));
+    assert!(stdout.contains("harnesses: cursor"));
+    assert!(report_path.is_file());
+    let html = fs::read_to_string(&report_path).unwrap();
+    assert!(html.contains("<!DOCTYPE html>"));
+    assert!(html.contains("Base AI Operating-Model Audit"));
+    assert!(html.contains("Sprawl Control"));
+    assert!(html.contains("helper"));
+}
+
+#[test]
+fn ingest_discovers_multi_harness_surfaces_and_scores_governance() {
+    let scratch_cwd = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let target = TempDir::new().unwrap();
+    seed_file(
+        &target.path().join(".claude/agents/builder.md"),
+        "---\nname: builder\ndescription: Build.\ntools: Read, Edit\n---\n\nBuild.\n",
+    );
+    seed_file(
+        &target.path().join(".cursor/rules/style.mdc"),
+        "---\ndescription: Style\nalwaysApply: true\n---\n\nFormat.\n",
+    );
+    seed_file(
+        &target.path().join(".github/copilot-instructions.md"),
+        "# Instructions\n",
+    );
+
+    let output = success(
+        scratch_cwd.path(),
+        home.path(),
+        &["--json", "ingest", target.path().to_str().unwrap()],
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["source_kind"], "multi-harness");
+    let harnesses: Vec<&str> = report["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(harnesses, vec!["claude", "copilot", "cursor"]);
+    assert!(report["scorecard"]["overall"].as_u64().is_some());
+    assert!(report["scorecard"]["grade"].as_str().is_some());
+    assert!(report["scorecard"]["findings"].as_array().is_some());
+}

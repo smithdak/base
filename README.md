@@ -151,7 +151,7 @@ Thirteen verbs, one binary. Every command accepts `--json`.
 | `base sync [--check] [--force]` | compile canon to active harness surfaces |
 | `base check` | validate composition and report adapter fidelity |
 | `base adopt <pack> [--upgrade]` | vendor or upgrade an immutable versioned pack |
-| `base ingest <path> [--run]` | inventory another system's harness files for migration |
+| `base ingest <path> [--run] [--report <path>]` | audit any Claude/Cursor/Codex/Copilot repo and emit a governance scorecard |
 | `base pack <new\|check>` | scaffold or validate a library pack |
 | `base work <list\|new\|show\|move\|board>` | manage work items on a kanban board |
 | `base state <show\|set\|clear\|context>` | manage current work and session context |

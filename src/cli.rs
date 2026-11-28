@@ -116,12 +116,16 @@ pub struct AdoptArgs {
 
 #[derive(Debug, Args)]
 pub struct IngestArgs {
-    /// Path to the source system's root (a Claude Code project or plugin).
+    /// Path to the source repository or harness directory (Claude Code, Cursor, Codex, or Copilot).
     pub path: PathBuf,
 
     /// Record the inventory and mapping report under this existing run folder.
     #[arg(long, value_name = "RUN")]
     pub run: Option<String>,
+
+    /// Write a standalone executive scorecard (.html or .md) to this path.
+    #[arg(long, value_name = "PATH")]
+    pub report: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
