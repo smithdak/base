@@ -4,6 +4,7 @@ targets = [
     "claude",
     "codex",
     "copilot",
+    "cursor",
 ]
 default_branch = "main"
 
@@ -79,6 +80,24 @@ description = "A reusable evidence-led software delivery operating model for rep
 ".codex/agents/reviewer.toml" = "b74f5ba7e9e7b614883ce0c02710e54ed9e03067240aeee9f5c787c0640e8460"
 ".codex/hooks.json" = "0fa5b563951d9aafbe22a6972bcd68d12c4ae657705bafddda682e57b28417bf"
 ".codex/rules/base.rules" = "e3b7dadb6e1475098fbd3644f02aaaff19899e780fe98a104dc09956b7c08e18"
+".cursor/agents/builder.md" = "a2532497b193db050ea220ab3481703839560f06359f032e9df78fad8422aa6e"
+".cursor/agents/delivery-analyst.md" = "baca03f9923a4374414ccf32549db660f07b720e2e5095ba744ee157810e608e"
+".cursor/agents/delivery-auditor.md" = "6d14cc340a6c5c02a1d5706765780572267aac8378a13fc100b3a090f8c8e7e5"
+".cursor/agents/delivery-implementer.md" = "d97f8f6df3970a045f19b2bd077f8c42c2d3155d401b68070b0dae2562fc7bef"
+".cursor/agents/reviewer.md" = "0109a982123c486507d98936e8a6d4f96204d961c2ddfb1b33abb3bc964928e4"
+".cursor/hooks.json" = "93d2efe9b73674898ef7ce100ad0815fcd469af017bf24eb6b63490275f89a83"
+".cursor/rules/base.mdc" = "cdf5586d8e06419881eee3c9dd8fe31d474df86a1bf8d2173e8b6746cd4c053f"
+".cursor/skills/automation/SKILL.md" = "224546514de86e89388cad6e08f0a96bd0ea4abe6cbe66f36fcb9f7184dab55e"
+".cursor/skills/build/SKILL.md" = "9a6a9e1ed687a335d563ce2af951a82050a9cc6aeb0ef966e9a4cd1a6d7e2567"
+".cursor/skills/decision-record/SKILL.md" = "d98cf30012ae89466f023f987b72b7587b18e4f38d26db0ef1661d3b56cca6b4"
+".cursor/skills/delivery/SKILL.md" = "e71b2771385facfaf9019098315a3261de44a67a27951b0f9a4c427a04b49c4a"
+".cursor/skills/durable-handoff/SKILL.md" = "1e46c5da055cb4743b554795178c0fe29f5f9b47fecd0c771165cf38ad967a0b"
+".cursor/skills/evidence-review/SKILL.md" = "493306845118aff9d43dc8f406744795c397875895483012527362fdb4c9f3fc"
+".cursor/skills/fix/SKILL.md" = "58f0cdc9708c3f925c81a21b3bcf869fef387e3d0f0fb04f87b6712fd8843969"
+".cursor/skills/migrate/SKILL.md" = "69fd2cd8263a1c3b77b627336b6d2b2e9da021bb20fecd8dad8e3d7216970bd9"
+".cursor/skills/pickup/SKILL.md" = "b85256cb98d55b61f73570b907890ac275bcb02118b6c72dcb3f44221d3a9b1f"
+".cursor/skills/research/SKILL.md" = "c17981ca6be4d426705e71aef7c1d356b41848501bbf5776f3c0b69c0755d861"
+".cursor/skills/writing/SKILL.md" = "66411647c0de417194f1999f0319894a78054aa3e5952c77dd02dec096f8a109"
 ".github/agents/builder.agent.md" = "a2532497b193db050ea220ab3481703839560f06359f032e9df78fad8422aa6e"
 ".github/agents/delivery-analyst.agent.md" = "2d061fb18cdc6700a7b508424a9feb37b58d02dbac633c2271985fa97b8dce7a"
 ".github/agents/delivery-auditor.agent.md" = "8846ecf3fbdbee8666e164c8dc970ab34008d6168c6c78612a037beb87e43f9f"

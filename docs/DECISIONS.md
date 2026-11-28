@@ -496,3 +496,26 @@ to. Newest entries at the bottom.
 - **Commits us to:** the reader exposing signals rather than deciding; migration defaulting to
   consolidation and base-native naming; and every merge, rename, and drop being a recorded,
   human-approved architecture decision.
+
+## D-030: Add Cursor native adapter with honest shell-hook fidelity
+
+- **Status:** accepted (2026-11-28)
+- **Context:** Engineering teams frequently split across Claude Code, Codex, GitHub Copilot, and
+  Cursor. Leaving Cursor uncompiled forces teams to maintain `.cursor/rules/`, `.cursor/agents/`,
+  `.cursor/skills/`, and `.cursor/hooks.json` separately, recreating the configuration drift Base
+  exists to eliminate. Re-verifying official documentation on 2026-11-28 confirmed Cursor natively
+  supports project rules (`.cursor/rules/*.mdc` with `alwaysApply: true`), subagents
+  (`.cursor/agents/<id>.md`), Agent Skills (`.cursor/skills/<id>/SKILL.md`), and project hooks
+  (`.cursor/hooks.json`, `version: 1`).
+- **Decision:** Add `Target::Cursor` (`cursor`) as a first-class default target alongside `claude`,
+  `codex`, and `copilot`. Render `.cursor/rules/base.mdc`, `.cursor/agents/<id>.md`,
+  `.cursor/skills/<id>/SKILL.md` (skills and pipelines), and `.cursor/hooks.json`, and compose
+  allowlisted `.base/native/.cursor/rules/base.mdc` and `.base/native/.cursor/hooks.json` overlays.
+  Map `session-start` → `sessionStart`, `pre-tool-use` → `beforeShellExecution`, `post-tool-use` →
+  `afterShellExecution`, and `session-end` → `sessionEnd` using Cursor's native JSON protocol
+  (`permission: "deny"`, `user_message`, `agent_message`, `additional_context`, `failClosed: true`).
+  In keeping with D-009/D-025, report `pre-tool-use` / `post-tool-use` policies as `native-hook`
+  only when `match-tools` is limited to `Bash`, and `partial-hook` when broader or empty.
+- **Commits us to:** maintaining Cursor alongside the existing three targets in `base check`,
+  `base sync`, `base __hook`, `docs/ADAPTERS.md`, and cross-platform CI tests without overstating
+  shell-hook coverage as full-tool coverage.

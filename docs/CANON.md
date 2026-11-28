@@ -47,16 +47,16 @@ tools:
 
 `access` is `inherit`, `read-only`, or `workspace-write`. Codex maps it to native `sandbox_mode`.
 Claude maps `read-only` to `permissionMode: plan`; Copilot restricts a read-only agent to its native
-`read` and `search` tools. Workspace-write remains a required posture on Claude and Copilot because
-neither target supplies Codex-equivalent filesystem sandbox boundaries. `tools` is emitted as the
-Claude allowlist and, using Copilot's compatible aliases, as its tool list when access is not
-read-only. An agent may not reference a missing skill or a global-only skill from a
-repository-resident definition.
+`read` and `search` tools. Workspace-write remains a required posture on Claude, Copilot, and
+Cursor because those targets do not supply Codex-equivalent filesystem sandbox boundaries. `tools`
+is emitted as the Claude allowlist, as Cursor's subagent tool list, and using Copilot's compatible
+aliases as its tool list when access is not read-only. An agent may not reference a missing skill or
+a global-only skill from a repository-resident definition.
 
 A skill is a directory. `SKILL.md` carries canonical `id` and `description`; every other file below
 the directory is a resource and is copied byte-for-byte to target skill folders. Skill and pipeline
-IDs may not collide because they share target skill paths in Claude and the Codex/Copilot Agent
-Skills directory.
+IDs may not collide because they share target skill paths in Claude, Cursor, and the Codex/Copilot
+Agent Skills directory.
 
 ## Pipelines
 
@@ -118,12 +118,14 @@ metacharacters. Base escapes all remaining text and emits one anchored regex; ra
 canon. Base translates exact mutation aliases (`Edit`, `Write`, `NotebookEdit`, `apply_patch`) to
 the target's native tool name before compiling and removes duplicates.
 
-Claude Code, Codex, and Copilot receive native repository hook bindings for equivalent events.
-Codex `session-end` stays assisted because its `Stop` event is turn-scoped rather than an equivalent
-lifecycle point. Codex project hooks also require explicit trust of the generated definition.
-Codex does not hook every hosted tool: a pre/post-tool policy is `native-hook` only when every
-matcher is `Bash`, `apply_patch`, or an `mcp__*` name. Empty/broader matchers are `partial-hook` and
-retain their prose fallback.
+Claude Code, Codex, Copilot, and Cursor receive native repository hook bindings for equivalent
+events. Codex `session-end` stays assisted because its `Stop` event is turn-scoped rather than an
+equivalent lifecycle point. Codex project hooks also require explicit trust of the generated
+definition. Codex does not hook every hosted tool: a pre/post-tool policy is `native-hook` only when
+every matcher is `Bash`, `apply_patch`, or an `mcp__*` name. Empty/broader matchers are
+`partial-hook` and retain their prose fallback. Cursor maps `pre-tool-use` and `post-tool-use` to
+`beforeShellExecution` and `afterShellExecution`, so policies are `native-hook` only when every
+matcher is `Bash`; empty or non-shell matchers are `partial-hook`.
 
 Copilot's current built-in GitHub MCP tools use sanitized names such as
 `github-mcp-server-push_files`, so Base maps canonical `mcp__github__*` globs explicitly. Arbitrary

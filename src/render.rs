@@ -19,6 +19,7 @@ pub fn render(canon: &Canon, config: &Config) -> Result<RenderedFiles> {
             Target::Claude => render_claude(&mut files, canon, config)?,
             Target::Codex => render_codex(&mut files, canon, config)?,
             Target::Copilot => render_copilot(&mut files, canon, config)?,
+            Target::Cursor => render_cursor(&mut files, canon, config)?,
         }
     }
 
@@ -514,6 +515,147 @@ fn copilot_command(
     entry
 }
 
+fn render_cursor(files: &mut RenderedFiles, canon: &Canon, config: &Config) -> Result<()> {
+    let mut mdc = String::new();
+    line(&mut mdc, "---");
+    line(
+        &mut mdc,
+        "description: \"Compiled Base operating-model instructions for this repository.\"",
+    );
+    line(&mut mdc, "alwaysApply: true");
+    line(&mut mdc, "---");
+    line(&mut mdc, "");
+    mdc.push_str(&render_instructions(canon, config, Target::Cursor));
+    insert_text(files, ".cursor/rules/base.mdc", mdc);
+
+    for agent in repo_agents(canon) {
+        insert_text(
+            files,
+            &format!(".cursor/agents/{}.md", agent.meta.id),
+            render_cursor_agent(agent),
+        );
+    }
+    for skill in repo_skills(canon) {
+        render_skill_tree(files, ".cursor/skills", skill);
+    }
+    for pipeline in repo_pipelines(canon) {
+        insert_text(
+            files,
+            &format!(".cursor/skills/{}/SKILL.md", pipeline.meta.id),
+            render_pipeline(canon, config, pipeline, PipelineSurface::Cursor),
+        );
+    }
+    if let Some(hooks) = render_cursor_hooks(canon, config)? {
+        files.insert(".cursor/hooks.json".to_owned(), hooks.into_bytes());
+    }
+    Ok(())
+}
+
+fn render_cursor_agent(agent: &Agent) -> String {
+    let mut output = String::new();
+    line(&mut output, "---");
+    line(&mut output, &format!("name: {}", agent.meta.id));
+    line(
+        &mut output,
+        &format!("description: {}", yaml_scalar(&agent.meta.description)),
+    );
+    if !agent.meta.tools.is_empty() {
+        line(
+            &mut output,
+            &format!("tools: {}", yaml_sequence(&agent.meta.tools)),
+        );
+    }
+    line(&mut output, "---");
+    line(&mut output, "");
+    line(&mut output, GENERATED_HEADER);
+    line(&mut output, "");
+    line(&mut output, agent.body.trim());
+    if !agent.meta.skills.is_empty() {
+        line(&mut output, "");
+        line(
+            &mut output,
+            &format!(
+                "Load these project skills before acting: {}.",
+                agent
+                    .meta
+                    .skills
+                    .iter()
+                    .map(|id| format!("`/{id}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
+    }
+    if agent.meta.access != AgentAccess::Inherit {
+        line(&mut output, "");
+        line(
+            &mut output,
+            &format!(
+                "Required access posture: `{}` (Cursor subagent frontmatter has no portable filesystem sandbox field, so treat this as a required behavioral constraint).",
+                agent_access(agent.meta.access)
+            ),
+        );
+    }
+    output
+}
+
+fn render_cursor_hooks(canon: &Canon, config: &Config) -> Result<Option<String>> {
+    let denial = has_default_branch_denial(config);
+    let artifact_gates = has_artifact_gate(config);
+    let mut hooks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+
+    if denial || artifact_gates {
+        hooks
+            .entry("beforeShellExecution".to_owned())
+            .or_default()
+            .push(json!({
+                "command": format!(
+                    "base __hook pre-tool --target cursor --default-branch {}",
+                    posix_shell_word(&config.default_branch)
+                ),
+                "timeout": 10,
+                "failClosed": true
+            }));
+    }
+
+    for policy in repo_policies(canon) {
+        let mut entry = json!({
+            "command": format!(
+                "base __hook policy {} --target cursor",
+                posix_shell_word(&policy.meta.id)
+            ),
+            "timeout": policy.meta.timeout_seconds.saturating_add(2)
+        });
+        if policy.meta.mode == PolicyMode::Guard && policy.meta.fail_closed {
+            entry["failClosed"] = json!(true);
+        }
+        hooks
+            .entry(cursor_policy_event(policy).to_owned())
+            .or_default()
+            .push(entry);
+    }
+    if hooks.is_empty() {
+        return Ok(None);
+    }
+    let root = json!({
+        "version": 1,
+        "hooks": hooks
+    });
+    let mut source =
+        serde_json::to_string_pretty(&root).context("cannot serialize Cursor hooks")?;
+    source.push('\n');
+    Ok(Some(source))
+}
+
+fn cursor_policy_event(policy: &Policy) -> &'static str {
+    match policy.meta.event {
+        crate::canon::PolicyEvent::SessionStart => "sessionStart",
+        crate::canon::PolicyEvent::PreToolUse => "beforeShellExecution",
+        crate::canon::PolicyEvent::PostToolUse => "afterShellExecution",
+        crate::canon::PolicyEvent::SessionEnd => "sessionEnd",
+    }
+}
+
 fn portable_hook_commands(
     args: &[String],
     fail_closed: bool,
@@ -590,6 +732,11 @@ fn denial_json(target: Target, reason: &str) -> Value {
             "permissionDecision": "deny",
             "permissionDecisionReason": reason
         }),
+        Target::Cursor => json!({
+            "permission": "deny",
+            "user_message": reason,
+            "agent_message": reason
+        }),
     }
 }
 
@@ -652,6 +799,10 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
             &mut output,
             "Native GitHub Copilot custom agents are available under `.github/agents/`.",
         ),
+        Target::Cursor => line(
+            &mut output,
+            "Native Cursor subagents are available under `.cursor/agents/`.",
+        ),
     }
     for agent in repo_agents(canon) {
         line(
@@ -665,7 +816,7 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
     line(&mut output, "");
     for skill in repo_skills(canon) {
         let invocation = match target {
-            Target::Claude => format!("`/{}`", skill.meta.id),
+            Target::Claude | Target::Cursor => format!("`/{}`", skill.meta.id),
             Target::Codex => format!("`${}`", skill.meta.id),
             Target::Copilot => format!("agent skill `{}`", skill.meta.id),
         };
@@ -683,7 +834,7 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
     line(&mut output, "");
     for pipeline in repo_pipelines(canon) {
         let invocation = match target {
-            Target::Claude => format!("`/{}`", pipeline.meta.id),
+            Target::Claude | Target::Cursor => format!("`/{}`", pipeline.meta.id),
             Target::Codex => format!("`${}`", pipeline.meta.id),
             Target::Copilot => format!(
                 "Agent Skill `${}` or VS Code prompt `.github/prompts/{}.prompt.md`",
@@ -881,6 +1032,7 @@ enum PipelineSurface {
     Claude,
     SharedAgentSkill,
     CopilotPrompt,
+    Cursor,
 }
 
 fn render_pipeline(
@@ -901,7 +1053,7 @@ fn render_pipeline(
             line(&mut output, "disable-model-invocation: true");
             line(&mut output, "argument-hint: <task>");
         }
-        PipelineSurface::SharedAgentSkill => {
+        PipelineSurface::SharedAgentSkill | PipelineSurface::Cursor => {
             line(&mut output, &format!("name: {}", pipeline.meta.id));
             line(
                 &mut output,
@@ -935,7 +1087,7 @@ fn render_pipeline(
     line(&mut output, "");
     match surface {
         PipelineSurface::Claude => line(&mut output, "Task: $ARGUMENTS"),
-        PipelineSurface::SharedAgentSkill => line(
+        PipelineSurface::SharedAgentSkill | PipelineSurface::Cursor => line(
             &mut output,
             "Use the task supplied alongside this explicitly invoked skill.",
         ),
@@ -950,6 +1102,7 @@ fn render_pipeline(
             "Record the actual runtime, `codex` or `copilot`, as `harness` in the run ledger."
         }
         PipelineSurface::CopilotPrompt => "Record `harness` as `copilot` in the run ledger.",
+        PipelineSurface::Cursor => "Record `harness` as `cursor` in the run ledger.",
     };
     line(&mut output, harness);
 
@@ -1051,20 +1204,23 @@ fn repo_policies(canon: &Canon) -> impl Iterator<Item = &Policy> {
 
 pub fn enforcement(gate: &Gate, target: Target) -> &'static str {
     match (gate.kind, target) {
-        (GateKind::StandingDenial, Target::Claude | Target::Codex | Target::Copilot)
-            if gate.id == "never-push-default-branch" =>
-        {
-            "native-hook"
-        }
+        (
+            GateKind::StandingDenial,
+            Target::Claude | Target::Codex | Target::Copilot | Target::Cursor,
+        ) if gate.id == "never-push-default-branch" => "native-hook",
         (GateKind::StandingDenial, _) => "advisory",
-        (GateKind::StageApproval, Target::Claude | Target::Codex | Target::Copilot)
-            if gate.satisfied_by.is_some() =>
-        {
+        (
+            GateKind::StageApproval,
+            Target::Claude | Target::Codex | Target::Copilot | Target::Cursor,
+        ) if gate.satisfied_by.is_some() => {
             // Pending verdicts are mechanically blocked. Routing a denial to
             // an aborted outcome is still a behavioral pipeline contract.
             "hybrid-hook"
         }
-        (GateKind::StageApproval, Target::Claude | Target::Codex | Target::Copilot) => "assisted",
+        (
+            GateKind::StageApproval,
+            Target::Claude | Target::Codex | Target::Copilot | Target::Cursor,
+        ) => "assisted",
     }
 }
 
@@ -1074,7 +1230,7 @@ pub fn policy_fidelity(policy: &Policy, target: Target) -> &'static str {
         // change the lifecycle contract, so Base keeps this policy assisted.
         (Target::Codex, crate::canon::PolicyEvent::SessionEnd) => "assisted",
         (
-            Target::Codex,
+            Target::Codex | Target::Cursor,
             crate::canon::PolicyEvent::PreToolUse | crate::canon::PolicyEvent::PostToolUse,
         ) if policy.meta.match_tools.is_empty() => "partial-hook",
         (_, crate::canon::PolicyEvent::PreToolUse | crate::canon::PolicyEvent::PostToolUse)
@@ -1098,10 +1254,12 @@ fn target_tool_matcher_supported(matcher: &str, target: Target) -> bool {
             // `github-mcp-server-*`. Other server names need an explicit
             // adapter mapping before Base can claim full matcher fidelity.
             Target::Copilot => matcher.starts_with("mcp__github__"),
+            Target::Cursor => false,
         };
     }
     match target {
         Target::Codex => matches!(matcher, "Bash" | "apply_patch"),
+        Target::Cursor => matches!(matcher, "Bash"),
         Target::Claude | Target::Copilot => matches!(
             matcher,
             "Bash"
@@ -1124,6 +1282,7 @@ pub fn agent_path(id: &str, target: Target) -> String {
         Target::Claude => format!(".claude/agents/{id}.md"),
         Target::Codex => format!(".codex/agents/{id}.toml"),
         Target::Copilot => format!(".github/agents/{id}.agent.md"),
+        Target::Cursor => format!(".cursor/agents/{id}.md"),
     }
 }
 
@@ -1131,6 +1290,7 @@ pub fn skill_path(id: &str, target: Target) -> String {
     match target {
         Target::Claude => format!(".claude/skills/{id}/SKILL.md"),
         Target::Codex | Target::Copilot => format!(".agents/skills/{id}/SKILL.md"),
+        Target::Cursor => format!(".cursor/skills/{id}/SKILL.md"),
     }
 }
 
@@ -1298,14 +1458,17 @@ mod tests {
         assert_eq!(enforcement(stage, Target::Claude), "hybrid-hook");
         assert_eq!(enforcement(stage, Target::Codex), "hybrid-hook");
         assert_eq!(enforcement(stage, Target::Copilot), "hybrid-hook");
+        assert_eq!(enforcement(stage, Target::Cursor), "hybrid-hook");
         let prose_only = Gate {
             satisfied_by: None,
             ..stage.clone()
         };
         assert_eq!(enforcement(&prose_only, Target::Claude), "assisted");
+        assert_eq!(enforcement(&prose_only, Target::Cursor), "assisted");
         assert_eq!(enforcement(denial, Target::Claude), "native-hook");
         assert_eq!(enforcement(denial, Target::Codex), "native-hook");
         assert_eq!(enforcement(denial, Target::Copilot), "native-hook");
+        assert_eq!(enforcement(denial, Target::Cursor), "native-hook");
         let generic = Gate {
             id: "never-delete-production".to_owned(),
             kind: GateKind::StandingDenial,
@@ -1359,5 +1522,56 @@ mod tests {
             "mcp__custom__write",
             Target::Copilot
         ));
+        assert!(target_tool_matcher_supported("Bash", Target::Cursor));
+        assert!(!target_tool_matcher_supported("Edit", Target::Cursor));
+        assert!(!target_tool_matcher_supported(
+            "mcp__github__push_files",
+            Target::Cursor
+        ));
+    }
+
+    #[test]
+    fn cursor_policy_fidelity_and_paths_are_honest() {
+        assert_eq!(
+            agent_path("reviewer", Target::Cursor),
+            ".cursor/agents/reviewer.md"
+        );
+        assert_eq!(
+            skill_path("pickup", Target::Cursor),
+            ".cursor/skills/pickup/SKILL.md"
+        );
+        let shell_policy = Policy {
+            meta: crate::canon::PolicyMeta {
+                id: "guard-shell".to_owned(),
+                description: "Guard shell".to_owned(),
+                event: crate::canon::PolicyEvent::PreToolUse,
+                mode: PolicyMode::Guard,
+                command: vec!["echo".to_owned()],
+                match_tools: vec!["Bash".to_owned()],
+                timeout_seconds: 10,
+                fail_closed: true,
+            },
+            body: String::new(),
+            source: Source {
+                layer: crate::canon::Layer::Project,
+                pack: None,
+                path: std::path::PathBuf::from("policies/guard-shell.md"),
+            },
+        };
+        assert_eq!(
+            policy_fidelity(&shell_policy, Target::Cursor),
+            "native-hook"
+        );
+        let edit_policy = Policy {
+            meta: crate::canon::PolicyMeta {
+                match_tools: vec!["Edit".to_owned()],
+                ..shell_policy.meta.clone()
+            },
+            ..shell_policy.clone()
+        };
+        assert_eq!(
+            policy_fidelity(&edit_policy, Target::Cursor),
+            "partial-hook"
+        );
     }
 }

@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": "base __hook pre-tool --target cursor --default-branch 'main'",
+        "failClosed": true,
+        "timeout": 10
+      }
+    ],
+    "sessionStart": [
+      {
+        "command": "base __hook policy 'session-context' --target cursor",
+        "timeout": 12
+      }
+    ]
+  },
+  "version": 1
+}

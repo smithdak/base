@@ -174,13 +174,15 @@ pub(super) fn synchronize(project_root: &Path, check: bool, force: bool) -> Resu
     Ok(report)
 }
 
-pub(super) const NATIVE_OVERLAYS: [(&str, Target, bool); 6] = [
+pub(super) const NATIVE_OVERLAYS: [(&str, Target, bool); 8] = [
     ("CLAUDE.md", Target::Claude, false),
     (".claude/settings.json", Target::Claude, true),
     ("AGENTS.md", Target::Codex, false),
     (".codex/hooks.json", Target::Codex, true),
     (".github/copilot-instructions.md", Target::Copilot, false),
     (".github/hooks/base.json", Target::Copilot, true),
+    (".cursor/rules/base.mdc", Target::Cursor, false),
+    (".cursor/hooks.json", Target::Cursor, true),
 ];
 
 fn apply_native_overlays(

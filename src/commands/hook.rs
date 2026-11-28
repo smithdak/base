@@ -350,6 +350,11 @@ fn emit_denial(target: Target, reason: &str) {
             "permissionDecision": "deny",
             "permissionDecisionReason": reason
         }),
+        Target::Cursor => json!({
+            "permission": "deny",
+            "user_message": reason,
+            "agent_message": reason
+        }),
     };
     println!("{output}");
 }
@@ -363,6 +368,7 @@ fn emit_context(target: Target, event: &str, context: &str) {
             }
         }),
         Target::Copilot => json!({ "additionalContext": context }),
+        Target::Cursor => json!({ "additional_context": context }),
     };
     println!("{output}");
 }
@@ -479,6 +485,11 @@ fn approval_artifact_write_reason(event: &Value, project_root: &Path) -> Option<
             .get("command")
             .and_then(Value::as_str)
             .is_some_and(|command| shell_mutates_approval(command, &approvals))
+    } else if tool.is_empty() {
+        event
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(|command| shell_mutates_approval(command, &approvals))
     } else {
         false
     };
@@ -578,6 +589,7 @@ fn denial_reason(
     }
     let command = event
         .pointer("/tool_input/command")
+        .or_else(|| event.get("command"))
         .and_then(Value::as_str)
         .unwrap_or_default();
     if invokes_base_approve(command) {
