@@ -3,9 +3,14 @@ name = "base-cli"
 version = "0.3.0"
 edition = "2024"
 rust-version = "1.93"
-description = "Repository operating-model core for Claude Code, Codex, and GitHub Copilot"
+description = "Repository operating-model core for Claude Code, Codex, GitHub Copilot, and Cursor"
 license = "MIT"
 repository = "https://github.com/smithdak/base"
+homepage = "https://github.com/smithdak/base"
+documentation = "https://github.com/smithdak/base/blob/main/docs/README.md"
+readme = "README.md"
+keywords = ["ai", "agents", "cli", "claude", "cursor"]
+categories = ["command-line-utilities", "development-tools"]
 include = [
     "src/**",
     "tests/**",
