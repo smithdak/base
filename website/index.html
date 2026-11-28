@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Base — Governance &amp; Portability Control Plane for AI Coding Agents</title>
+  <meta name="description" content="Define rules, agents, pipelines, and lifecycle gates once in git and compile natively to Claude Code, Codex, GitHub Copilot, and Cursor." />
+  <style>
+    :root {
+      --bg: #070b14; --surface: #0f1626; --surface-2: #161f33; --border: #23304d;
+      --fg: #eef3fb; --muted: #93a4bf; --accent: #38bdf8; --accent-2: #818cf8;
+      --ok: #22c55e; --warn: #f59e0b; --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.14), transparent 42%), radial-gradient(circle at top left, rgba(129, 140, 248, 0.12), transparent 36%), var(--bg); color: var(--fg); line-height: 1.6; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+    header { padding: 20px 0; border-bottom: 1px solid rgba(35, 48, 77, 0.65); }
+    .nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; letter-spacing: -0.02em; color: var(--fg); }
+    .badge { font-size: 11px; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(56, 189, 248, 0.4); background: rgba(56, 189, 248, 0.12); color: var(--accent); font-weight: 700; }
+    .nav-links { display: flex; gap: 20px; font-size: 14px; font-weight: 600; color: var(--muted); }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--fg); text-decoration: none; }
+    .hero { padding: 72px 0 48px; }
+    .hero h1 { font-size: clamp(32px, 5vw, 54px); line-height: 1.08; letter-spacing: -0.03em; margin: 16px 0 20px; max-width: 820px; }
+    .hero p.lead { font-size: 18px; color: var(--muted); max-width: 720px; margin: 0 0 28px; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 36px; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 10px; font-weight: 700; font-size: 14px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); cursor: pointer; }
+    .btn-primary { background: linear-gradient(135deg, #0284c7, #4f46e5); border-color: transparent; color: #fff; }
+    .btn:hover { text-decoration: none; border-color: var(--accent); }
+    .install-box { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; max-width: 820px; }
+    .tabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: rgba(15, 22, 38, 0.8); }
+    .tab { background: transparent; border: none; color: var(--muted); padding: 10px 16px; font-size: 13px; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent; }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); background: rgba(56, 189, 248, 0.08); }
+    .cmd-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; }
+    .cmd-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: #e2e8f0; overflow-x: auto; white-space: pre; min-width: 0; }
+    section { padding: 48px 0; }
+    .section-title { font-size: 26px; letter-spacing: -0.02em; margin: 0 0 8px; }
+    .section-sub { color: var(--muted); margin: 0 0 24px; max-width: 720px; }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 18px; }
+    .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 18px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px; min-width: 0; }
+    .score-pill { display: inline-block; padding: 4px 10px; border-radius: 8px; font-weight: 800; font-size: 13px; color: #fff; }
+    .score-bad { background: var(--bad); }
+    .score-ok { background: var(--ok); }
+    .score-warn { background: var(--warn); color: #111; }
+    .card h3 { margin: 12px 0 8px; font-size: 18px; }
+    .card p { color: var(--muted); font-size: 14px; margin: 0 0 14px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--bg); padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); overflow-x: auto; white-space: pre; }
+    .table-wrap { width: 100%; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 12px; text-transform: uppercase; background: var(--surface-2); }
+    footer { padding: 36px 0 56px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <div class="brand">
+        <span>Base</span>
+        <span class="badge">v0.4.0 Open Core</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#scorecards">Live Reports</a>
+        <a href="#harnesses">Harnesses</a>
+        <a href="#packs">Enterprise Packs</a>
+        <a href="https://github.com/smithdak/base">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <span class="badge">Zero-server Rust CLI · MIT Licensed</span>
+      <h1>Define AI agent governance once. Compile everywhere. Prove it in CI.</h1>
+      <p class="lead">
+        Base compiles canonical rules, subagents, skills, gated pipelines, lifecycle hooks, and verifiers into
+        native configs for <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>GitHub Copilot</strong>, and <strong>Cursor</strong> — while retaining tamper-evident SHA-256 manifests over human approvals, work-item verdicts, and verifier receipts in Git.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#install">Install Base CLI</a>
+        <a class="btn" href="reports/base-scorecard.html">Inspect Live Scorecard</a>
+        <a class="btn" href="reports/audit-packet.html">Inspect Compliance Packet</a>
+      </div>
+
+      <div id="install" class="install-box">
+        <div class="tabs">
+          <button type="button" class="tab active" data-cmd="curl -fsSL https://raw.githubusercontent.com/smithdak/base/main/scripts/install.sh | sh">macOS / Linux</button>
+          <button type="button" class="tab" data-cmd="irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex">Windows (PowerShell)</button>
+          <button type="button" class="tab" data-cmd="brew install smithdak/tap/base">Homebrew</button>
+          <button type="button" class="tab" data-cmd="uses: smithdak/base@v0">GitHub Action</button>
+        </div>
+        <div class="cmd-row">
+          <code id="install-cmd" class="cmd-code">curl -fsSL https://raw.githubusercontent.com/smithdak/base/main/scripts/install.sh | sh</code>
+          <button type="button" id="copy-install" class="btn">Copy</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="scorecards">
+      <h2 class="section-title">Live Governance Reports (Generated by Base CI)</h2>
+      <p class="section-sub">Audit a single repo zero-setup, score an entire multi-repo engineering org, or export a tamper-evident SOC 2 audit packet directly from Git.</p>
+      <div class="grid3">
+        <div class="card">
+          <span class="score-pill score-ok">100 / 100 · Grade A</span>
+          <h3>Repository Scorecard</h3>
+          <p>Generated live by <code>base ingest . --report</code> across all 4 compiled harnesses with zero sprawl or drift.</p>
+          <a href="reports/base-scorecard.html">Open live HTML report →</a>
+        </div>
+        <div class="card">
+          <span class="score-pill score-warn">Multi-Repo Portfolio</span>
+          <h3>Executive Fleet Audit</h3>
+          <p><code>base ingest ./org --fleet</code> ranks ungoverned repos, sprawl clusters, harness adoption, and CI risk org-wide.</p>
+          <a href="reports/fleet-scorecard.html">Open live fleet demo →</a>
+        </div>
+        <div class="card">
+          <span class="score-pill score-ok">SHA-256 Verified</span>
+          <h3>Compliance Audit Packet</h3>
+          <p>Generated live by <code>base log --export</code>: pack hashes, sync checks, human approvals, verdicts, and canonical root digest.</p>
+          <a href="reports/audit-packet.html">Open live audit packet →</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="harnesses">
+      <h2 class="section-title">Four First-Class Targets, Zero Vendor Lock-In</h2>
+      <p class="section-sub">Author portable canon under <code>.base/canon/</code> and run <code>base sync</code>. Generated files carry CRLF-tolerant SHA-256 manifests enforced in CI.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Canon Kind</th><th>Claude Code</th><th>Codex</th><th>GitHub Copilot</th><th>Cursor</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Rules</strong></td><td><code>CLAUDE.md</code></td><td><code>AGENTS.md</code></td><td><code>.github/copilot-instructions.md</code></td><td><code>.cursor/rules/base.mdc</code></td></tr>
+          <tr><td><strong>Agents</strong></td><td><code>.claude/agents/*.md</code></td><td><code>.codex/agents/*.toml</code></td><td><code>.github/agents/*.agent.md</code></td><td><code>.cursor/agents/*.md</code></td></tr>
+          <tr><td><strong>Skills &amp; Pipelines</strong></td><td><code>.claude/skills/*/SKILL.md</code></td><td><code>.agents/skills/*/SKILL.md</code></td><td><code>.agents/skills/</code> + <code>.github/prompts/</code></td><td><code>.cursor/skills/*/SKILL.md</code></td></tr>
+          <tr><td><strong>Policy Hooks</strong></td><td><code>.claude/settings.json</code></td><td><code>.codex/hooks.json</code></td><td><code>.github/hooks/base.json</code></td><td><code>.cursor/hooks.json</code></td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="packs">
+      <h2 class="section-title">Git-Distributed Compliance &amp; Delivery Packs</h2>
+      <p class="section-sub">Vendor immutable, SHA-256-pinned operating models directly from Git tags without running a package registry server.</p>
+      <div class="grid2">
+        <div class="card">
+          <h3>Official Reference Packs (<code>v1.1.0</code>)</h3>
+          <p>CI-validated packs for AppSec threat modeling, SOC 2 CC8.1 change control, and pull-request gatekeeping at <a href="https://github.com/smithdak/base-packs">smithdak/base-packs</a>.</p>
+          <div class="mono">base start
+base adopt security-review --from https://github.com/smithdak/base-packs.git --ref v1.1.0
+base adopt soc2-delivery   --from https://github.com/smithdak/base-packs.git --ref v1.1.0
+base adopt pr-governance   --from https://github.com/smithdak/base-packs.git --ref v1.1.0</div>
+        </div>
+        <div class="card">
+          <h3>Enforce in Pull Requests</h3>
+          <p>Block harness sync drift and governance regressions automatically with sticky PR Scorecard comments.</p>
+          <div class="mono">- uses: smithdak/base@v0
+  with:
+    min-score: 80
+    report-path: base-scorecard.html
+    comment-pr: true</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container" style="display:flex;justify-content:space-between;width:100%;flex-wrap:wrap;gap:12px;">
+      <span>Base CLI · Plain files in Git, zero hosted control plane required.</span>
+      <span><a href="https://github.com/smithdak/base">smithdak/base</a> · <a href="https://github.com/smithdak/base-packs">smithdak/base-packs</a></span>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var tabs = document.querySelectorAll('.tab');
+      var cmdEl = document.getElementById('install-cmd');
+      var copyBtn = document.getElementById('copy-install');
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          tabs.forEach(function (t) { t.classList.remove('active'); });
+          tab.classList.add('active');
+          if (cmdEl) { cmdEl.textContent = tab.getAttribute('data-cmd') || ''; }
+        });
+      });
+      function fallbackCopy(text) {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          var ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+          return ok;
+        } catch (_) { return false; }
+      }
+      function showCopy(label) {
+        copyBtn.textContent = label;
+        setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1600);
+      }
+      if (copyBtn && cmdEl) {
+        copyBtn.addEventListener('click', function () {
+          var text = cmdEl.textContent || '';
+          if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(text).then(function () {
+              showCopy('Copied');
+            }).catch(function () {
+              showCopy(fallbackCopy(text) ? 'Copied' : 'Select text');
+            });
+          } else {
+            showCopy(fallbackCopy(text) ? 'Copied' : 'Select text');
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

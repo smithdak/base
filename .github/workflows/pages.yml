@@ -1,0 +1,61 @@
+name: Deploy Showcase to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Static Showcase & Live Reports
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.93.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: Generate live Base Scorecard, Audit Packet, and Fleet Demo
+        run: |
+          set -euo pipefail
+          BASE="$(pwd)/target/release/base"
+          mkdir -p website/reports
+          "$BASE" ingest "$(pwd)" --report website/reports/base-scorecard.html
+          "$BASE" log --export website/reports/audit-packet.html
+
+          TMP_FLEET="$(mktemp -d)/acme-engineering-org"
+          trap 'rm -rf "$(dirname "$TMP_FLEET")"' EXIT
+          mkdir -p "$TMP_FLEET"
+          git clone --depth 1 . "$TMP_FLEET/governed-core"
+          mkdir -p "$TMP_FLEET/legacy-app/.claude/agents" "$TMP_FLEET/legacy-app/.cursor/rules"
+          for i in 1 2 3; do
+            printf -- '---\nname: sec-%s\ndescription: Legacy scanner %s\ntools: Read, Grep\n---\n' "$i" "$i" > "$TMP_FLEET/legacy-app/.claude/agents/sec-$i.md"
+          done
+          printf -- '---\ndescription: Legacy Cursor rule\nalwaysApply: true\n---\nKeep clean.\n' > "$TMP_FLEET/legacy-app/.cursor/rules/legacy.mdc"
+          mkdir -p "$TMP_FLEET/payments-api/.github"
+          printf '# Copilot\n' > "$TMP_FLEET/payments-api/.github/copilot-instructions.md"
+          "$BASE" ingest "$TMP_FLEET" --fleet --report website/reports/fleet-scorecard.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: website
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

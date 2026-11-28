@@ -206,9 +206,9 @@ case-colliding pack or skill-resource paths fail validation.
 ## Native migration overlays
 
 Base owns generated target files, but existing project-specific target configuration can be kept
-under `.base/native/` at one of six mirrored paths: `CLAUDE.md`, `AGENTS.md`,
-`.github/copilot-instructions.md`, `.claude/settings.json`, `.codex/hooks.json`, or
-`.github/hooks/base.json`. `base start --migrate-native` moves recognized files to these paths
+under `.base/native/` at one of eight mirrored paths: `CLAUDE.md`, `AGENTS.md`,
+`.github/copilot-instructions.md`, `.cursor/rules/base.mdc`, `.claude/settings.json`,
+`.codex/hooks.json`, `.github/hooks/base.json`, or `.cursor/hooks.json`. `base start --migrate-native` moves recognized files to these paths
 byte-preserving during onboarding; move them by hand for an already-initialized project. Markdown is
 appended after a visible source marker. JSON inputs must be
 objects; recursive object keys compose, overlay arrays precede Base arrays, and Base wins scalar or

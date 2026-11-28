@@ -7,7 +7,7 @@ branding:
 
 inputs:
   version:
-    description: "Base release tag (e.g. v0.3.2), 'latest', or 'local' to reuse an existing binary."
+    description: "Base release tag (e.g. v0.4.0), 'latest', or 'local' to reuse an existing binary."
     required: false
     default: "latest"
   base-bin:
@@ -26,6 +26,10 @@ inputs:
     description: "Run `base ingest` and compute the deterministic governance scorecard."
     required: false
     default: "true"
+  fleet:
+    description: "Scan <path> as a parent workspace of multiple repositories (`base ingest --fleet`)."
+    required: false
+    default: "false"
   min-score:
     description: "Optional minimum overall scorecard score (0..100) required to pass."
     required: false
@@ -104,10 +108,14 @@ runs:
         TAG="$INPUT_VERSION"
         if [ "$TAG" = "latest" ]; then
           if [ -n "$GH_TOKEN" ]; then
-            TAG="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/smithdak/base/releases/latest" | jq -r '.tag_name')"
+            TAG="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/smithdak/base/releases/latest" | jq -r '.tag_name // empty' | tr -d '\r')"
           else
-            TAG="$(curl -fsSL -H "Accept: application/vnd.github+json" "https://api.github.com/repos/smithdak/base/releases/latest" | jq -r '.tag_name')"
+            TAG="$(curl -fsSL -H "Accept: application/vnd.github+json" "https://api.github.com/repos/smithdak/base/releases/latest" | jq -r '.tag_name // empty' | tr -d '\r')"
           fi
+        fi
+        if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+          echo "::error::Could not resolve Base release tag from GitHub Releases API" >&2
+          exit 1
         fi
         case "$TAG" in
           v*) ;;
@@ -176,12 +184,17 @@ runs:
         fi
 
         BASE_BIN="${INSTALL_DIR}/${BIN_NAME}"
-        echo "$INSTALL_DIR" >> "$GITHUB_PATH"
+        if command -v cygpath >/dev/null 2>&1; then
+          PATH_ENTRY="$(cygpath -w "$INSTALL_DIR")"
+        else
+          PATH_ENTRY="$INSTALL_DIR"
+        fi
+        echo "$PATH_ENTRY" >> "$GITHUB_PATH"
         "$BASE_BIN" --version
         echo "base_bin=$BASE_BIN" >> "$GITHUB_OUTPUT"
 
     - name: Verify canon and harness sync drift
-      if: ${{ inputs.check-sync == 'true' }}
+      if: ${{ inputs.check-sync == 'true' && inputs.fleet != 'true' }}
       shell: bash
       env:
         BASE_BIN: ${{ steps.resolve.outputs.base_bin }}
@@ -202,6 +215,7 @@ runs:
       env:
         BASE_BIN: ${{ steps.resolve.outputs.base_bin }}
         TARGET_PATH: ${{ inputs.path }}
+        INPUT_FLEET: ${{ inputs.fleet }}
         INPUT_MIN_SCORE: ${{ inputs.min-score }}
         INPUT_REPORT_PATH: ${{ inputs.report-path }}
         INPUT_SUMMARY: ${{ inputs.summary }}
@@ -216,6 +230,9 @@ runs:
         SUMMARY_MD="${WORK_DIR}/summary.md"
 
         ARGS=(--json ingest "$TARGET_PATH")
+        if [ "$INPUT_FLEET" = "true" ]; then
+          ARGS+=(--fleet)
+        fi
         if [ -n "$INPUT_REPORT_PATH" ]; then
           ARGS+=(--report "$INPUT_REPORT_PATH")
         fi
@@ -233,16 +250,28 @@ runs:
         fi
 
         if [ -s "$OUT_JSON" ]; then
-          OVERALL="$(jq -r '.scorecard.overall' "$OUT_JSON")"
-          GRADE="$(jq -r '.scorecard.grade' "$OUT_JSON")"
-          SPRAWL="$(jq -r '.scorecard.sprawl' "$OUT_JSON")"
-          PORTABILITY="$(jq -r '.scorecard.portability' "$OUT_JSON")"
-          GOVERNANCE="$(jq -r '.scorecard.governance' "$OUT_JSON")"
-          HARNESSES="$(jq -r '(.harnesses // []) | if length == 0 then "none" else join(", ") end' "$OUT_JSON")"
-          AGENTS="$(jq -r '.summary.agents // 0' "$OUT_JSON")"
-          SKILLS="$(jq -r '.summary.skills // 0' "$OUT_JSON")"
-          PIPELINES="$(jq -r '.summary.commands // 0' "$OUT_JSON")"
-          POLICIES="$(jq -r '.summary.policies // 0' "$OUT_JSON")"
+          if [ "$INPUT_FLEET" = "true" ]; then
+            OVERALL="$(jq -r '.average_overall' "$OUT_JSON" | tr -d '\r')"
+            GRADE="$(jq -r '.grade' "$OUT_JSON" | tr -d '\r')"
+            SPRAWL="$(jq -r '.average_sprawl' "$OUT_JSON" | tr -d '\r')"
+            PORTABILITY="$(jq -r '.average_portability' "$OUT_JSON" | tr -d '\r')"
+            GOVERNANCE="$(jq -r '.average_governance' "$OUT_JSON" | tr -d '\r')"
+            AGENTS="$(jq -r '.total_agents // 0' "$OUT_JSON" | tr -d '\r')"
+            SKILLS="$(jq -r '.total_skills // 0' "$OUT_JSON" | tr -d '\r')"
+            PIPELINES="$(jq -r '.total_commands // 0' "$OUT_JSON" | tr -d '\r')"
+            POLICIES="$(jq -r '.total_policies // 0' "$OUT_JSON" | tr -d '\r')"
+          else
+            OVERALL="$(jq -r '.scorecard.overall' "$OUT_JSON" | tr -d '\r')"
+            GRADE="$(jq -r '.scorecard.grade' "$OUT_JSON" | tr -d '\r')"
+            SPRAWL="$(jq -r '.scorecard.sprawl' "$OUT_JSON" | tr -d '\r')"
+            PORTABILITY="$(jq -r '.scorecard.portability' "$OUT_JSON" | tr -d '\r')"
+            GOVERNANCE="$(jq -r '.scorecard.governance' "$OUT_JSON" | tr -d '\r')"
+            HARNESSES="$(jq -r '(.harnesses // []) | if length == 0 then "none" else join(", ") end' "$OUT_JSON" | tr -d '\r')"
+            AGENTS="$(jq -r '.summary.agents // 0' "$OUT_JSON" | tr -d '\r')"
+            SKILLS="$(jq -r '.summary.skills // 0' "$OUT_JSON" | tr -d '\r')"
+            PIPELINES="$(jq -r '.summary.commands // 0' "$OUT_JSON" | tr -d '\r')"
+            POLICIES="$(jq -r '.summary.policies // 0' "$OUT_JSON" | tr -d '\r')"
+          fi
 
           {
             echo "overall=$OVERALL"
@@ -264,23 +293,47 @@ runs:
 
           {
             echo "<!-- base-governance-scorecard -->"
-            echo "## Base Governance Scorecard — Grade **${GRADE}** (${OVERALL}/100)"
-            echo ""
-            if [ -n "$GATE_LINE" ]; then
-              echo "$GATE_LINE"
+            if [ "$INPUT_FLEET" = "true" ]; then
+              REPO_COUNT="$(jq -r '.repo_count // 0' "$OUT_JSON" | tr -d '\r')"
+              GOV_COUNT="$(jq -r '.governed_count // 0' "$OUT_JSON" | tr -d '\r')"
+              COV_PCT="$(jq -r '.coverage_pct // 0' "$OUT_JSON" | tr -d '\r')"
+              echo "## Base Fleet Governance Scorecard — Grade **${GRADE}** (${OVERALL}/100)"
               echo ""
+              if [ -n "$GATE_LINE" ]; then
+                echo "$GATE_LINE"
+                echo ""
+              fi
+              echo "| Dimension | Score |"
+              echo "|---|---|"
+              echo "| **Fleet Average** | **${OVERALL}/100 (Grade ${GRADE})** |"
+              echo "| Base Coverage | ${COV_PCT}% (${GOV_COUNT}/${REPO_COUNT} repos) |"
+              echo "| Avg Sprawl Control | ${SPRAWL}/100 |"
+              echo "| Avg Cross-Harness Portability | ${PORTABILITY}/100 |"
+              echo "| Avg Governance & Proof | ${GOVERNANCE}/100 |"
+              echo ""
+              echo "**Fleet Totals:** ${REPO_COUNT} repos · ${AGENTS} agents · ${SKILLS} skills · ${PIPELINES} pipelines · ${POLICIES} policies"
+              echo ""
+              echo "### Top Risks"
+              jq -r '(.top_risks // []) | if length == 0 then "- None." else map("- " + .) | join("\n") end' "$OUT_JSON" | tr -d '\r'
+            else
+              echo "## Base Governance Scorecard — Grade **${GRADE}** (${OVERALL}/100)"
+              echo ""
+              if [ -n "$GATE_LINE" ]; then
+                echo "$GATE_LINE"
+                echo ""
+              fi
+              echo "| Dimension | Score |"
+              echo "|---|---|"
+              echo "| **Overall** | **${OVERALL}/100 (Grade ${GRADE})** |"
+              echo "| Sprawl Control | ${SPRAWL}/100 |"
+              echo "| Cross-Harness Portability | ${PORTABILITY}/100 |"
+              echo "| Governance & Proof | ${GOVERNANCE}/100 |"
+              echo ""
+              echo "**Discovered:** harnesses \`${HARNESSES}\` · ${AGENTS} agents · ${SKILLS} skills · ${PIPELINES} pipelines · ${POLICIES} policies"
+              echo ""
+              echo "### Findings"
+              jq -r '(.scorecard.findings // []) | if length == 0 then "- No findings." else map("- **[" + .severity + "]** (`" + .dimension + "`) " + .message) | join("\n") end' "$OUT_JSON" | tr -d '\r'
             fi
-            echo "| Dimension | Score |"
-            echo "|---|---|"
-            echo "| **Overall** | **${OVERALL}/100 (Grade ${GRADE})** |"
-            echo "| Sprawl Control | ${SPRAWL}/100 |"
-            echo "| Cross-Harness Portability | ${PORTABILITY}/100 |"
-            echo "| Governance & Proof | ${GOVERNANCE}/100 |"
-            echo ""
-            echo "**Discovered:** harnesses \`${HARNESSES}\` · ${AGENTS} agents · ${SKILLS} skills · ${PIPELINES} pipelines · ${POLICIES} policies"
-            echo ""
-            echo "### Findings"
-            jq -r '(.scorecard.findings // []) | if length == 0 then "- No findings." else map("- **[" + .severity + "]** (`" + .dimension + "`) " + .message) | join("\n") end' "$OUT_JSON"
           } > "$SUMMARY_MD"
 
           if [ "$INPUT_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -288,13 +341,18 @@ runs:
           fi
 
           if [ "$INPUT_COMMENT_PR" = "true" ] && [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ -n "${GH_TOKEN:-}" ]; then
-            PR_NUM="$(jq -r '.pull_request.number // empty' "$GITHUB_EVENT_PATH")"
-            if [ -n "$PR_NUM" ]; then
-              EXISTING_ID="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments" --jq '[.[] | select(.body | contains("<!-- base-governance-scorecard -->")) | .id] | first // empty' || true)"
+            PR_NUM="$(jq -r '.pull_request.number // empty' "$GITHUB_EVENT_PATH" | tr -d '\r')"
+            IS_FORK="$(jq -r '.pull_request.head.repo.fork // false' "$GITHUB_EVENT_PATH" | tr -d '\r')"
+            if [ -n "$PR_NUM" ] && [ "$IS_FORK" != "true" ]; then
+              if [ "$(wc -c < "$SUMMARY_MD")" -gt 64000 ]; then
+                awk '{ if (len + length($0) + 1 > 64000) { print ""; print "_(Truncated to fit GitHub comment size limit)_"; exit } print; len += length($0) + 1 }' "$SUMMARY_MD" > "${SUMMARY_MD}.trunc"
+                mv "${SUMMARY_MD}.trunc" "$SUMMARY_MD"
+              fi
+              EXISTING_ID="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments" --jq '.[] | select((.body // "") | contains("<!-- base-governance-scorecard -->")) | .id' | tr -d '\r' | head -n 1 || true)"
               if [ -n "$EXISTING_ID" ]; then
-                gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" --method PATCH -F body=@"$SUMMARY_MD" >/dev/null
+                gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" --method PATCH -F body=@"$SUMMARY_MD" >/dev/null || echo "::warning::Failed to update PR scorecard comment" >&2
               else
-                gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments" --method POST -F body=@"$SUMMARY_MD" >/dev/null
+                gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments" --method POST -F body=@"$SUMMARY_MD" >/dev/null || echo "::warning::Failed to post PR scorecard comment" >&2
               fi
             fi
           fi

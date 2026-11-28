@@ -571,3 +571,36 @@ to. Newest entries at the bottom.
 - **Commits us to:** keeping CI enforcement, installer verification, and PR scorecard reporting
   stateless, verifiable, and self-contained inside repository files and GitHub Releases with zero
   telemetry or hosted runtime dependencies.
+
+## D-034: Multi-repo fleet governance auditing via `base ingest --fleet`
+
+- **Status:** accepted (2026-11-28)
+- **Context:** Engineering leaders and AppSec teams rarely operate on a single repository; AI tool
+  sprawl and ungoverned configs accumulate unevenly across dozens of repositories. Auditing repos one
+  at a time obscures organization-wide Base coverage, harness adoption, and highest-risk targets.
+- **Decision:** Add `--fleet` to `base ingest <dir>` to safely discover repository and standalone
+  harness roots under `<dir>` (stopping recursion once a repo root is matched so nested test fixtures
+  are never double-counted, and never following symlinks via `DirEntry::file_type`). Aggregate metrics
+  into `FleetIngestion` (coverage %, average/min/max scores, grade distribution, harness adoption,
+  and top organization risks), render filterable standalone HTML/Markdown fleet scorecards, and apply
+  `--min-score` against `average_overall`.
+- **Commits us to:** read-only, non-symlink-following workspace discovery that keeps fleet scans out
+  of single-repo `--run` folders while giving org leaders an instant portfolio baseline.
+
+## D-035: Deterministic tamper-evident compliance audit packets via `base log --export`
+
+- **Status:** accepted (2026-11-28)
+- **Context:** Compliance packs such as `soc2-delivery` produce rich local governance artifacts
+  (hash-pinned packs, generated sync manifests, human `pass/fail` work verdicts, immutable approval
+  files, and SHA-256 verifier receipts), but auditors and release approvers need one consolidated,
+  verifiable packet they can inspect and archive without reading raw `.base/` directories.
+- **Decision:** Add `--export <PATH>` (`.html`, `.json`, `.md`) to `base log [<slug>]`. When
+  exported, Base re-verifies every vendored pack file against `config.packs` SHA-256 records and
+  every generated surface against `config.generated`, collects human stage approvals, unresolved
+  `.request` gates, work verdicts, and verifier check summaries (excluding raw command stdout/stderr
+  to prevent secret leakage), computes SHA-256 digests over regular non-symlink artifact files in
+  scope, and derives a canonical `root_digest`. Posture reports `verified` only when packs,
+  surfaces, pending approvals, and verifiers all pass cleanly; any tampering, drift, or unresolved
+  gate flips posture to `attention-required`.
+- **Commits us to:** honest cryptographic posture verification with symlink/traversal guards,
+  secret-minimized evidence metadata, and deterministic `root_digest` reproducibility.

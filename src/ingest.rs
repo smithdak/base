@@ -236,13 +236,392 @@ pub struct Ingestion {
     pub scorecard: Scorecard,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct FleetRepoSummary {
+    pub name: String,
+    pub relative_path: String,
+    pub source_kind: SourceKind,
+    pub harnesses: Vec<String>,
+    pub base_managed: bool,
+    pub summary: Summary,
+    pub scorecard: Scorecard,
+    pub cluster_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_finding: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FleetRepoError {
+    pub relative_path: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FleetIngestion {
+    pub root: String,
+    pub format_verified: String,
+    pub repo_count: usize,
+    pub governed_count: usize,
+    pub ungoverned_count: usize,
+    pub coverage_pct: u8,
+    pub average_overall: u8,
+    pub average_sprawl: u8,
+    pub average_portability: u8,
+    pub average_governance: u8,
+    pub grade: String,
+    pub min_overall: u8,
+    pub max_overall: u8,
+    pub grade_distribution: BTreeMap<String, usize>,
+    pub harness_adoption: BTreeMap<String, usize>,
+    pub total_agents: usize,
+    pub total_skills: usize,
+    pub total_commands: usize,
+    pub total_policies: usize,
+    pub total_clusters: usize,
+    pub top_risks: Vec<String>,
+    pub repos: Vec<FleetRepoSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<FleetRepoError>,
+}
+
+pub(crate) fn grade_for_score(score: u8) -> &'static str {
+    match score {
+        90..=100 => "A",
+        80..=89 => "B",
+        70..=79 => "C",
+        60..=69 => "D",
+        _ => "F",
+    }
+}
+
+fn finding_rank(severity: &str) -> u8 {
+    match severity {
+        "high" => 0,
+        "medium" => 1,
+        "low" => 2,
+        _ => 3,
+    }
+}
+
+fn display_clean(path: &Path) -> String {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = resolved.to_string_lossy().replace('\\', "/");
+    text.strip_prefix("//?/")
+        .or_else(|| text.strip_prefix("\\\\?\\"))
+        .unwrap_or(&text)
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// Discover repositories or standalone harness directories under `root` and aggregate
+/// an org-wide governance scorecard without modifying any repository files.
+pub fn ingest_fleet(root: &Path) -> Result<FleetIngestion> {
+    if !root.is_dir() {
+        anyhow::bail!("fleet source {} is not a directory", root.display());
+    }
+    let clean_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut errors = Vec::new();
+    let repo_dirs = discover_fleet_repos(&clean_root, &mut errors)?;
+    if repo_dirs.is_empty() && errors.is_empty() {
+        anyhow::bail!(
+            "no repositories or harness directories discovered under {}",
+            display_clean(&clean_root)
+        );
+    }
+
+    let mut repos = Vec::with_capacity(repo_dirs.len());
+    let mut grade_distribution: BTreeMap<String, usize> = ["A", "B", "C", "D", "F"]
+        .into_iter()
+        .map(|g| (g.to_owned(), 0usize))
+        .collect();
+    let mut harness_adoption: BTreeMap<String, usize> = BTreeMap::new();
+
+    let mut sum_overall: usize = 0;
+    let mut sum_sprawl: usize = 0;
+    let mut sum_portability: usize = 0;
+    let mut sum_governance: usize = 0;
+    let mut min_overall = u8::MAX;
+    let mut max_overall = 0u8;
+    let mut governed_count = 0usize;
+    let mut total_agents = 0usize;
+    let mut total_skills = 0usize;
+    let mut total_commands = 0usize;
+    let mut total_policies = 0usize;
+    let mut total_clusters = 0usize;
+    let mut missing_hooks_count = 0usize;
+    let mut sprawl_repos_count = 0usize;
+    let mut below_threshold_count = 0usize;
+
+    for repo_dir in repo_dirs {
+        let relative_path = match repo_dir.strip_prefix(&clean_root) {
+            Ok(rel) if rel.as_os_str().is_empty() => ".".to_owned(),
+            Ok(rel) => display(rel),
+            Err(_) => display_clean(&repo_dir),
+        };
+        let ingestion = match ingest(&repo_dir) {
+            Ok(ing) => ing,
+            Err(err) => {
+                errors.push(FleetRepoError {
+                    relative_path,
+                    error: err.to_string(),
+                });
+                continue;
+            }
+        };
+        let base_managed = ingestion.harnesses.iter().any(|h| h == "base");
+        if base_managed {
+            governed_count += 1;
+        }
+        for h in &ingestion.harnesses {
+            *harness_adoption.entry(h.clone()).or_insert(0) += 1;
+        }
+        *grade_distribution
+            .entry(ingestion.scorecard.grade.clone())
+            .or_insert(0) += 1;
+
+        sum_overall += usize::from(ingestion.scorecard.overall);
+        sum_sprawl += usize::from(ingestion.scorecard.sprawl);
+        sum_portability += usize::from(ingestion.scorecard.portability);
+        sum_governance += usize::from(ingestion.scorecard.governance);
+        min_overall = min_overall.min(ingestion.scorecard.overall);
+        max_overall = max_overall.max(ingestion.scorecard.overall);
+
+        total_agents += ingestion.summary.agents;
+        total_skills += ingestion.summary.skills;
+        total_commands += ingestion.summary.commands;
+        total_policies += ingestion.summary.policies;
+        total_clusters += ingestion.clusters.len();
+
+        if ingestion.summary.policies == 0 {
+            missing_hooks_count += 1;
+        }
+        if !ingestion.clusters.is_empty() {
+            sprawl_repos_count += 1;
+        }
+        if ingestion.scorecard.overall < 70 {
+            below_threshold_count += 1;
+        }
+
+        let top_finding = ingestion
+            .scorecard
+            .findings
+            .iter()
+            .filter(|f| f.severity != "ok")
+            .min_by_key(|f| finding_rank(&f.severity))
+            .map(|f| f.message.clone());
+
+        let name = repo_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| relative_path.clone());
+
+        repos.push(FleetRepoSummary {
+            name,
+            relative_path,
+            source_kind: ingestion.source_kind,
+            harnesses: ingestion.harnesses,
+            base_managed,
+            cluster_count: ingestion.clusters.len(),
+            summary: ingestion.summary,
+            scorecard: ingestion.scorecard,
+            top_finding,
+        });
+    }
+
+    if repos.is_empty() {
+        anyhow::bail!(
+            "failed to audit any repositories under {}: {}",
+            display_clean(&clean_root),
+            errors
+                .iter()
+                .map(|e| format!("{}: {}", e.relative_path, e.error))
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
+    }
+
+    repos.sort_by(|a, b| {
+        a.scorecard
+            .overall
+            .cmp(&b.scorecard.overall)
+            .then_with(|| a.relative_path.cmp(&b.relative_path))
+    });
+
+    let repo_count = repos.len();
+    let avg = |sum: usize| -> u8 { ((sum + repo_count / 2) / repo_count).min(100) as u8 };
+    let average_overall = avg(sum_overall);
+    let average_sprawl = avg(sum_sprawl);
+    let average_portability = avg(sum_portability);
+    let average_governance = avg(sum_governance);
+    let ungoverned_count = repo_count - governed_count;
+    let coverage_pct = ((governed_count * 100 + repo_count / 2) / repo_count).min(100) as u8;
+    let grade = grade_for_score(average_overall).to_owned();
+
+    let mut top_risks = Vec::new();
+    if ungoverned_count > 0 {
+        top_risks.push(format!(
+            "{ungoverned_count} of {repo_count} repositories lack a verified Base canonical operating model (.base/base.toml)"
+        ));
+    }
+    if missing_hooks_count > 0 {
+        top_risks.push(format!(
+            "{missing_hooks_count} of {repo_count} repositories have zero lifecycle policy hooks enforcing runtime guardrails"
+        ));
+    }
+    if sprawl_repos_count > 0 {
+        top_risks.push(format!(
+            "{sprawl_repos_count} repositories exhibit cross-agent sprawl or duplicated tool clusters ({total_clusters} signal(s) total)"
+        ));
+    }
+    if below_threshold_count > 0 {
+        top_risks.push(format!(
+            "{below_threshold_count} repositories score below 70/100 (Grade D/F) and fail standard CI governance gates"
+        ));
+    }
+    if !errors.is_empty() {
+        top_risks.push(format!(
+            "{} path(s) could not be fully scanned due to I/O or permission errors",
+            errors.len()
+        ));
+    }
+    if top_risks.is_empty() {
+        top_risks.push(format!(
+            "All {repo_count} audited repositories maintain Base-governed lifecycle controls and Grade A–C hygiene"
+        ));
+    }
+
+    Ok(FleetIngestion {
+        root: display_clean(&clean_root),
+        format_verified: FORMAT_VERIFIED.to_owned(),
+        repo_count,
+        governed_count,
+        ungoverned_count,
+        coverage_pct,
+        average_overall,
+        average_sprawl,
+        average_portability,
+        average_governance,
+        grade,
+        min_overall,
+        max_overall,
+        grade_distribution,
+        harness_adoption,
+        total_agents,
+        total_skills,
+        total_commands,
+        total_policies,
+        total_clusters,
+        top_risks,
+        repos,
+        errors,
+    })
+}
+
+fn discover_fleet_repos(root: &Path, errors: &mut Vec<FleetRepoError>) -> Result<Vec<PathBuf>> {
+    if is_fleet_candidate(root) {
+        return Ok(vec![root.to_path_buf()]);
+    }
+    let mut found = Vec::new();
+    collect_fleet_repos(root, root, 0, &mut found, errors);
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
+fn collect_fleet_repos(
+    scan_root: &Path,
+    dir: &Path,
+    depth: usize,
+    found: &mut Vec<PathBuf>,
+    errors: &mut Vec<FleetRepoError>,
+) {
+    const MAX_DEPTH: usize = 3;
+    if depth >= MAX_DEPTH {
+        return;
+    }
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) => {
+            let rel = dir
+                .strip_prefix(scan_root)
+                .map(display)
+                .unwrap_or_else(|_| display(dir));
+            errors.push(FleetRepoError {
+                relative_path: if rel.is_empty() { ".".to_owned() } else { rel },
+                error: err.to_string(),
+            });
+            return;
+        }
+    };
+    let mut children = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&path)
+            && crate::integrity::is_link_or_reparse_point(&meta)
+        {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.')
+            || matches!(
+                name.as_ref(),
+                "node_modules" | "target" | "dist" | "build" | "venv" | "vendor" | "__pycache__"
+            )
+        {
+            continue;
+        }
+        children.push(path);
+    }
+    children.sort();
+    for child in children {
+        if is_fleet_candidate(&child) {
+            found.push(child);
+        } else {
+            collect_fleet_repos(scan_root, &child, depth + 1, found, errors);
+        }
+    }
+}
+
+fn is_fleet_candidate(dir: &Path) -> bool {
+    const MARKERS: &[&str] = &[
+        ".git",
+        ".base/base.toml",
+        ".claude-plugin/plugin.json",
+        ".claude",
+        ".cursor",
+        ".cursorrules",
+        ".codex",
+        ".github/agents",
+        ".github/prompts",
+        ".github/hooks",
+        ".github/copilot-instructions.md",
+        ".agents/skills",
+        "CLAUDE.md",
+        "AGENTS.md",
+    ];
+    MARKERS
+        .iter()
+        .any(|marker| fs::symlink_metadata(dir.join(marker)).is_ok())
+}
+
 /// Resolve the project root and the `.claude` directory from whatever the user
 /// pointed at — the project root, or the `.claude` directory itself.
 fn resolve_roots(path: &Path) -> (PathBuf, PathBuf, bool) {
     // A plugin root carries its manifest; definitions sit at the root itself.
-    if path.join(".claude-plugin").join("plugin.json").is_file() {
+    if is_regular_dir_no_link(&path.join(".claude-plugin"))
+        && is_regular_file_no_link(&path.join(".claude-plugin").join("plugin.json"))
+    {
         let nested = path.join(".claude");
-        let claude_dir = if nested.is_dir() {
+        let claude_dir = if is_regular_dir_no_link(&nested) {
             nested
         } else {
             path.to_path_buf()
@@ -250,28 +629,73 @@ fn resolve_roots(path: &Path) -> (PathBuf, PathBuf, bool) {
         return (path.to_path_buf(), claude_dir, false);
     }
     let nested = path.join(".claude");
-    if nested.is_dir() {
+    if is_regular_dir_no_link(&nested) {
         return (path.to_path_buf(), nested, false);
     }
-    // Pointed at the `.claude` directory itself.
-    let is_claude_dir = path.file_name().and_then(|name| name.to_str()) == Some(".claude")
-        || DEFINITION_DIRS.iter().any(|kind| path.join(kind).is_dir());
+    // Only treat `path` as a direct `.claude` folder when explicitly named `.claude`
+    // or when it is a loose bundle carrying Claude config markers without repository/project markers.
+    let has_repo_or_project_root = [
+        ".git",
+        ".base",
+        ".cursor",
+        ".codex",
+        ".github",
+        ".agents",
+        "Cargo.toml",
+        "package.json",
+        "pyproject.toml",
+    ]
+    .iter()
+    .any(|m| fs::symlink_metadata(path.join(m)).is_ok());
+    let has_claude_marker = ["settings.json", "settings.local.json", "CLAUDE.md"]
+        .iter()
+        .any(|m| is_regular_file_no_link(&path.join(m)));
+    let is_claude_dir = is_regular_dir_no_link(path)
+        && (path.file_name().and_then(|name| name.to_str()) == Some(".claude")
+            || (!has_repo_or_project_root
+                && has_claude_marker
+                && DEFINITION_DIRS
+                    .iter()
+                    .any(|kind| is_regular_dir_no_link(&path.join(kind)))));
     if is_claude_dir {
-        let project_root = path.parent().unwrap_or(path).to_path_buf();
-        return (project_root, path.to_path_buf(), true);
+        let (project_root, resolved_claude) = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => {
+                (parent.to_path_buf(), path.to_path_buf())
+            }
+            _ => match std::path::absolute(path)
+                .ok()
+                .or_else(|| path.canonicalize().ok())
+            {
+                Some(abs) => match abs.parent() {
+                    Some(parent) => (parent.to_path_buf(), abs),
+                    None => (abs.clone(), abs),
+                },
+                None => (path.to_path_buf(), path.to_path_buf()),
+            },
+        };
+        return (project_root, resolved_claude, true);
     }
     (path.to_path_buf(), path.to_path_buf(), false)
 }
 
 /// Understand the source system rooted at `path`.
 pub fn ingest(path: &Path) -> Result<Ingestion> {
-    if !path.is_dir() {
+    let path_meta = fs::symlink_metadata(path)
+        .with_context(|| format!("ingest source {} is not a directory", path.display()))?;
+    if crate::integrity::is_link_or_reparse_point(&path_meta) {
+        anyhow::bail!(
+            "ingest source {} traverses a symlink or reparse point",
+            path.display()
+        );
+    }
+    if !path_meta.is_dir() {
         anyhow::bail!("ingest source {} is not a directory", path.display());
     }
     let (project_root, claude_dir, direct_claude) = resolve_roots(path);
 
     let manifest_path = project_root.join(".claude-plugin").join("plugin.json");
-    let has_plugin = manifest_path.is_file();
+    let has_plugin = is_regular_dir_no_link(&project_root.join(".claude-plugin"))
+        && is_regular_file_no_link(&manifest_path);
     let plugin = if has_plugin {
         Some(read_plugin(&manifest_path)?)
     } else {
@@ -314,13 +738,19 @@ pub fn ingest(path: &Path) -> Result<Ingestion> {
     let mut harnesses = Vec::new();
     if has_plugin
         || direct_claude
-        || project_root.join(".claude").is_dir()
-        || project_root.join("CLAUDE.md").is_file()
+        || is_regular_dir_no_link(&project_root.join(".claude"))
+        || is_regular_file_no_link(&project_root.join("CLAUDE.md"))
         || definitions.len() > claude_before
         || !config.is_empty()
     {
         push_unique(&mut harnesses, "claude".to_owned());
     }
+
+    let base_health = if !direct_claude {
+        inspect_base_health(&project_root)
+    } else {
+        BaseHealth::default()
+    };
 
     if !direct_claude {
         if read_cursor_surfaces(&project_root, &mut definitions)? {
@@ -337,7 +767,7 @@ pub fn ingest(path: &Path) -> Result<Ingestion> {
         {
             push_unique(&mut harnesses, "codex".to_owned());
         }
-        if project_root.join(".base/base.toml").is_file() {
+        if base_health.valid {
             push_unique(&mut harnesses, "base".to_owned());
         }
     }
@@ -361,10 +791,10 @@ pub fn ingest(path: &Path) -> Result<Ingestion> {
         }
     };
 
-    let generated_paths = read_base_generated_paths(&project_root);
-    let clusters = cluster_definitions(&definitions, &generated_paths);
-    let definitions = deduplicate_base_generated(definitions, &generated_paths);
-    let scan_claude_content = has_plugin || direct_claude || project_root.join(".claude").is_dir();
+    let clusters = cluster_definitions(&definitions, &base_health.generated_paths);
+    let definitions = deduplicate_base_generated(definitions, &base_health.generated_paths);
+    let scan_claude_content =
+        has_plugin || direct_claude || is_regular_dir_no_link(&project_root.join(".claude"));
     let (content, files_scanned) = if scan_claude_content {
         classify_content(&claude_dir, &project_root)
     } else {
@@ -374,8 +804,8 @@ pub fn ingest(path: &Path) -> Result<Ingestion> {
     let ingestion = Ingestion {
         source_kind,
         harnesses,
-        root: display(&project_root),
-        claude_dir: display(&claude_dir),
+        root: display_clean(&project_root),
+        claude_dir: display_clean(&claude_dir),
         format_verified: FORMAT_VERIFIED.to_owned(),
         plugin,
         definitions,
@@ -386,12 +816,22 @@ pub fn ingest(path: &Path) -> Result<Ingestion> {
         summary: Summary::default(),
         scorecard: Scorecard::default(),
     };
-    Ok(finish(ingestion, files_scanned))
+    Ok(finish(ingestion, files_scanned, &base_health))
 }
 
-fn finish(mut ingestion: Ingestion, files_scanned: usize) -> Ingestion {
+fn finish(mut ingestion: Ingestion, files_scanned: usize, base_health: &BaseHealth) -> Ingestion {
+    let mut source_files = BTreeSet::new();
+    for def in &ingestion.definitions {
+        let base_path = def.source.split('#').next().unwrap_or(&def.source);
+        if !base_path.is_empty() {
+            source_files.insert(base_path);
+        }
+    }
+    for src in &ingestion.config.sources {
+        source_files.insert(src.as_str());
+    }
     let mut summary = Summary {
-        files_scanned,
+        files_scanned: files_scanned + source_files.len(),
         ..Summary::default()
     };
     for def in &ingestion.definitions {
@@ -418,14 +858,14 @@ fn finish(mut ingestion: Ingestion, files_scanned: usize) -> Ingestion {
         .sort_by(|a, b| a.source.cmp(&b.source).then(a.name.cmp(&b.name)));
     ingestion.content.sort_by(|a, b| a.path.cmp(&b.path));
     ingestion.summary = summary;
-    ingestion.scorecard = build_scorecard(&ingestion);
+    ingestion.scorecard = build_scorecard(&ingestion, base_health);
     ingestion
 }
 
-fn build_scorecard(ingestion: &Ingestion) -> Scorecard {
+fn build_scorecard(ingestion: &Ingestion, base_health: &BaseHealth) -> Scorecard {
     let s = &ingestion.summary;
     let c = &ingestion.config;
-    let has_base = ingestion.harnesses.iter().any(|h| h == "base");
+    let has_valid_base = base_health.valid;
     let non_base_count = ingestion.harnesses.iter().filter(|h| *h != "base").count();
     let mut findings = Vec::new();
 
@@ -459,19 +899,23 @@ fn build_scorecard(ingestion: &Ingestion) -> Scorecard {
     }
     if s.state_dirs + s.generated_dirs > 0 {
         sprawl -= 10;
+        let mut parts = Vec::new();
+        if s.state_dirs > 0 {
+            parts.push(format!("{} runtime state", s.state_dirs));
+        }
+        if s.generated_dirs > 0 {
+            parts.push(format!("{} generated dir(s)", s.generated_dirs));
+        }
         findings.push(ScoreFinding {
             dimension: "sprawl".to_owned(),
             severity: "medium".to_owned(),
-            message: format!(
-                "{} runtime state and {} generated dir(s) mixed into harness config",
-                s.state_dirs, s.generated_dirs
-            ),
+            message: format!("{} mixed into harness config", parts.join(" and ")),
         });
     }
 
     // 2. Cross-Harness Portability
     let mut portability: i32 = 100;
-    if !has_base {
+    if !base_health.present {
         if non_base_count <= 1 {
             portability -= 35;
             findings.push(ScoreFinding {
@@ -497,6 +941,8 @@ fn build_scorecard(ingestion: &Ingestion) -> Scorecard {
                 ),
             });
         }
+    } else if !has_valid_base {
+        portability -= 30;
     }
     let non_portable_defs = ingestion
         .definitions
@@ -532,7 +978,7 @@ fn build_scorecard(ingestion: &Ingestion) -> Scorecard {
             .definitions
             .iter()
             .any(|d| d.target == Some(CanonKind::Gate))
-        || has_base;
+        || (has_valid_base && base_health.has_gates);
     if has_gates {
         governance += 20;
     } else {
@@ -543,13 +989,20 @@ fn build_scorecard(ingestion: &Ingestion) -> Scorecard {
                 .to_owned(),
         });
     }
-    if has_base {
+    if has_valid_base {
         governance += 25;
         findings.push(ScoreFinding {
             dimension: "governance".to_owned(),
             severity: "ok".to_owned(),
             message: "managed by Base canonical operating model with drift-checked surfaces"
                 .to_owned(),
+        });
+    } else if let Some(issue) = &base_health.issue {
+        governance = governance.saturating_sub(45).min(45);
+        findings.push(ScoreFinding {
+            dimension: "governance".to_owned(),
+            severity: "high".to_owned(),
+            message: format!("Base operating model verification failed: {issue}"),
         });
     }
     if ingestion
@@ -562,7 +1015,13 @@ fn build_scorecard(ingestion: &Ingestion) -> Scorecard {
     if s.commands > 0 {
         governance += 10;
     }
-    if ingestion.definitions.is_empty() && !has_base {
+    if s.policies == 0 {
+        governance = governance.min(70);
+    }
+    if !has_gates {
+        governance = governance.min(70);
+    }
+    if ingestion.definitions.is_empty() && !has_valid_base {
         governance = governance.min(20);
     }
     if c.allow > 50 && c.deny == 0 {
@@ -575,14 +1034,7 @@ fn build_scorecard(ingestion: &Ingestion) -> Scorecard {
     let overall =
         ((u16::from(sprawl) * 30 + u16::from(portability) * 30 + u16::from(governance) * 40) / 100)
             as u8;
-    let grade = match overall {
-        90..=100 => "A",
-        80..=89 => "B",
-        70..=79 => "C",
-        60..=69 => "D",
-        _ => "F",
-    }
-    .to_owned();
+    let grade = grade_for_score(overall).to_owned();
 
     if findings.is_empty() {
         findings.push(ScoreFinding {
@@ -629,8 +1081,8 @@ struct PluginManifest {
 }
 
 fn read_plugin(path: &Path) -> Result<PluginInfo> {
-    let source =
-        fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let source = read_utf8_no_link(path)
+        .with_context(|| format!("cannot read regular plugin manifest {}", path.display()))?;
     let manifest: PluginManifest = serde_json::from_str(&source)
         .with_context(|| format!("invalid plugin manifest JSON in {}", path.display()))?;
     let mcp_servers = manifest
@@ -659,8 +1111,9 @@ struct ClaudeFront {
 
 fn read_agents(bases: &[PathBuf], project_root: &Path, out: &mut Vec<Artifact>) -> Result<()> {
     for (relative, path) in markdown_files(bases, project_root, "agents") {
-        let source =
-            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let Some(source) = read_safe_subfile(project_root, &path) else {
+            continue;
+        };
         let front = parse_front(&source);
         let tools = front
             .extra
@@ -695,24 +1148,23 @@ fn read_agents(bases: &[PathBuf], project_root: &Path, out: &mut Vec<Artifact>) 
 fn read_skills(bases: &[PathBuf], project_root: &Path, out: &mut Vec<Artifact>) -> Result<()> {
     for base in dedup(bases) {
         let skills_root = base.join("skills");
-        if !skills_root.is_dir() {
+        if !is_safe_subdir(project_root, &skills_root) {
             continue;
         }
         for entry in fs::read_dir(&skills_root)
             .with_context(|| format!("cannot read {}", skills_root.display()))?
         {
             let entry = entry?;
-            if !entry.file_type()?.is_dir() {
+            let entry_path = entry.path();
+            if !is_regular_dir_no_link(&entry_path) {
                 continue;
             }
             let skill_md = entry.path().join("SKILL.md");
-            if !skill_md.is_file() {
+            let Some(source) = read_safe_subfile(project_root, &skill_md) else {
                 continue;
-            }
+            };
             let dir_name = entry.file_name().to_string_lossy().into_owned();
             let relative = format!("{}/skills/{dir_name}/SKILL.md", rel(project_root, &base));
-            let source = fs::read_to_string(&skill_md)
-                .with_context(|| format!("cannot read {}", skill_md.display()))?;
             let (front, body) = match split_frontmatter(&source) {
                 Ok((fm, body)) => (parse_front_str(fm), body.to_owned()),
                 Err(_) => (ClaudeFront::empty(), source.clone()),
@@ -751,8 +1203,9 @@ fn read_skills(bases: &[PathBuf], project_root: &Path, out: &mut Vec<Artifact>) 
 
 fn read_commands(bases: &[PathBuf], project_root: &Path, out: &mut Vec<Artifact>) -> Result<()> {
     for (relative, path) in markdown_files(bases, project_root, "commands") {
-        let source =
-            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let Some(source) = read_safe_subfile(project_root, &path) else {
+            continue;
+        };
         let front = parse_front(&source);
         let body = split_frontmatter(&source)
             .map(|(_, body)| body.to_owned())
@@ -816,16 +1269,17 @@ fn read_settings(
     ];
     let mut seen = BTreeSet::new();
     for path in candidates {
-        if !path.is_file() || !seen.insert(path.clone()) {
+        if !seen.insert(path.clone()) {
             continue;
         }
+        let Some(source) = read_safe_subfile(project_root, &path) else {
+            continue;
+        };
         let relative = rel_file(project_root, &path);
-        let source =
-            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&source)
-            .with_context(|| format!("invalid JSON in {}", path.display()))?;
-        parse_hooks(&relative, &value, definitions);
-        summarize_permissions(&relative, &value, config);
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&source) {
+            parse_hooks(&relative, &value, definitions);
+            summarize_permissions(&relative, &value, config);
+        }
     }
     Ok(())
 }
@@ -969,10 +1423,23 @@ fn is_standing_denial(rule: &str) -> bool {
 fn read_instructions(project_root: &Path, claude_dir: &Path, out: &mut Vec<Artifact>) {
     let mut seen = BTreeSet::new();
     for path in [project_root.join("CLAUDE.md"), claude_dir.join("CLAUDE.md")] {
-        if !path.is_file() || !seen.insert(path.clone()) {
+        if !seen.insert(path.clone()) {
             continue;
         }
-        let bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let is_safe_file = if let Ok(rel) = path.strip_prefix(project_root) {
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            crate::integrity::probe_relative_path(project_root, &rel_str)
+                .is_ok_and(|s| matches!(s, crate::integrity::RelativePathState::RegularFile))
+        } else {
+            is_regular_file_no_link(&path)
+        };
+        if !is_safe_file {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let bytes = meta.len();
         let mut artifact = Artifact::definition(
             rel_file(project_root, &path),
             "CLAUDE.md".to_owned(),
@@ -992,7 +1459,8 @@ fn read_cursor_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<
     let mut found = false;
     let cursor_dir = project_root.join(".cursor");
 
-    if project_root.join(".cursorrules").is_file() {
+    let cursorrules_path = project_root.join(".cursorrules");
+    if is_regular_file_no_link(&cursorrules_path) {
         found = true;
         out.push(Artifact::definition(
             ".cursorrules".to_owned(),
@@ -1001,51 +1469,53 @@ fn read_cursor_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<
             Fidelity::Manual,
         ));
     }
-    for path in files_with_ext(&cursor_dir.join("rules"), &["mdc", "md"]) {
-        found = true;
-        let source =
-            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        let front = parse_front(&source);
-        let mut artifact = Artifact::definition(
-            rel_file(project_root, &path),
-            front.name.unwrap_or_else(|| file_stem(&path)),
-            CanonKind::Rule,
-            Fidelity::Native,
-        );
-        artifact.description = front.description;
-        out.push(artifact);
-    }
-    for path in files_with_ext(&cursor_dir.join("agents"), &["md"]) {
-        found = true;
-        let source =
-            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        let front = parse_front(&source);
-        let tools = front
-            .extra
-            .get("tools")
-            .map(yaml_string_list)
-            .unwrap_or_default();
-        let mut artifact = Artifact::definition(
-            rel_file(project_root, &path),
-            front.name.unwrap_or_else(|| file_stem(&path)),
-            CanonKind::Agent,
-            Fidelity::Native,
-        );
-        artifact.description = front.description;
-        artifact.tools = tools;
-        out.push(artifact);
-    }
-    if read_skill_dir(&cursor_dir.join("skills"), project_root, out)? {
-        found = true;
-    }
-    let hooks_path = cursor_dir.join("hooks.json");
-    if hooks_path.is_file() {
-        found = true;
-        let source = fs::read_to_string(&hooks_path)
-            .with_context(|| format!("cannot read {}", hooks_path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&source)
-            .with_context(|| format!("invalid JSON in {}", hooks_path.display()))?;
-        parse_cursor_hooks(&rel_file(project_root, &hooks_path), &value, out);
+    if is_regular_dir_no_link(&cursor_dir) {
+        for path in files_with_ext(project_root, &cursor_dir.join("rules"), &["mdc", "md"]) {
+            found = true;
+            let Some(source) = read_safe_subfile(project_root, &path) else {
+                continue;
+            };
+            let front = parse_front(&source);
+            let mut artifact = Artifact::definition(
+                rel_file(project_root, &path),
+                front.name.unwrap_or_else(|| file_stem(&path)),
+                CanonKind::Rule,
+                Fidelity::Native,
+            );
+            artifact.description = front.description;
+            out.push(artifact);
+        }
+        for path in files_with_ext(project_root, &cursor_dir.join("agents"), &["md"]) {
+            found = true;
+            let Some(source) = read_safe_subfile(project_root, &path) else {
+                continue;
+            };
+            let front = parse_front(&source);
+            let tools = front
+                .extra
+                .get("tools")
+                .map(yaml_string_list)
+                .unwrap_or_default();
+            let mut artifact = Artifact::definition(
+                rel_file(project_root, &path),
+                front.name.unwrap_or_else(|| file_stem(&path)),
+                CanonKind::Agent,
+                Fidelity::Native,
+            );
+            artifact.description = front.description;
+            artifact.tools = tools;
+            out.push(artifact);
+        }
+        if read_skill_dir(&cursor_dir.join("skills"), project_root, out)? {
+            found = true;
+        }
+        let hooks_path = cursor_dir.join("hooks.json");
+        if let Some(source) = read_safe_subfile(project_root, &hooks_path) {
+            found = true;
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&source) {
+                parse_cursor_hooks(&rel_file(project_root, &hooks_path), &value, out);
+            }
+        }
     }
     Ok(found)
 }
@@ -1107,7 +1577,7 @@ fn parse_cursor_hooks(relative: &str, value: &serde_json::Value, out: &mut Vec<A
 fn read_codex_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<bool> {
     let mut found = false;
     let agents_md = project_root.join("AGENTS.md");
-    if agents_md.is_file() {
+    if is_regular_file_no_link(&agents_md) {
         found = true;
         out.push(Artifact::definition(
             "AGENTS.md".to_owned(),
@@ -1117,46 +1587,48 @@ fn read_codex_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<b
         ));
     }
     let codex_dir = project_root.join(".codex");
-    for path in files_with_ext(&codex_dir.join("agents"), &["toml"]) {
-        found = true;
-        let source =
-            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        let parsed: toml::Value = toml::from_str(&source)
-            .with_context(|| format!("invalid TOML in {}", path.display()))?;
-        let name = parsed
-            .get("name")
-            .and_then(|v| v.as_str())
-            .map(str::to_owned)
-            .unwrap_or_else(|| file_stem(&path));
-        let mut artifact = Artifact::definition(
-            rel_file(project_root, &path),
-            name,
-            CanonKind::Agent,
-            Fidelity::Native,
-        );
-        artifact.description = parsed
-            .get("description")
-            .and_then(|v| v.as_str())
-            .map(str::to_owned);
-        out.push(artifact);
-    }
-    let hooks_path = codex_dir.join("hooks.json");
-    if hooks_path.is_file() {
-        found = true;
-        let source = fs::read_to_string(&hooks_path)
-            .with_context(|| format!("cannot read {}", hooks_path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&source)
-            .with_context(|| format!("invalid JSON in {}", hooks_path.display()))?;
-        parse_hooks(&rel_file(project_root, &hooks_path), &value, out);
-    }
-    for path in files_with_ext(&codex_dir.join("rules"), &["rules"]) {
-        found = true;
-        out.push(Artifact::definition(
-            rel_file(project_root, &path),
-            file_stem(&path),
-            CanonKind::Gate,
-            Fidelity::Partial,
-        ));
+    if is_regular_dir_no_link(&codex_dir) {
+        for path in files_with_ext(project_root, &codex_dir.join("agents"), &["toml"]) {
+            found = true;
+            let Some(source) = read_safe_subfile(project_root, &path) else {
+                continue;
+            };
+            let Ok(parsed) = toml::from_str::<toml::Value>(&source) else {
+                continue;
+            };
+            let name = parsed
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| file_stem(&path));
+            let mut artifact = Artifact::definition(
+                rel_file(project_root, &path),
+                name,
+                CanonKind::Agent,
+                Fidelity::Native,
+            );
+            artifact.description = parsed
+                .get("description")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            out.push(artifact);
+        }
+        let hooks_path = codex_dir.join("hooks.json");
+        if let Some(source) = read_safe_subfile(project_root, &hooks_path) {
+            found = true;
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&source) {
+                parse_hooks(&rel_file(project_root, &hooks_path), &value, out);
+            }
+        }
+        for path in files_with_ext(project_root, &codex_dir.join("rules"), &["rules"]) {
+            found = true;
+            out.push(Artifact::definition(
+                rel_file(project_root, &path),
+                file_stem(&path),
+                CanonKind::Gate,
+                Fidelity::Partial,
+            ));
+        }
     }
     Ok(found)
 }
@@ -1164,8 +1636,11 @@ fn read_codex_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<b
 fn read_copilot_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<bool> {
     let mut found = false;
     let github_dir = project_root.join(".github");
+    if !is_regular_dir_no_link(&github_dir) {
+        return Ok(false);
+    }
     let instructions = github_dir.join("copilot-instructions.md");
-    if instructions.is_file() {
+    if is_regular_file_no_link(&instructions) {
         found = true;
         out.push(Artifact::definition(
             ".github/copilot-instructions.md".to_owned(),
@@ -1174,10 +1649,11 @@ fn read_copilot_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result
             Fidelity::Manual,
         ));
     }
-    for path in files_with_ext(&github_dir.join("agents"), &["md"]) {
+    for path in files_with_ext(project_root, &github_dir.join("agents"), &["md"]) {
         found = true;
-        let source =
-            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let Some(source) = read_safe_subfile(project_root, &path) else {
+            continue;
+        };
         let front = parse_front(&source);
         let tools = front
             .extra
@@ -1200,10 +1676,11 @@ fn read_copilot_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result
         artifact.tools = tools;
         out.push(artifact);
     }
-    for path in files_with_ext(&github_dir.join("prompts"), &["md"]) {
+    for path in files_with_ext(project_root, &github_dir.join("prompts"), &["md"]) {
         found = true;
-        let source =
-            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let Some(source) = read_safe_subfile(project_root, &path) else {
+            continue;
+        };
         let front = parse_front(&source);
         let stem = file_stem(&path);
         let name = stem.strip_suffix(".prompt").unwrap_or(&stem).to_owned();
@@ -1216,13 +1693,14 @@ fn read_copilot_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result
         artifact.description = front.description;
         out.push(artifact);
     }
-    for path in files_with_ext(&github_dir.join("hooks"), &["json"]) {
+    for path in files_with_ext(project_root, &github_dir.join("hooks"), &["json"]) {
         found = true;
-        let source =
-            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&source)
-            .with_context(|| format!("invalid JSON in {}", path.display()))?;
-        parse_hooks(&rel_file(project_root, &path), &value, out);
+        let Some(source) = read_safe_subfile(project_root, &path) else {
+            continue;
+        };
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&source) {
+            parse_hooks(&rel_file(project_root, &path), &value, out);
+        }
     }
     Ok(found)
 }
@@ -1236,7 +1714,7 @@ fn read_skill_dir(
     project_root: &Path,
     out: &mut Vec<Artifact>,
 ) -> Result<bool> {
-    if !skills_root.is_dir() {
+    if !is_safe_subdir(project_root, skills_root) {
         return Ok(false);
     }
     let mut found = false;
@@ -1244,13 +1722,13 @@ fn read_skill_dir(
         .with_context(|| format!("cannot read {}", skills_root.display()))?
     {
         let entry = entry?;
-        if !entry.file_type()?.is_dir() {
+        if !is_regular_dir_no_link(&entry.path()) {
             continue;
         }
         let skill_md = entry.path().join("SKILL.md");
-        if !skill_md.is_file() {
+        let Some(source) = read_safe_subfile(project_root, &skill_md) else {
             continue;
-        }
+        };
         let relative = rel_file(project_root, &skill_md);
         if out.iter().any(|existing| existing.source == relative) {
             found = true;
@@ -1258,8 +1736,6 @@ fn read_skill_dir(
         }
         found = true;
         let dir_name = entry.file_name().to_string_lossy().into_owned();
-        let source = fs::read_to_string(&skill_md)
-            .with_context(|| format!("cannot read {}", skill_md.display()))?;
         let (front, body) = match split_frontmatter(&source) {
             Ok((fm, body)) => (parse_front_str(fm), body.to_owned()),
             Err(_) => (ClaudeFront::empty(), source.clone()),
@@ -1282,23 +1758,25 @@ fn read_skill_dir(
     Ok(found)
 }
 
-fn files_with_ext(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
+fn files_with_ext(root: &Path, dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
+    if !is_safe_subdir(root, dir) {
+        return Vec::new();
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut paths: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
+        .filter(|path| is_regular_file_no_link(path))
         .filter(|path| {
-            path.is_file()
-                && path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|ext| {
-                        extensions
-                            .iter()
-                            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
-                    })
+            path.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| {
+                    extensions
+                        .iter()
+                        .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+                })
         })
         .collect();
     paths.sort();
@@ -1319,10 +1797,7 @@ fn read_mcp(
         }
     }
     for path in [project_root.join(".mcp.json"), claude_dir.join(".mcp.json")] {
-        if !path.is_file() {
-            continue;
-        }
-        if let Ok(source) = fs::read_to_string(&path)
+        if let Some(source) = read_safe_subfile(project_root, &path)
             && let Ok(value) = serde_json::from_str::<serde_json::Value>(&source)
             && let Some(servers) = value.get("mcpServers").and_then(|v| v.as_object())
         {
@@ -1335,18 +1810,187 @@ fn read_mcp(
 
 // --- capability clustering -------------------------------------------------
 
-fn read_base_generated_paths(project_root: &Path) -> BTreeSet<String> {
-    let manifest_path = project_root.join(".base").join("base.toml");
-    let Ok(raw) = fs::read_to_string(&manifest_path) else {
-        return BTreeSet::new();
+#[derive(Debug, Clone, Default)]
+struct BaseHealth {
+    present: bool,
+    valid: bool,
+    has_gates: bool,
+    issue: Option<String>,
+    generated_paths: BTreeSet<String>,
+}
+
+fn inspect_base_health(project_root: &Path) -> BaseHealth {
+    match crate::integrity::probe_relative_path(project_root, ".base/base.toml") {
+        Ok(crate::integrity::RelativePathState::Missing) => return BaseHealth::default(),
+        Ok(crate::integrity::RelativePathState::LinkOrReparse(at)) => {
+            return BaseHealth {
+                present: true,
+                valid: false,
+                has_gates: false,
+                issue: Some(format!("`{at}` traverses a symlink or reparse point")),
+                generated_paths: BTreeSet::new(),
+            };
+        }
+        Ok(crate::integrity::RelativePathState::RegularFile) => {}
+        Ok(_) => {
+            return BaseHealth {
+                present: true,
+                valid: false,
+                has_gates: false,
+                issue: Some(".base/base.toml is not a regular file".to_owned()),
+                generated_paths: BTreeSet::new(),
+            };
+        }
+        Err(_) => {
+            return BaseHealth {
+                present: true,
+                valid: false,
+                has_gates: false,
+                issue: Some("cannot stat .base/base.toml".to_owned()),
+                generated_paths: BTreeSet::new(),
+            };
+        }
+    }
+    let Some(raw) = crate::integrity::read_safe_relative_file(project_root, ".base/base.toml")
+        .ok()
+        .flatten()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    else {
+        return BaseHealth {
+            present: true,
+            valid: false,
+            has_gates: false,
+            issue: Some("cannot read .base/base.toml".to_owned()),
+            generated_paths: BTreeSet::new(),
+        };
     };
-    let Ok(doc) = toml::from_str::<toml::Value>(&raw) else {
-        return BTreeSet::new();
+    let doc_value: Option<toml::Value> = toml::from_str(&raw).ok();
+    let generated_paths = doc_value
+        .as_ref()
+        .and_then(|v| v.get("generated"))
+        .and_then(toml::Value::as_table)
+        .map(|tbl| tbl.keys().map(|k| k.replace('\\', "/")).collect())
+        .unwrap_or_default();
+
+    let Ok(config) = toml::from_str::<crate::config::Config>(&raw) else {
+        return BaseHealth {
+            present: true,
+            valid: false,
+            has_gates: false,
+            issue: Some("invalid .base/base.toml schema".to_owned()),
+            generated_paths,
+        };
     };
-    let Some(table) = doc.get("generated").and_then(toml::Value::as_table) else {
-        return BTreeSet::new();
+    let has_gates = !config.gates.is_empty();
+    if let Err(err) = config.validate() {
+        return BaseHealth {
+            present: true,
+            valid: false,
+            has_gates,
+            issue: Some(err.to_string()),
+            generated_paths,
+        };
+    }
+    if config.generated.is_empty() {
+        return BaseHealth {
+            present: true,
+            valid: false,
+            has_gates,
+            issue: Some("no generated surfaces recorded; run `base sync`".to_owned()),
+            generated_paths,
+        };
+    }
+    let mut drifted = 0usize;
+    let mut missing = 0usize;
+    for (rel, expected) in &config.generated {
+        match crate::integrity::read_safe_relative_file(project_root, rel) {
+            Ok(Some(bytes)) => {
+                if crate::integrity::generated_digest(&bytes) != *expected {
+                    drifted += 1;
+                }
+            }
+            Ok(None) => {
+                if fs::symlink_metadata(project_root.join(rel)).is_ok() {
+                    drifted += 1;
+                } else {
+                    missing += 1;
+                }
+            }
+            Err(_) => drifted += 1,
+        }
+    }
+    for pack in &config.packs {
+        if crate::pack::verify_installed(project_root, pack).is_err() {
+            return BaseHealth {
+                present: true,
+                valid: false,
+                has_gates,
+                issue: Some(format!(
+                    "vendored pack `{}` failed SHA-256 verification",
+                    pack.id
+                )),
+                generated_paths,
+            };
+        }
+    }
+    if drifted > 0 || missing > 0 {
+        return BaseHealth {
+            present: true,
+            valid: false,
+            has_gates,
+            issue: Some(format!(
+                "{drifted} drifted and {missing} missing generated surface(s); run `base sync`"
+            )),
+            generated_paths,
+        };
+    }
+    BaseHealth {
+        present: true,
+        valid: true,
+        has_gates,
+        issue: None,
+        generated_paths,
+    }
+}
+
+fn is_regular_file_no_link(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|m| !crate::integrity::is_link_or_reparse_point(&m) && m.is_file())
+}
+
+fn is_regular_dir_no_link(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|m| !crate::integrity::is_link_or_reparse_point(&m) && m.is_dir())
+}
+
+fn is_safe_subdir(root: &Path, dir: &Path) -> bool {
+    if dir == root {
+        return is_regular_dir_no_link(dir);
+    }
+    let Ok(rel) = dir.strip_prefix(root) else {
+        return is_regular_dir_no_link(dir);
     };
-    table.keys().map(|k| k.replace('\\', "/")).collect()
+    let rel_str = rel.to_string_lossy().replace('\\', "/");
+    crate::integrity::probe_relative_path(root, &rel_str)
+        .is_ok_and(|state| matches!(state, crate::integrity::RelativePathState::RegularDir))
+}
+
+fn read_safe_subfile(root: &Path, path: &Path) -> Option<String> {
+    if let Ok(rel) = path.strip_prefix(root) {
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        return crate::integrity::read_safe_relative_file(root, &rel_str)
+            .ok()
+            .flatten()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    }
+    read_utf8_no_link(path)
+}
+
+fn read_utf8_no_link(path: &Path) -> Option<String> {
+    let bytes = crate::integrity::read_regular_no_link(path)
+        .ok()
+        .flatten()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn is_generated_source(source: &str, generated_paths: &BTreeSet<String>) -> bool {
@@ -1526,10 +2170,10 @@ fn cluster_definitions(
 // --- content classification ------------------------------------------------
 
 fn classify_content(claude_dir: &Path, project_root: &Path) -> (Vec<DirRollup>, usize) {
-    let scan_root = if claude_dir.is_dir() {
+    let scan_root = if is_safe_subdir(project_root, claude_dir) {
         claude_dir
     } else {
-        project_root
+        return (Vec::new(), 0);
     };
     let mut rollups = Vec::new();
     let mut files_scanned = 0;
@@ -1542,25 +2186,60 @@ fn classify_content(claude_dir: &Path, project_root: &Path) -> (Vec<DirRollup>, 
             Ok(ft) => ft,
             Err(_) => continue,
         };
+        let entry_path = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&entry_path)
+            && crate::integrity::is_link_or_reparse_point(&meta)
+        {
+            continue;
+        }
+        let is_plugin_root = scan_root == project_root;
         if file_type.is_dir() {
-            if DEFINITION_DIRS.contains(&name.as_str()) || name == ".git" || name == "node_modules"
+            if DEFINITION_DIRS.contains(&name.as_str())
+                || name.starts_with('.')
+                || matches!(
+                    name.as_str(),
+                    "node_modules" | "target" | "dist" | "build" | "venv" | "vendor"
+                )
+                || (is_plugin_root
+                    && matches!(
+                        name.as_str(),
+                        "src" | "tests" | "docs" | "examples" | "showcase"
+                    ))
             {
                 continue;
             }
-            let (rollup, scanned) = rollup_dir(&entry.path(), &name);
+            let prefix = if is_plugin_root {
+                name.clone()
+            } else {
+                format!(".claude/{name}")
+            };
+            let (rollup, scanned) = rollup_dir(&entry_path, &name, &prefix);
             files_scanned += scanned;
             rollups.push(rollup);
         } else if file_type.is_file() {
             if matches!(
                 name.as_str(),
                 "settings.json" | "settings.local.json" | "CLAUDE.md" | ".gitignore" | ".mcp.json"
-            ) {
+            ) || (is_plugin_root
+                && (name.starts_with("README")
+                    || name.starts_with("LICENSE")
+                    || name.starts_with("CHANGELOG")
+                    || matches!(
+                        Path::new(&name).extension().and_then(|e| e.to_str()),
+                        Some("toml" | "lock" | "json" | "svg" | "png" | "jpg" | "ico")
+                    )))
+            {
                 continue;
             }
             files_scanned += 1;
             let category = classify_file(&name, dir_hint(&name).unwrap_or(Category::Unclassified));
+            let display_path = if is_plugin_root {
+                name.clone()
+            } else {
+                format!(".claude/{name}")
+            };
             rollups.push(DirRollup {
-                path: format!(".claude/{name}"),
+                path: display_path,
                 category,
                 files: 1,
                 bytes: entry.metadata().map(|m| m.len()).unwrap_or(0),
@@ -1572,19 +2251,25 @@ fn classify_content(claude_dir: &Path, project_root: &Path) -> (Vec<DirRollup>, 
     (rollups, files_scanned)
 }
 
-fn rollup_dir(dir: &Path, name: &str) -> (DirRollup, usize) {
+fn rollup_dir(dir: &Path, name: &str, display_prefix: &str) -> (DirRollup, usize) {
     let hint = dir_hint(name);
     let mut counts: BTreeMap<Category, usize> = BTreeMap::new();
     let mut files = 0usize;
     let mut bytes = 0u64;
     let mut samples = Vec::new();
     for entry in WalkDir::new(dir)
+        .follow_links(false)
         .max_depth(6)
         .into_iter()
-        .filter_entry(|e| e.file_name() != ".git" && e.file_name() != "node_modules")
+        .filter_entry(|e| {
+            e.file_name() != ".git"
+                && e.file_name() != "node_modules"
+                && fs::symlink_metadata(e.path())
+                    .is_ok_and(|m| !crate::integrity::is_link_or_reparse_point(&m))
+        })
         .flatten()
     {
-        if !entry.file_type().is_file() {
+        if !is_regular_file_no_link(entry.path()) {
             continue;
         }
         files += 1;
@@ -1608,7 +2293,7 @@ fn rollup_dir(dir: &Path, name: &str) -> (DirRollup, usize) {
     let breakdown: Vec<(Category, usize)> = counts.into_iter().collect();
     (
         DirRollup {
-            path: format!(".claude/{name}"),
+            path: display_prefix.to_owned(),
             category: primary,
             files,
             bytes,
@@ -1814,11 +2499,17 @@ fn markdown_files(bases: &[PathBuf], project_root: &Path, kind: &str) -> Vec<(St
     let mut seen = BTreeSet::new();
     for base in dedup(bases) {
         let dir = base.join(kind);
+        if !is_safe_subdir(project_root, &dir) {
+            continue;
+        }
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
             let path = entry.path();
+            if !is_regular_file_no_link(&path) {
+                continue;
+            }
             if path.extension().and_then(|v| v.to_str()) != Some("md") {
                 continue;
             }
@@ -2086,39 +2777,33 @@ mod tests {
     fn base_managed_repo_scores_grade_a_without_cross_target_sprawl() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        write(
-            &root.join(".base/base.toml"),
-            r#"version = 2
-targets = ["claude", "codex", "copilot", "cursor"]
+        let claude_rules = "# CLAUDE\nRules.\n";
+        let agents_rules = "# AGENTS\nRules.\n";
+        let cursor_rules = "---\ndescription: Base rules\nalwaysApply: true\n---\n\nRules.\n";
+        let claude_hooks = r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"base __hook pre-tool"}]}]}}"#;
+        let cursor_hooks = r#"{"version":1,"hooks":{"beforeShellExecution":[{"command":"base __hook pre-tool"}]}}"#;
+        let skill = "---\nname: fix\ndescription: Fix pipeline\n---\n\n1. Diagnose\n2. Fix\n";
 
-[generated]
-"CLAUDE.md" = "h1"
-"AGENTS.md" = "h2"
-".cursor/rules/base.mdc" = "h3"
-".claude/agents/delivery-analyst.md" = "h4"
-".codex/agents/delivery-analyst.toml" = "h5"
-".github/agents/delivery-analyst.agent.md" = "h6"
-".cursor/agents/delivery-analyst.md" = "h7"
-".claude/agents/delivery-implementer.md" = "h8"
-".codex/agents/delivery-implementer.toml" = "h9"
-".github/agents/delivery-implementer.agent.md" = "h10"
-".cursor/agents/delivery-implementer.md" = "h11"
-".claude/agents/delivery-auditor.md" = "h12"
-".codex/agents/delivery-auditor.toml" = "h13"
-".github/agents/delivery-auditor.agent.md" = "h14"
-".cursor/agents/delivery-auditor.md" = "h15"
-".claude/skills/fix/SKILL.md" = "h16"
-".agents/skills/fix/SKILL.md" = "h17"
-".cursor/skills/fix/SKILL.md" = "h18"
-".claude/settings.json" = "h19"
-".cursor/hooks.json" = "h20"
-"#,
-        );
-        write(&root.join("CLAUDE.md"), "# CLAUDE\nRules.\n");
-        write(&root.join("AGENTS.md"), "# AGENTS\nRules.\n");
-        write(
-            &root.join(".cursor/rules/base.mdc"),
-            "---\ndescription: Base rules\nalwaysApply: true\n---\n\nRules.\n",
+        write(&root.join("CLAUDE.md"), claude_rules);
+        write(&root.join("AGENTS.md"), agents_rules);
+        write(&root.join(".cursor/rules/base.mdc"), cursor_rules);
+        write(&root.join(".claude/skills/fix/SKILL.md"), skill);
+        write(&root.join(".agents/skills/fix/SKILL.md"), skill);
+        write(&root.join(".cursor/skills/fix/SKILL.md"), skill);
+        write(&root.join(".claude/settings.json"), claude_hooks);
+        write(&root.join(".cursor/hooks.json"), cursor_hooks);
+
+        let h = |s: &str| crate::integrity::generated_digest(s.as_bytes());
+        let mut generated = format!(
+            "\"CLAUDE.md\" = \"{}\"\n\"AGENTS.md\" = \"{}\"\n\".cursor/rules/base.mdc\" = \"{}\"\n\".claude/skills/fix/SKILL.md\" = \"{}\"\n\".agents/skills/fix/SKILL.md\" = \"{}\"\n\".cursor/skills/fix/SKILL.md\" = \"{}\"\n\".claude/settings.json\" = \"{}\"\n\".cursor/hooks.json\" = \"{}\"\n",
+            h(claude_rules),
+            h(agents_rules),
+            h(cursor_rules),
+            h(skill),
+            h(skill),
+            h(skill),
+            h(claude_hooks),
+            h(cursor_hooks),
         );
         for name in [
             "delivery-analyst",
@@ -2128,30 +2813,30 @@ targets = ["claude", "codex", "copilot", "cursor"]
             let md = format!(
                 "---\nname: {name}\ndescription: {name} agent\ntools: Read, Edit, Bash\nmodel: sonnet\n---\n\nRun.\n"
             );
-            write(&root.join(format!(".claude/agents/{name}.md")), &md);
-            write(
-                &root.join(format!(".codex/agents/{name}.toml")),
-                &format!("name = \"{name}\"\ndescription = \"{name} agent\"\n"),
+            let codex = format!("name = \"{name}\"\ndescription = \"{name} agent\"\n");
+            let copilot = format!(
+                "---\nname: {name}\ndescription: {name} agent\ntools: [read, edit]\n---\n\nRun.\n"
             );
+            write(&root.join(format!(".claude/agents/{name}.md")), &md);
+            write(&root.join(format!(".codex/agents/{name}.toml")), &codex);
             write(
                 &root.join(format!(".github/agents/{name}.agent.md")),
-                &format!(
-                    "---\nname: {name}\ndescription: {name} agent\ntools: [read, edit]\n---\n\nRun.\n"
-                ),
+                &copilot,
             );
             write(&root.join(format!(".cursor/agents/{name}.md")), &md);
+            generated.push_str(&format!(
+                "\".claude/agents/{name}.md\" = \"{}\"\n\".codex/agents/{name}.toml\" = \"{}\"\n\".github/agents/{name}.agent.md\" = \"{}\"\n\".cursor/agents/{name}.md\" = \"{}\"\n",
+                h(&md),
+                h(&codex),
+                h(&copilot),
+                h(&md),
+            ));
         }
-        let skill = "---\nname: fix\ndescription: Fix pipeline\n---\n\n1. Diagnose\n2. Fix\n";
-        write(&root.join(".claude/skills/fix/SKILL.md"), skill);
-        write(&root.join(".agents/skills/fix/SKILL.md"), skill);
-        write(&root.join(".cursor/skills/fix/SKILL.md"), skill);
         write(
-            &root.join(".claude/settings.json"),
-            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"base __hook pre-tool"}]}]}}"#,
-        );
-        write(
-            &root.join(".cursor/hooks.json"),
-            r#"{"version":1,"hooks":{"beforeShellExecution":[{"command":"base __hook pre-tool"}]}}"#,
+            &root.join(".base/base.toml"),
+            &format!(
+                "version = 2\ntargets = [\"claude\", \"codex\", \"copilot\", \"cursor\"]\n\n[generated]\n{generated}"
+            ),
         );
 
         let ing = ingest(root).unwrap();
@@ -2165,5 +2850,216 @@ targets = ["claude", "codex", "copilot", "cursor"]
         assert_eq!(ing.scorecard.sprawl, 100);
         assert_eq!(ing.scorecard.portability, 100);
         assert_eq!(ing.scorecard.governance, 100);
+    }
+
+    #[test]
+    fn fleet_ingestion_discovers_repos_skips_nested_fixtures_and_aggregates() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+
+        // Repo A: Base-managed + nested fake fixture that must NOT be double-counted.
+        let repo_a = root.join("alpha-service");
+        let rules = "# Rules\n";
+        let builder_md =
+            "---\nname: builder\ndescription: Build.\ntools: Read, Edit\n---\n\nBuild.\n";
+        let builder_cursor = "---\nname: builder\ndescription: Build.\n---\n\nBuild.\n";
+        let hooks = r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"base __hook pre-tool"}]}]}}"#;
+        let h = |s: &str| crate::integrity::generated_digest(s.as_bytes());
+        write(
+            &repo_a.join(".base/base.toml"),
+            &format!(
+                "version = 2\ntargets = [\"claude\", \"cursor\"]\n\n[generated]\n\".claude/agents/builder.md\" = \"{}\"\n\".cursor/agents/builder.md\" = \"{}\"\n\".claude/settings.json\" = \"{}\"\n\"CLAUDE.md\" = \"{}\"\n",
+                h(builder_md),
+                h(builder_cursor),
+                h(hooks),
+                h(rules),
+            ),
+        );
+        write(&repo_a.join("CLAUDE.md"), rules);
+        write(&repo_a.join(".claude/agents/builder.md"), builder_md);
+        write(&repo_a.join(".cursor/agents/builder.md"), builder_cursor);
+        write(&repo_a.join(".claude/settings.json"), hooks);
+        write(
+            &repo_a.join("tests/fixture/.claude/agents/nested-sprawl.md"),
+            "---\nname: nested-sprawl\ndescription: Nested fixture.\n---\n",
+        );
+
+        // Repo B: Nested inside group folder (`platform/beta-api`), ungoverned multi-harness sprawl.
+        let repo_b = root.join("platform/beta-api");
+        write(&repo_b.join(".git"), "gitdir: ../.git/modules/beta-api\n");
+        for i in 1..=3 {
+            write(
+                &repo_b.join(format!(".claude/agents/sec-{i}.md")),
+                &format!("---\nname: sec-{i}\ndescription: Scan {i}.\ntools: Read, Grep\n---\n"),
+            );
+        }
+        write(
+            &repo_b.join(".cursor/rules/style.mdc"),
+            "---\ndescription: Style\nalwaysApply: true\n---\n\nKeep clean.\n",
+        );
+
+        let fleet = ingest_fleet(root).unwrap();
+        assert_eq!(fleet.repo_count, 2);
+        assert_eq!(fleet.governed_count, 1);
+        assert_eq!(fleet.ungoverned_count, 1);
+        assert_eq!(fleet.coverage_pct, 50);
+        // Sorted worst-first so beta-api comes before alpha-service.
+        assert_eq!(fleet.repos[0].relative_path, "platform/beta-api");
+        assert_eq!(fleet.repos[1].relative_path, "alpha-service");
+        assert_eq!(fleet.repos[1].scorecard.grade, "A");
+        assert!(fleet.average_overall > 0 && fleet.average_overall < 100);
+        assert!(fleet.total_clusters >= 1);
+        assert!(!fleet.top_risks.is_empty());
+    }
+
+    #[test]
+    fn resolve_roots_does_not_escape_git_repo_with_commands_dir() {
+        let workspace = tempfile::tempdir().unwrap();
+        let parent_trap = workspace.path().join(".claude/agents");
+        fs::create_dir_all(&parent_trap).unwrap();
+        write(
+            &parent_trap.join("parent-leak.md"),
+            "---\nname: parent-leak\n---\n",
+        );
+
+        let child_repo = workspace.path().join("rust-cli");
+        write(&child_repo.join(".git/HEAD"), "ref: refs/heads/main\n");
+        write(&child_repo.join("src/commands/mod.rs"), "pub fn run() {}\n");
+        write(&child_repo.join("commands/build.md"), "# Build command\n");
+
+        let ing = ingest(&child_repo).unwrap();
+        assert!(
+            !ing.definitions.iter().any(|d| d.name == "parent-leak"),
+            "leaked parent .claude definition across repo boundary: {:?}",
+            ing.definitions
+        );
+        assert!(ing.content.is_empty());
+    }
+
+    #[test]
+    fn bare_base_toml_without_valid_generated_surfaces_cannot_score_grade_a() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            &root.join(".base/base.toml"),
+            "version = 2\ntargets = [\"claude\"]\n",
+        );
+
+        let ing = ingest(root).unwrap();
+        assert!(!ing.harnesses.iter().any(|h| h == "base"));
+        assert_ne!(ing.scorecard.grade, "A");
+        assert!(
+            ing.scorecard
+                .findings
+                .iter()
+                .any(|f| f.severity == "high" && f.message.contains("verification failed"))
+        );
+    }
+
+    #[test]
+    fn tampered_full_base_repo_and_gateless_base_repo_cannot_score_grade_a() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let claude_rules = "# Rules\n";
+        let claude_md = "---\nname: builder\ndescription: Build.\ntools: Read\n---\n\nBuild.\n";
+        let claude_hooks = r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"base __hook pre-tool"}]}]}}"#;
+        let skill = "---\nname: fix\ndescription: Fix.\n---\n\n1. One\n2. Two\n3. Three\n";
+        write(&root.join("CLAUDE.md"), claude_rules);
+        write(&root.join(".claude/agents/builder.md"), claude_md);
+        write(&root.join(".claude/settings.json"), claude_hooks);
+        write(&root.join(".claude/skills/fix/SKILL.md"), skill);
+
+        let h = |s: &str| crate::integrity::generated_digest(s.as_bytes());
+        // 1. Drifted CLAUDE.md on an otherwise full Base repo must score well below A.
+        write(
+            &root.join(".base/base.toml"),
+            &format!(
+                "version = 2\ntargets = [\"claude\"]\n\n[generated]\n\"CLAUDE.md\" = \"{}\"\n\".claude/agents/builder.md\" = \"{}\"\n\".claude/settings.json\" = \"{}\"\n\".claude/skills/fix/SKILL.md\" = \"{}\"\n",
+                h("# DIFFERENT\n"),
+                h(claude_md),
+                h(claude_hooks),
+                h(skill),
+            ),
+        );
+        let drifted = ingest(root).unwrap();
+        assert!(!drifted.harnesses.iter().any(|h| h == "base"));
+        assert!(
+            drifted.scorecard.overall < 75,
+            "drifted repo scored too high: {:?}",
+            drifted.scorecard
+        );
+
+        // 2. Full gateless `.base/base.toml` (`gates = []` even with hooks, rules, pipelines) cannot score Grade A.
+        let gate_dir = tempfile::tempdir().unwrap();
+        let gr = gate_dir.path();
+        let rules = "# Rules\n";
+        let gate_hooks = r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"base __hook pre-tool"}]}]}}"#;
+        let gate_pipeline =
+            "---\nname: build\ndescription: Build.\n---\n\n1. Compile\n2. Test\n3. Ship\n";
+        write(&gr.join("CLAUDE.md"), rules);
+        write(&gr.join(".claude/settings.json"), gate_hooks);
+        write(&gr.join(".claude/skills/build/SKILL.md"), gate_pipeline);
+        write(
+            &gr.join(".base/base.toml"),
+            &format!(
+                "version = 2\ntargets = [\"claude\"]\ngates = []\n\n[generated]\n\"CLAUDE.md\" = \"{}\"\n\".claude/settings.json\" = \"{}\"\n\".claude/skills/build/SKILL.md\" = \"{}\"\n",
+                h(rules),
+                h(gate_hooks),
+                h(gate_pipeline),
+            ),
+        );
+        let gateless = ingest(gr).unwrap();
+        assert_ne!(gateless.scorecard.grade, "A");
+        assert!(
+            gateless.scorecard.overall < 90,
+            "gateless Base repo should fail 90+ CI gate: {:?}",
+            gateless.scorecard
+        );
+        assert!(gateless.scorecard.findings.iter().any(|f| {
+            f.message
+                .contains("no standing-denial or stage-approval gates")
+        }));
+
+        // 3. Hookless Base repo (`s.policies == 0`) with valid gates & rule also cannot score Grade A.
+        let hookless_dir = tempfile::tempdir().unwrap();
+        let hr = hookless_dir.path();
+        write(&hr.join("CLAUDE.md"), rules);
+        write(&hr.join(".claude/skills/build/SKILL.md"), gate_pipeline);
+        write(
+            &hr.join(".base/base.toml"),
+            &format!(
+                "version = 2\ntargets = [\"claude\"]\n\n[generated]\n\"CLAUDE.md\" = \"{}\"\n\".claude/skills/build/SKILL.md\" = \"{}\"\n",
+                h(rules),
+                h(gate_pipeline),
+            ),
+        );
+        let hookless = ingest(hr).unwrap();
+        assert_ne!(hookless.scorecard.grade, "A");
+        assert!(
+            hookless.scorecard.overall < 90,
+            "hookless Base repo should fail 90+ CI gate: {:?}",
+            hookless.scorecard
+        );
+    }
+
+    #[test]
+    fn resolve_roots_does_not_escape_unmarked_dir_with_commands() {
+        let workspace = tempfile::tempdir().unwrap();
+        let parent_trap = workspace.path().join(".claude/agents");
+        fs::create_dir_all(&parent_trap).unwrap();
+        write(
+            &parent_trap.join("parent-leak.md"),
+            "---\nname: parent-leak\n---\n",
+        );
+
+        let unpacked = workspace.path().join("go-tarball");
+        write(&unpacked.join("commands/build.md"), "# Build command\n");
+
+        let ing = ingest(&unpacked).unwrap();
+        assert!(
+            !ing.definitions.iter().any(|d| d.name == "parent-leak"),
+            "unmarked dir with commands/ must not escape to parent .claude: {:?}",
+            ing.definitions
+        );
     }
 }

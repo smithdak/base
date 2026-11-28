@@ -34,13 +34,16 @@ Download a SHA-256-verified prebuilt binary via our 1-line installer, install wi
 [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall), or build from source:
 
 ```console
-# Option A: Verified 1-line installer (Linux / macOS -> ~/.local/bin)
+# Option A: Homebrew (macOS / Linux)
+brew install smithdak/tap/base
+
+# Option B: Verified 1-line installer (Linux / macOS -> ~/.local/bin)
 curl -fsSL https://raw.githubusercontent.com/smithdak/base/main/scripts/install.sh | sh
 
-# Option B: Prebuilt binary via cargo-binstall (no Rust compilation required)
+# Option C: Prebuilt binary via cargo-binstall (no Rust compilation required)
 cargo binstall base-cli
 
-# Option C: Build from source (requires Rust 1.93, pinned in rust-toolchain.toml)
+# Option D: Build from source (requires Rust 1.93, pinned in rust-toolchain.toml)
 cargo install --path .
 ```
 
@@ -49,7 +52,7 @@ cargo install --path .
 irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex
 ```
 
-Direct archives (`SHA256SUMS.txt` + Linux, macOS, Windows binaries) are attached to every [GitHub Release (`v0.3.2`)](https://github.com/smithdak/base/releases/tag/v0.3.2).
+See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v0.4.0`)](https://github.com/smithdak/base/releases/tag/v0.4.0).
 
 Then initialize any repository in one command:
 
@@ -103,13 +106,18 @@ Adopt versioned reference packs directly from [smithdak/base-packs](https://gith
 or audit any existing repository without initializing Base first:
 
 ```console
-# Adopt official AppSec & SOC2 delivery packs from a pinned Git tag
-base adopt security-review --from https://github.com/smithdak/base-packs.git --ref v1.0.0
-base adopt soc2-delivery --from https://github.com/smithdak/base-packs.git --ref v1.0.0
+# Adopt official AppSec, SOC2 & PR governance packs from a pinned Git tag
+base adopt security-review --from https://github.com/smithdak/base-packs.git --ref v1.1.0
+base adopt soc2-delivery --from https://github.com/smithdak/base-packs.git --ref v1.1.0
+base adopt pr-governance --from https://github.com/smithdak/base-packs.git --ref v1.1.0
 base check && base sync
 
-# Audit any Claude, Cursor, Codex, or Copilot repo into a shareable HTML scorecard
+# Audit a single repository OR an entire folder of repos into an HTML scorecard
 base ingest ./your-repo --report scorecard.html
+base ingest ~/workspace --fleet --report fleet-scorecard.html
+
+# Export a tamper-evident SHA-256 compliance audit packet (HTML, JSON, or Markdown)
+base log --export audit-packet.html
 ```
 
 > [!IMPORTANT]
@@ -129,7 +137,7 @@ Prevent configuration drift and enforce a minimum governance score on every pull
     comment-pr: true
 ```
 
-See [`action.yml`](action.yml) for all inputs (`version`, `check-sync`, `scorecard`, `min-score`, `report-path`, `summary`, `comment-pr`) and outputs (`overall`, `grade`, `sprawl`, `portability`, `governance`).
+See [`action.yml`](action.yml) for all inputs (`version`, `check-sync`, `scorecard`, `fleet`, `min-score`, `report-path`, `summary`, `comment-pr`) and outputs (`overall`, `grade`, `sprawl`, `portability`, `governance`).
 
 Upgrading a Base v0.1 project? Follow [docs/UPGRADING.md](docs/UPGRADING.md).
 
@@ -179,13 +187,13 @@ Thirteen verbs, one binary. Every command accepts `--json`.
 | `base sync [--check] [--force]` | compile canon to active harness surfaces |
 | `base check` | validate composition and report adapter fidelity |
 | `base adopt <pack> [--upgrade] [--from <source>] [--ref <ref>]` | vendor or upgrade a versioned pack (global library, path, or Git) |
-| `base ingest <path> [--run] [--report <path>]` | audit any Claude/Cursor/Codex/Copilot repo and emit a governance scorecard |
+| `base ingest <path> [--run] [--report <path>] [--min-score <n>] [--fleet]` | audit one repo or an org-wide fleet and emit a governance scorecard |
 | `base pack <new\|check>` | scaffold or validate a library pack |
 | `base work <list\|new\|show\|move\|board>` | manage work items on a kanban board |
 | `base state <show\|set\|clear\|context>` | manage current work and session context |
 | `base verify <suite> [--run]` | run verifier checks and retain evidence |
 | `base approve <run> <gate> [--deny] [--by] [--note]` | record an operator gate verdict |
-| `base log [<slug>]` | inspect run history |
+| `base log [<slug>] [--export <path>]` | inspect run history or export a SHA-256 compliance audit packet |
 
 `base sync --check` fails when any generated file is missing, stale, or hand-edited, so CI and
 pre-push checks can catch drift. Verifier suites run commands with timeouts in an isolated process
@@ -219,7 +227,7 @@ group; their only verdicts are `pass`, `fail`, and `inconclusive`.
 
 | Document | Answers |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v0.2 architecture contract? |
+| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v0.4 architecture contract? |
 | [docs/CANON.md](docs/CANON.md) | How do I author each kind of definition? |
 | [docs/ADAPTERS.md](docs/ADAPTERS.md) | What surface does each harness get, and where is fidelity reduced? |
 | [docs/UPGRADING.md](docs/UPGRADING.md) | How do I migrate a v0.1 project? |

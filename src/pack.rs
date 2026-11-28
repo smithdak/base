@@ -38,7 +38,7 @@ pub fn library_root(base_home: &Path, id: &str) -> PathBuf {
 
 pub fn read_manifest(root: &Path) -> Result<PackManifest> {
     let path = root.join("pack.md");
-    let source = fs::read_to_string(&path)
+    let source = crate::integrity::read_to_string_no_link(&path)
         .with_context(|| format!("cannot read pack manifest {}", path.display()))?;
     let (frontmatter, _) = split_frontmatter(&source)
         .with_context(|| format!("invalid pack manifest {}", path.display()))?;
@@ -65,14 +65,30 @@ pub fn build_record(root: &Path) -> Result<PackRecord> {
 }
 
 pub fn collect_files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
-    if !root.is_dir() {
+    let root_meta = fs::symlink_metadata(root)
+        .with_context(|| format!("pack directory does not exist: {}", root.display()))?;
+    if crate::integrity::is_link_or_reparse_point(&root_meta) {
+        bail!(
+            "pack directory traverses a symlink or reparse point: {}",
+            root.display()
+        );
+    }
+    if !root_meta.is_dir() {
         bail!("pack directory does not exist: {}", root.display());
     }
     let mut files = BTreeMap::new();
     let mut portable_paths = BTreeMap::<String, String>::new();
-    for entry in WalkDir::new(root).min_depth(1) {
+    for entry in WalkDir::new(root).follow_links(false).min_depth(1) {
         let entry = entry.with_context(|| format!("cannot walk pack {}", root.display()))?;
-        if !entry.file_type().is_file() {
+        let entry_meta = fs::symlink_metadata(entry.path())
+            .with_context(|| format!("cannot stat pack entry {}", entry.path().display()))?;
+        if crate::integrity::is_link_or_reparse_point(&entry_meta) {
+            bail!(
+                "pack contains symlink or reparse point {}",
+                entry.path().display()
+            );
+        }
+        if !entry_meta.is_file() {
             continue;
         }
         let relative = entry
@@ -109,6 +125,12 @@ pub fn collect_hashes(root: &Path) -> Result<BTreeMap<String, String>> {
 }
 
 pub fn verify_installed(project_root: &Path, record: &PackRecord) -> Result<()> {
+    let pack_rel = format!(".base/packs/{}", record.id);
+    if let crate::integrity::RelativePathState::LinkOrReparse(at) =
+        crate::integrity::probe_relative_path(project_root, &pack_rel)?
+    {
+        bail!("installed pack path `{at}` traverses a symlink or reparse point");
+    }
     let root = installed_root(project_root, &record.id);
     let manifest = read_manifest(&root)?;
     if manifest.id != record.id || manifest.version != record.version {

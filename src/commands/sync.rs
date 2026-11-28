@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::cli::SyncArgs;
 use crate::config::{Config, Target};
-use crate::integrity::digest;
+use crate::integrity::{generated_digest, is_link_or_reparse_point};
 use crate::render;
 
 use super::{load_project, print_json};
@@ -310,16 +310,6 @@ fn preflight(
     Ok(())
 }
 
-fn generated_digest(content: &[u8]) -> String {
-    let Ok(text) = std::str::from_utf8(content) else {
-        return digest(content);
-    };
-    if !text.contains("\r\n") {
-        return digest(content);
-    }
-    digest(text.replace("\r\n", "\n").as_bytes())
-}
-
 fn output_path(project_root: &Path, relative: &str) -> Result<PathBuf> {
     let relative_path = Path::new(relative);
     if relative_path.is_absolute() {
@@ -348,19 +338,6 @@ fn output_path(project_root: &Path, relative: &str) -> Result<PathBuf> {
     Ok(output)
 }
 
-#[cfg(windows)]
-fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_symlink()
-}
-
 fn remove_empty_parents(mut directory: Option<&Path>, project_root: &Path) -> Result<()> {
     while let Some(path) = directory {
         if path == project_root || !path.starts_with(project_root) {
@@ -383,6 +360,7 @@ fn remove_empty_parents(mut directory: Option<&Path>, project_root: &Path) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::integrity::digest;
 
     #[test]
     fn sha256_is_stable() {

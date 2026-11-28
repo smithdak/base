@@ -52,7 +52,15 @@ pub fn run(cli: Cli) -> Result<()> {
             let _lock = RepositoryLock::project(&root, LockMode::Exclusive)?;
             adopt::run(&root, args, cli.json)
         }
-        Command::Ingest(args) => {
+        Command::Ingest(mut args) => {
+            if args.fleet && args.run.is_some() {
+                bail!(
+                    "--run evidence recording applies to single-repository ingestion; use --report for fleet output"
+                );
+            }
+            if cli.directory.is_some() && args.path.is_relative() {
+                args.path = start.join(&args.path);
+            }
             if args.run.is_some() {
                 let root = find_project_root(&start)?;
                 let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
@@ -136,6 +144,53 @@ fn load_project(project_root: &Path) -> Result<(crate::config::Config, crate::ca
 fn print_json(value: &impl Serialize) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(value)?);
     Ok(())
+}
+
+pub(super) fn write_output_file(path: &Path, content: &str) -> Result<()> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| anyhow::anyhow!("cannot create {}: {err}", parent.display()))?;
+    }
+    std::fs::write(path, content.as_bytes())
+        .map_err(|err| anyhow::anyhow!("cannot write {}: {err}", path.display()))
+}
+
+pub(super) fn score_color(score: u8) -> &'static str {
+    if score >= 80 {
+        "#16a34a"
+    } else if score >= 60 {
+        "#d97706"
+    } else {
+        "#dc2626"
+    }
+}
+
+pub(super) fn grade_color(grade: &str) -> &'static str {
+    match grade {
+        "A" => "#16a34a",
+        "B" => "#2563eb",
+        "C" => "#d97706",
+        "D" => "#ea580c",
+        _ => "#dc2626",
+    }
+}
+
+pub(super) fn escape_html(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn validate_run_slug(slug: &str) -> Result<()> {

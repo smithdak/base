@@ -62,6 +62,33 @@ pub fn run(project_root: &Path, args: WorkArgs, json: bool) -> Result<()> {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct WorkSummary {
+    pub id: String,
+    pub title: String,
+    pub status: WorkStatus,
+    pub verdict: WorkVerdict,
+    pub created: String,
+    pub path: String,
+    pub reservation_path: Option<String>,
+}
+
+pub(crate) fn load_work_summaries(project_root: &Path) -> Result<Vec<WorkSummary>> {
+    let items = load_items(project_root)?;
+    Ok(items
+        .into_iter()
+        .map(|item| WorkSummary {
+            id: item.meta.id,
+            title: item.meta.title,
+            status: item.meta.status,
+            verdict: item.meta.verdict,
+            created: item.meta.created,
+            path: item.path,
+            reservation_path: item.reservation_path,
+        })
+        .collect())
+}
+
 pub(crate) fn validate(project_root: &Path) -> Result<()> {
     load_items(project_root).map(|_| ())
 }
@@ -343,10 +370,14 @@ fn board_cell(item: Option<&WorkItem>, show_verdict: bool, width: usize) -> Stri
 }
 
 fn load_items(project_root: &Path) -> Result<Vec<WorkItem>> {
-    let directory = project_root.join(".base/work");
-    if !directory.is_dir() {
-        return Ok(Vec::new());
+    match crate::integrity::probe_relative_path(project_root, ".base/work")? {
+        crate::integrity::RelativePathState::RegularDir => {}
+        crate::integrity::RelativePathState::LinkOrReparse(at) => {
+            bail!("work directory `{at}` is a symlink or reparse point");
+        }
+        _ => return Ok(Vec::new()),
     }
+    let directory = project_root.join(".base/work");
 
     let mut paths: Vec<PathBuf> = fs::read_dir(&directory)?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -356,19 +387,38 @@ fn load_items(project_root: &Path) -> Result<Vec<WorkItem>> {
     let mut items = Vec::new();
     let mut ids = BTreeMap::<String, String>::new();
     for path in paths {
-        if path.is_dir() {
+        let dir_meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(_) => continue,
+        };
+        if crate::integrity::is_link_or_reparse_point(&dir_meta) {
+            bail!(
+                "work-item directory {} is a symlink or reparse point",
+                relative(project_root, &path)
+            );
+        }
+        if dir_meta.is_dir() {
             if path.file_name().and_then(|name| name.to_str()) == Some(".ids") {
                 continue;
             }
             let item_path = path.join("item.md");
-            if !item_path.is_file() {
-                eprintln!(
-                    "warning: ignoring work directory without item.md {}",
-                    relative(project_root, &path)
+            let item_meta = match fs::symlink_metadata(&item_path) {
+                Ok(meta) => meta,
+                Err(_) => {
+                    eprintln!(
+                        "warning: ignoring work directory without item.md {}",
+                        relative(project_root, &path)
+                    );
+                    continue;
+                }
+            };
+            if crate::integrity::is_link_or_reparse_point(&item_meta) || !item_meta.is_file() {
+                bail!(
+                    "work-item file {} is not a regular non-symlink file",
+                    relative(project_root, &item_path)
                 );
-                continue;
             }
-            let source = fs::read_to_string(&item_path)
+            let source = crate::integrity::read_to_string_no_link(&item_path)
                 .with_context(|| format!("cannot read work item {}", item_path.display()))?;
             let (frontmatter, body) = split_frontmatter(&source)
                 .with_context(|| format!("invalid work item {}", item_path.display()))?;
@@ -397,10 +447,18 @@ fn load_items(project_root: &Path) -> Result<Vec<WorkItem>> {
                 );
             }
             let mut files = Vec::new();
-            for entry in WalkDir::new(&path).min_depth(1) {
+            for entry in WalkDir::new(&path).follow_links(false).min_depth(1) {
                 let entry = entry
                     .with_context(|| format!("cannot walk work item folder {}", path.display()))?;
-                if entry.file_type().is_file() && entry.path() != item_path {
+                let meta = fs::symlink_metadata(entry.path())
+                    .with_context(|| format!("cannot stat {}", entry.path().display()))?;
+                if crate::integrity::is_link_or_reparse_point(&meta) {
+                    bail!(
+                        "work-item entry {} is a symlink or reparse point",
+                        relative(project_root, entry.path())
+                    );
+                }
+                if meta.is_file() && entry.path() != item_path {
                     files.push(relative(project_root, entry.path()));
                 }
             }
@@ -431,15 +489,20 @@ fn work_reservation(
     meta: &WorkMeta,
     item_directory: &Path,
 ) -> Result<Option<String>> {
-    let reservation = work_directory.join(".ids").join(&meta.id);
-    if !reservation.is_file() {
-        return Ok(None);
+    let rel = format!(".base/work/.ids/{}", meta.id);
+    match crate::integrity::probe_relative_path(project_root, &rel)? {
+        crate::integrity::RelativePathState::RegularFile => {}
+        crate::integrity::RelativePathState::LinkOrReparse(at) => {
+            bail!("work-item reservation `{at}` traverses a symlink or reparse point");
+        }
+        _ => return Ok(None),
     }
+    let reservation = work_directory.join(".ids").join(&meta.id);
     let expected = item_directory
         .file_name()
         .and_then(|name| name.to_str())
         .context("work-item folder name is not valid UTF-8")?;
-    let recorded = fs::read_to_string(&reservation)
+    let recorded = crate::integrity::read_to_string_no_link(&reservation)
         .with_context(|| format!("cannot read {}", reservation.display()))?;
     if recorded.trim() != expected {
         bail!(
