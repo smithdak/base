@@ -1,0 +1,303 @@
+name: "Base Governance & Scorecard"
+description: "Validate canonical AI agent governance, verify harness sync across Claude Code, Codex, Copilot, and Cursor, and gate CI on the Base scorecard."
+author: "smithdak"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  version:
+    description: "Base release tag (e.g. v0.3.2), 'latest', or 'local' to reuse an existing binary."
+    required: false
+    default: "latest"
+  base-bin:
+    description: "Explicit path to a prebuilt base binary when version is 'local'."
+    required: false
+    default: ""
+  path:
+    description: "Target repository directory to check and score."
+    required: false
+    default: "."
+  check-sync:
+    description: "Run `base check` and `base sync --check` when <path>/.base/base.toml exists."
+    required: false
+    default: "true"
+  scorecard:
+    description: "Run `base ingest` and compute the deterministic governance scorecard."
+    required: false
+    default: "true"
+  min-score:
+    description: "Optional minimum overall scorecard score (0..100) required to pass."
+    required: false
+    default: ""
+  report-path:
+    description: "Optional file path (.html or .md) to write the standalone scorecard."
+    required: false
+    default: ""
+  summary:
+    description: "Append a Markdown scorecard summary to GITHUB_STEP_SUMMARY."
+    required: false
+    default: "true"
+  comment-pr:
+    description: "Post or update a sticky pull request comment with the scorecard (requires pull-requests: write)."
+    required: false
+    default: "false"
+  token:
+    description: "GitHub token used to look up releases and optionally post PR comments."
+    required: false
+    default: "${{ github.token }}"
+
+outputs:
+  overall:
+    description: "Overall governance scorecard score (0..100)."
+    value: ${{ steps.score.outputs.overall }}
+  grade:
+    description: "Letter grade (A..F)."
+    value: ${{ steps.score.outputs.grade }}
+  sprawl:
+    description: "Sprawl control dimension score (0..100)."
+    value: ${{ steps.score.outputs.sprawl }}
+  portability:
+    description: "Cross-harness portability dimension score (0..100)."
+    value: ${{ steps.score.outputs.portability }}
+  governance:
+    description: "Governance and proof dimension score (0..100)."
+    value: ${{ steps.score.outputs.governance }}
+  report-path:
+    description: "Path where the standalone scorecard report was written, if requested."
+    value: ${{ steps.score.outputs.report_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve or install Base binary
+      id: resolve
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_BASE_BIN: ${{ inputs.base-bin }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+
+        if [ "$INPUT_VERSION" = "local" ]; then
+          if [ -n "$INPUT_BASE_BIN" ]; then
+            if [ ! -e "$INPUT_BASE_BIN" ]; then
+              echo "::error::base-bin path not found: $INPUT_BASE_BIN" >&2
+              exit 1
+            fi
+            BIN_DIR="$(cd "$(dirname "$INPUT_BASE_BIN")" && pwd)"
+            BASE_BIN="${BIN_DIR}/$(basename "$INPUT_BASE_BIN")"
+          else
+            BASE_BIN="$(command -v base || true)"
+          fi
+          if [ -z "$BASE_BIN" ]; then
+            echo "::error::version=local requested but no base binary found" >&2
+            exit 1
+          fi
+          echo "$(dirname "$BASE_BIN")" >> "$GITHUB_PATH"
+          "$BASE_BIN" --version
+          echo "base_bin=$BASE_BIN" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        TAG="$INPUT_VERSION"
+        if [ "$TAG" = "latest" ]; then
+          if [ -n "$GH_TOKEN" ]; then
+            TAG="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/smithdak/base/releases/latest" | jq -r '.tag_name')"
+          else
+            TAG="$(curl -fsSL -H "Accept: application/vnd.github+json" "https://api.github.com/repos/smithdak/base/releases/latest" | jq -r '.tag_name')"
+          fi
+        fi
+        case "$TAG" in
+          v*) ;;
+          *) TAG="v${TAG}" ;;
+        esac
+
+        OS="$(uname -s)"
+        ARCH="$(uname -m)"
+        EXT="tar.gz"
+        BIN_NAME="base"
+        case "$OS:$ARCH" in
+          Linux:x86_64|Linux:amd64)
+            TARGET="x86_64-unknown-linux-gnu"
+            ;;
+          Darwin:arm64|Darwin:aarch64)
+            TARGET="aarch64-apple-darwin"
+            ;;
+          Darwin:x86_64)
+            TARGET="x86_64-apple-darwin"
+            ;;
+          MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64|Windows_NT:x86_64)
+            TARGET="x86_64-pc-windows-msvc"
+            EXT="zip"
+            BIN_NAME="base.exe"
+            ;;
+          *)
+            echo "::error::Unsupported platform: $OS $ARCH" >&2
+            exit 1
+            ;;
+        esac
+
+        ASSET="base-${TAG}-${TARGET}.${EXT}"
+        BASE_URL="https://github.com/smithdak/base/releases/download/${TAG}"
+        INSTALL_DIR="$(cd "$RUNNER_TEMP" && pwd)/base-action-${TAG}"
+        mkdir -p "$INSTALL_DIR"
+
+        curl -fsSL "${BASE_URL}/${ASSET}" -o "${INSTALL_DIR}/${ASSET}"
+        curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${INSTALL_DIR}/SHA256SUMS.txt"
+
+        EXPECTED="$(awk -v asset="$ASSET" '
+          {
+            gsub(/\r$/, "", $2)
+            sub(/^\*/, "", $2)
+            if ($2 == asset) { print tolower($1); exit }
+          }
+        ' "${INSTALL_DIR}/SHA256SUMS.txt")"
+        if [ -z "$EXPECTED" ]; then
+          echo "::error::Checksum entry not found for ${ASSET} in SHA256SUMS.txt" >&2
+          exit 1
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL="$(sha256sum "${INSTALL_DIR}/${ASSET}" | awk '{print tolower($1)}')"
+        else
+          ACTUAL="$(shasum -a 256 "${INSTALL_DIR}/${ASSET}" | awk '{print tolower($1)}')"
+        fi
+        if [ "$EXPECTED" != "$ACTUAL" ]; then
+          echo "::error::SHA-256 verification failed for ${ASSET}: expected ${EXPECTED}, got ${ACTUAL}" >&2
+          exit 1
+        fi
+
+        if [ "$EXT" = "zip" ]; then
+          unzip -oq "${INSTALL_DIR}/${ASSET}" -d "$INSTALL_DIR"
+        else
+          tar -xzf "${INSTALL_DIR}/${ASSET}" -C "$INSTALL_DIR"
+          chmod +x "${INSTALL_DIR}/${BIN_NAME}"
+        fi
+
+        BASE_BIN="${INSTALL_DIR}/${BIN_NAME}"
+        echo "$INSTALL_DIR" >> "$GITHUB_PATH"
+        "$BASE_BIN" --version
+        echo "base_bin=$BASE_BIN" >> "$GITHUB_OUTPUT"
+
+    - name: Verify canon and harness sync drift
+      if: ${{ inputs.check-sync == 'true' }}
+      shell: bash
+      env:
+        BASE_BIN: ${{ steps.resolve.outputs.base_bin }}
+        TARGET_PATH: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        if [ -f "${TARGET_PATH}/.base/base.toml" ]; then
+          "$BASE_BIN" --directory "$TARGET_PATH" check
+          "$BASE_BIN" --directory "$TARGET_PATH" sync --check
+        else
+          echo "No .base/base.toml under ${TARGET_PATH}; skipping sync check."
+        fi
+
+    - name: Compute scorecard and enforce gate
+      id: score
+      if: ${{ inputs.scorecard == 'true' }}
+      shell: bash
+      env:
+        BASE_BIN: ${{ steps.resolve.outputs.base_bin }}
+        TARGET_PATH: ${{ inputs.path }}
+        INPUT_MIN_SCORE: ${{ inputs.min-score }}
+        INPUT_REPORT_PATH: ${{ inputs.report-path }}
+        INPUT_SUMMARY: ${{ inputs.summary }}
+        INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        WORK_DIR="$(cd "$RUNNER_TEMP" && pwd)/base-score"
+        mkdir -p "$WORK_DIR"
+        OUT_JSON="${WORK_DIR}/ingest.json"
+        ERR_LOG="${WORK_DIR}/ingest.err"
+        SUMMARY_MD="${WORK_DIR}/summary.md"
+
+        ARGS=(--json ingest "$TARGET_PATH")
+        if [ -n "$INPUT_REPORT_PATH" ]; then
+          ARGS+=(--report "$INPUT_REPORT_PATH")
+        fi
+        if [ -n "$INPUT_MIN_SCORE" ]; then
+          ARGS+=(--min-score "$INPUT_MIN_SCORE")
+        fi
+
+        set +e
+        "$BASE_BIN" "${ARGS[@]}" > "$OUT_JSON" 2> "$ERR_LOG"
+        INGEST_STATUS=$?
+        set -e
+
+        if [ -s "$ERR_LOG" ]; then
+          cat "$ERR_LOG" >&2
+        fi
+
+        if [ -s "$OUT_JSON" ]; then
+          OVERALL="$(jq -r '.scorecard.overall' "$OUT_JSON")"
+          GRADE="$(jq -r '.scorecard.grade' "$OUT_JSON")"
+          SPRAWL="$(jq -r '.scorecard.sprawl' "$OUT_JSON")"
+          PORTABILITY="$(jq -r '.scorecard.portability' "$OUT_JSON")"
+          GOVERNANCE="$(jq -r '.scorecard.governance' "$OUT_JSON")"
+          HARNESSES="$(jq -r '(.harnesses // []) | if length == 0 then "none" else join(", ") end' "$OUT_JSON")"
+          AGENTS="$(jq -r '.summary.agents // 0' "$OUT_JSON")"
+          SKILLS="$(jq -r '.summary.skills // 0' "$OUT_JSON")"
+          PIPELINES="$(jq -r '.summary.commands // 0' "$OUT_JSON")"
+          POLICIES="$(jq -r '.summary.policies // 0' "$OUT_JSON")"
+
+          {
+            echo "overall=$OVERALL"
+            echo "grade=$GRADE"
+            echo "sprawl=$SPRAWL"
+            echo "portability=$PORTABILITY"
+            echo "governance=$GOVERNANCE"
+            echo "report_path=$INPUT_REPORT_PATH"
+          } >> "$GITHUB_OUTPUT"
+
+          GATE_LINE=""
+          if [ -n "$INPUT_MIN_SCORE" ]; then
+            if [ "$INGEST_STATUS" -eq 0 ]; then
+              GATE_LINE="**Gate passed:** \`${OVERALL}/100 >= ${INPUT_MIN_SCORE}/100\`"
+            else
+              GATE_LINE="**Gate failed:** \`${OVERALL}/100 < ${INPUT_MIN_SCORE}/100\`"
+            fi
+          fi
+
+          {
+            echo "<!-- base-governance-scorecard -->"
+            echo "## Base Governance Scorecard — Grade **${GRADE}** (${OVERALL}/100)"
+            echo ""
+            if [ -n "$GATE_LINE" ]; then
+              echo "$GATE_LINE"
+              echo ""
+            fi
+            echo "| Dimension | Score |"
+            echo "|---|---|"
+            echo "| **Overall** | **${OVERALL}/100 (Grade ${GRADE})** |"
+            echo "| Sprawl Control | ${SPRAWL}/100 |"
+            echo "| Cross-Harness Portability | ${PORTABILITY}/100 |"
+            echo "| Governance & Proof | ${GOVERNANCE}/100 |"
+            echo ""
+            echo "**Discovered:** harnesses \`${HARNESSES}\` · ${AGENTS} agents · ${SKILLS} skills · ${PIPELINES} pipelines · ${POLICIES} policies"
+            echo ""
+            echo "### Findings"
+            jq -r '(.scorecard.findings // []) | if length == 0 then "- No findings." else map("- **[" + .severity + "]** (`" + .dimension + "`) " + .message) | join("\n") end' "$OUT_JSON"
+          } > "$SUMMARY_MD"
+
+          if [ "$INPUT_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat "$SUMMARY_MD" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ "$INPUT_COMMENT_PR" = "true" ] && [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ -n "${GH_TOKEN:-}" ]; then
+            PR_NUM="$(jq -r '.pull_request.number // empty' "$GITHUB_EVENT_PATH")"
+            if [ -n "$PR_NUM" ]; then
+              EXISTING_ID="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments" --jq '[.[] | select(.body | contains("<!-- base-governance-scorecard -->")) | .id] | first // empty' || true)"
+              if [ -n "$EXISTING_ID" ]; then
+                gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" --method PATCH -F body=@"$SUMMARY_MD" >/dev/null
+              else
+                gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments" --method POST -F body=@"$SUMMARY_MD" >/dev/null
+              fi
+            fi
+          fi
+        fi
+
+        exit "$INGEST_STATUS"

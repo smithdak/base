@@ -30,27 +30,26 @@ validates, renders, gates, verifies, and records.
 
 ## Quick start
 
-Download a prebuilt binary from [GitHub Releases](https://github.com/smithdak/base/releases/latest)
-(Linux, macOS, Windows) or install with [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall)
-or Cargo:
+Download a SHA-256-verified prebuilt binary via our 1-line installer, install with
+[`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall), or build from source:
 
 ```console
-# Option A: Prebuilt binary via cargo-binstall (no Rust compilation required)
-cargo binstall base-cli
+# Option A: Verified 1-line installer (Linux / macOS -> ~/.local/bin)
+curl -fsSL https://raw.githubusercontent.com/smithdak/base/main/scripts/install.sh | sh
 
-# Option B: Linux / macOS prebuilt binary (extract into ~/.local/bin)
-curl -fsSL https://github.com/smithdak/base/releases/download/v0.3.1/base-v0.3.1-$(uname -m | sed 's/arm64/aarch64/')-$(uname -s | sed 's/Darwin/apple-darwin/;s/Linux/unknown-linux-gnu/').tar.gz | tar -xz -C ~/.local/bin base
+# Option B: Prebuilt binary via cargo-binstall (no Rust compilation required)
+cargo binstall base-cli
 
 # Option C: Build from source (requires Rust 1.93, pinned in rust-toolchain.toml)
 cargo install --path .
 ```
 
 ```powershell
-# Windows (PowerShell) prebuilt binary into %USERPROFILE%\.local\bin
-$dir = "$env:USERPROFILE\.local\bin"; New-Item -ItemType Directory -Force $dir | Out-Null
-Invoke-WebRequest "https://github.com/smithdak/base/releases/download/v0.3.1/base-v0.3.1-x86_64-pc-windows-msvc.zip" -OutFile "$env:TEMP\base.zip"
-Expand-Archive "$env:TEMP\base.zip" "$env:TEMP\base-dist" -Force; Move-Item "$env:TEMP\base-dist\base.exe" "$dir\base.exe" -Force
+# Windows (PowerShell): SHA-256-verified installer into %USERPROFILE%\.local\bin
+irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex
 ```
+
+Direct archives (`SHA256SUMS.txt` + Linux, macOS, Windows binaries) are attached to every [GitHub Release (`v0.3.2`)](https://github.com/smithdak/base/releases/tag/v0.3.2).
 
 Then initialize any repository in one command:
 
@@ -117,6 +116,20 @@ base ingest ./your-repo --report scorecard.html
 > Never edit managed pack bytes under `.base/packs/` or generated files like `CLAUDE.md` — change
 > the source under `.base/canon/` and rerun `base sync`. Treat third-party packs as code: review
 > their policy and verifier commands before adopting them.
+
+### Enforce in GitHub Actions
+
+Prevent configuration drift and enforce a minimum governance score on every pull request:
+
+```yaml
+- uses: smithdak/base@v0
+  with:
+    min-score: 80
+    report-path: base-scorecard.html
+    comment-pr: true
+```
+
+See [`action.yml`](action.yml) for all inputs (`version`, `check-sync`, `scorecard`, `min-score`, `report-path`, `summary`, `comment-pr`) and outputs (`overall`, `grade`, `sprawl`, `portability`, `governance`).
 
 Upgrading a Base v0.1 project? Follow [docs/UPGRADING.md](docs/UPGRADING.md).
 

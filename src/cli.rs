@@ -134,6 +134,10 @@ pub struct IngestArgs {
     /// Write a standalone executive scorecard (.html or .md) to this path.
     #[arg(long, value_name = "PATH")]
     pub report: Option<PathBuf>,
+
+    /// Fail with a non-zero exit code if the governance scorecard overall score is below this threshold (0..=100).
+    #[arg(long, value_name = "SCORE", value_parser = clap::value_parser!(u8).range(0..=100))]
+    pub min_score: Option<u8>,
 }
 
 #[derive(Debug, Args)]

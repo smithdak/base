@@ -46,6 +46,17 @@ jobs:
       - run: cargo test --all-targets --all-features
       - run: cargo run --quiet -- sync --check
       - run: cargo run --quiet -- check
+      - name: Dogfood Base GitHub Action
+        if: matrix.os == 'ubuntu-latest'
+        uses: ./
+        with:
+          version: local
+          base-bin: ./target/debug/base
+          check-sync: true
+          scorecard: true
+          min-score: 90
+          report-path: ${{ runner.temp }}/base-scorecard.html
+          summary: true
 
   audit:
     name: Security Audit

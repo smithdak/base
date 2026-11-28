@@ -55,6 +55,17 @@ pub fn run(project_root: Option<&Path>, args: IngestArgs, json: bool) -> Result<
             println!("report: {}", report_path.display());
         }
     }
+
+    if let Some(min_score) = args.min_score
+        && ingestion.scorecard.overall < min_score
+    {
+        anyhow::bail!(
+            "governance scorecard {}/100 (Grade {}) is below required minimum {min_score}/100",
+            ingestion.scorecard.overall,
+            ingestion.scorecard.grade
+        );
+    }
+
     Ok(())
 }
 
