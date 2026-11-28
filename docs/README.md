@@ -5,7 +5,7 @@ documents go deeper. Each answers one question:
 
 | Document | Answers | Type |
 |---|---|---|
-| [SPEC.md](SPEC.md) | What is the shipped v0.2 architecture contract? | intent |
+| [SPEC.md](SPEC.md) | What is the shipped v0.4 architecture contract? | intent |
 | [CANON.md](CANON.md) | How do I author each canon kind, pack, and native overlay? | reference |
 | [ADAPTERS.md](ADAPTERS.md) | What surface and fidelity does each harness get? | reference |
 | [UPGRADING.md](UPGRADING.md) | How do I migrate a Base v0.1 project to v0.2? | how-to |
@@ -21,7 +21,7 @@ specific journey end to end.
    state, gates, the CLI, and non-goals. Read this first to build the mental model.
 2. **[CANON.md](CANON.md)** — the authoring reference. Frontmatter schemas and body rules for
    rules, agents, skills, pipelines, policies, verifiers, packs, and native overlays.
-3. **[ADAPTERS.md](ADAPTERS.md)** — how each definition lands in Claude Code, Codex, and Copilot,
+3. **[ADAPTERS.md](ADAPTERS.md)** — how each definition lands in Claude Code, Codex, Copilot, and Cursor,
    and the fidelity vocabulary Base reports when a target cannot express something natively.
 4. **[DECISIONS.md](DECISIONS.md)** — the append-only rationale behind every load-bearing choice,
    consult it when a design seems surprising.

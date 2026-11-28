@@ -4,7 +4,7 @@
 policies, verifiers, knowledge, and state—and compile it to Claude Code, Codex, GitHub Copilot, and
 Cursor without making Base an agent orchestrator.
 
-Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.2
+Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.4
 contract.
 
 ## 1. Principles
@@ -28,9 +28,9 @@ personal seed library  ->  ordered vendored packs  -> project overlay (wins)
                                      |
                                      | base check / base sync
                                      v
-              Claude Code          Codex             Copilot
-              CLAUDE.md             AGENTS.md         .github/*
-              .claude/*             .codex/*          .agents/skills/*
+              Claude Code       Codex            Copilot               Cursor
+              CLAUDE.md         AGENTS.md        .github/*             .cursor/rules/base.mdc
+              .claude/*         .codex/*         .agents/skills/*      .cursor/{agents,skills,hooks.json}
                                      |
                                      v
               .base/{state,work,runs,evidence,history,knowledge}
@@ -144,10 +144,10 @@ managed pack bytes, or manifest-listed generated output.
 | `base sync [--check] [--force]` | compile canon to active targets; stamp or verify generated hashes |
 | `base check` | validate composition and report gate plus definition-surface fidelity |
 | `base adopt <pack> [--upgrade] [--from] [--ref]` | vendor or safely upgrade an immutable versioned pack from the global library, a local path, or a Git repository |
-| `base ingest <path> [--run] [--report] [--min-score]` | inverse-read another system's harness surfaces into a portable inventory, governance scorecard, and migration report |
+| `base ingest <path> [--run] [--report] [--min-score] [--fleet]` | inverse-read one repository or a multi-repo fleet into a portable inventory, governance scorecard, and report |
 | `base pack <new\|check>` | scaffold a library pack skeleton or validate a drafted pack before adoption |
 | `base work <list\|new\|show\|move\|board>` | manage folder-backed work items and the kanban board |
-| `base log [<slug>]` | inspect run history or one run folder |
+| `base log [<slug>] [--export]` | inspect run history, one run folder, or export a tamper-evident compliance audit packet |
 | `base approve [--deny] [--by] [--note]` | write a create-new operator stage-gate verdict |
 | `base verify <suite> [--run]` | execute typed verifier checks and optionally retain evidence |
 | `base state <show\|set\|clear\|context>` | manage current work and emit portable session context |
@@ -155,18 +155,21 @@ managed pack bytes, or manifest-listed generated output.
 `tests/spec.rs` tethers the visible verb set, documented flags, nested verb alternations, global
 `--json` promise, and prose count to the clap definition.
 
-## 8. v0.2 definition of done
+## 8. v0.4 definition of done
 
-1. A bundled versioned `software-delivery` pack can be adopted, drift-checked, and safely upgraded.
-2. Rules, agents, skills plus resources, pipelines, policies, verifiers, and knowledge compose with
-   deterministic pack/project precedence.
-3. All three targets receive current native agent, skill, pipeline, and equivalent lifecycle-hook
-   surfaces; product profile, scope, trust/runtime prerequisites, and degradation are explicit.
-4. Current work and a validated work/run handoff can restore context in a new human or agent session.
-5. Verifier evidence retains direct commands and typed outcomes; absence of execution never passes.
-6. Generated UTF-8 drift is invariant to Git CRLF checkout conversion; non-UTF-8 resources remain
+1. Versioned packs (local, global library, and pinned remote Git repos via `base adopt --from --ref`)
+   compose with deterministic precedence, SHA-256 verification, and safe upgrades.
+2. Rules, agents, skills plus resources, pipelines, policies, verifiers, and knowledge compile across
+   all four active targets (`claude`, `codex`, `copilot`, `cursor`) with honest fidelity, scope, and
+   prerequisite reporting.
+3. Current work, folder-backed verdicts, immutable approval artifacts, retained verifier evidence, and
+   `base log --export` compliance audit packets provide verifiable cross-session delivery proof.
+4. `base ingest` audits single repositories and multi-repo `--fleet` trees zero-setup into HTML,
+   Markdown, and JSON scorecards, enforceable in CI via `--min-score` and `action.yml`.
+5. Generated UTF-8 drift is invariant to Git CRLF checkout conversion; non-UTF-8 resources remain
    byte-exact.
-7. Generated drift, source formatting, lint, tests, and the spec tether pass in Base itself.
+6. Format, clippy, cross-platform tests (Linux, macOS, Windows), generated drift checks, and the
+   spec tether pass in Base CI.
 
 ## 9. Non-goals
 
@@ -176,12 +179,10 @@ marketplace/registry protocol · interpreting arbitrary workflow expressions.
 
 ## 10. Residual decisions
 
-1. Pack publication remains a filesystem/git distribution concern; a signed remote registry needs a
-   demonstrated team bottleneck and separate threat model.
-2. Remote harness-image bootstrap is outside Base v0.2. Teams must install a `requires-base`-
-   compatible binary in any Claude, Codex, or Copilot environment expected to execute hooks.
-3. Adapter surfaces are volatile. Each mapping carries an as-of date and must be re-verified before
-   a target contract changes.
-4. The shipped proof is local Windows. Path validation rejects known Windows-incompatible names and
-   case-colliding pack/skill-resource paths, but Windows+Linux CI remains required before claiming
-   full cross-platform runtime proof.
+1. Pack publication remains a Git/filesystem concern; signed central registries remain deferred until
+   enterprise teams demonstrate a bottleneck.
+2. Remote harness-image bootstrap stays outside Base; teams install a `requires-base`-compatible
+   binary (via Homebrew, `install.sh` / `install.ps1`, `cargo-binstall`, or GitHub Releases) where
+   hooks execute.
+3. Adapter surfaces are volatile. Each mapping carries an as-of date (`2026-11-28`) and must be
+   re-verified before changing a target contract.

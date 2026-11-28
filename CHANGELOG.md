@@ -7,6 +7,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-28
+
+### Added
+
+- Multi-repo **Fleet Governance Audit** (`base ingest <dir> --fleet [--report] [--min-score]`, `W-0027`, `D-034`) with non-symlink workspace discovery, coverage & risk rollups, and interactive filterable HTML executive fleet scorecards.
+- Auditor-ready **Compliance Audit Packet** (`base log [<slug>] --export <PATH>`, `W-0028`, `D-035`) verifying SHA-256 digests across vendored packs and generated harness surfaces, stage-approval gates, work-item verdicts, and verifier runs into HTML/JSON/Markdown with a canonical `root_digest`.
+- Fleet support (`fleet: true`) in [`action.yml`](action.yml), automated GitHub Pages showcase + live scorecard publishing ([`.github/workflows/pages.yml`](.github/workflows/pages.yml), [`website/index.html`](website/index.html)), and refreshed `docs/SPEC.md` (`v0.4` contract, `W-0029`).
+
+### Changed
+
+- Updated repository `requires-base` contract and default project requirement to `>=0.4.0, <0.5.0`.
+
 ## [0.3.2] - 2026-11-28
 
 ### Added

@@ -6,11 +6,17 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 
 use crate::cli::IngestArgs;
-use crate::ingest::{self, CanonKind, Category, Ingestion};
+use crate::ingest::{self, CanonKind, Category, FleetIngestion, Ingestion};
 
-use super::{print_json, validate_run_slug};
+use super::{
+    escape_html, grade_color, print_json, score_color, validate_run_slug, write_output_file,
+};
 
 pub fn run(project_root: Option<&Path>, args: IngestArgs, json: bool) -> Result<()> {
+    if args.fleet {
+        return run_fleet(args, json);
+    }
+
     let ingestion = ingest::ingest(&args.path)?;
     let report = render_report(&ingestion);
 
@@ -24,24 +30,13 @@ pub fn run(project_root: Option<&Path>, args: IngestArgs, json: bool) -> Result<
     };
 
     if let Some(report_path) = &args.report {
-        if let Some(parent) = report_path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("cannot create {}", parent.display()))?;
-        }
-        let is_html = report_path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"));
+        let is_html = is_html_path(report_path);
         let content = if is_html {
             render_html_report(&ingestion)
         } else {
             report.clone()
         };
-        fs::write(report_path, content.as_bytes())
-            .with_context(|| format!("cannot write {}", report_path.display()))?;
+        write_output_file(report_path, &content)?;
     }
 
     if json {
@@ -66,6 +61,51 @@ pub fn run(project_root: Option<&Path>, args: IngestArgs, json: bool) -> Result<
         );
     }
 
+    Ok(())
+}
+
+fn is_html_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+}
+
+fn run_fleet(args: IngestArgs, json: bool) -> Result<()> {
+    if args.run.is_some() {
+        anyhow::bail!(
+            "--run evidence recording applies to single-repository ingestion; use --report for fleet output"
+        );
+    }
+    let fleet = ingest::ingest_fleet(&args.path)?;
+    let report = render_fleet_report(&fleet);
+
+    if let Some(report_path) = &args.report {
+        let content = if is_html_path(report_path) {
+            render_fleet_html_report(&fleet)
+        } else {
+            report.clone()
+        };
+        write_output_file(report_path, &content)?;
+    }
+
+    if json {
+        print_json(&fleet)?;
+    } else {
+        print!("{report}");
+        if let Some(report_path) = &args.report {
+            println!("report: {}", report_path.display());
+        }
+    }
+
+    if let Some(min_score) = args.min_score
+        && fleet.average_overall < min_score
+    {
+        anyhow::bail!(
+            "fleet governance scorecard {}/100 (Grade {}) is below required minimum {min_score}/100",
+            fleet.average_overall,
+            fleet.grade
+        );
+    }
     Ok(())
 }
 
@@ -308,13 +348,7 @@ fn render_report(ingestion: &Ingestion) -> String {
 fn render_html_report(ingestion: &Ingestion) -> String {
     let sc = &ingestion.scorecard;
     let s = &ingestion.summary;
-    let grade_color = match sc.grade.as_str() {
-        "A" => "#16a34a",
-        "B" => "#2563eb",
-        "C" => "#d97706",
-        "D" => "#ea580c",
-        _ => "#dc2626",
-    };
+    let g_color = grade_color(&sc.grade);
 
     let harness_pills = if ingestion.harnesses.is_empty() {
         "<span class=\"pill muted\">none detected</span>".to_owned()
@@ -370,6 +404,15 @@ fn render_html_report(ingestion: &Ingestion) -> String {
         format!("<ul>{items}</ul>")
     };
 
+    let defs_note = if ingestion.definitions.len() > 80 {
+        format!(
+            "<p class=\"muted\">Showing 80 of {} discovered definitions (use <code>--json</code> for the full list).</p>",
+            ingestion.definitions.len()
+        )
+    } else {
+        String::new()
+    };
+
     let defs_rows = if ingestion.definitions.is_empty() {
         "<tr><td colspan=\"4\" class=\"muted\">No harness definitions discovered.</td></tr>"
             .to_owned()
@@ -421,10 +464,14 @@ fn render_html_report(ingestion: &Ingestion) -> String {
         --accent: #0284c7;
       }}
     }}
+    @media print {{
+      body {{ background: #fff; color: #0f172a; padding: 12px; }}
+      .card {{ border-color: #cbd5e1; break-inside: avoid; }}
+    }}
     * {{ box-sizing: border-box; }}
     body {{ margin: 0; padding: 32px 20px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.5; }}
     .wrap {{ max-width: 960px; margin: 0 auto; display: grid; gap: 20px; }}
-    .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px; }}
+    .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px; min-width: 0; }}
     .hero {{ display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; }}
     .grade {{ width: 88px; height: 88px; border-radius: 16px; background: {grade_color}; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 700; flex-shrink: 0; }}
     .grade-letter {{ font-size: 36px; line-height: 1; }}
@@ -449,6 +496,7 @@ fn render_html_report(ingestion: &Ingestion) -> String {
     .sev-ok {{ background: var(--ok); }}
     .sev-low {{ background: #64748b; }}
     .dim {{ font-size: 12px; font-family: ui-monospace, monospace; color: var(--muted); text-transform: uppercase; min-width: 90px; }}
+    .table-wrap {{ width: 100%; overflow-x: auto; }}
     table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
     th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }}
     th {{ color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }}
@@ -500,10 +548,11 @@ fn render_html_report(ingestion: &Ingestion) -> String {
 
     <section class="card">
       <h2>Discovered Definitions ({def_count})</h2>
-      <table>
+      {defs_note}
+      <div class="table-wrap"><table>
         <thead><tr><th>Name</th><th>Canon Target</th><th>Fidelity</th><th>Source</th></tr></thead>
         <tbody>{defs_rows}</tbody>
-      </table>
+      </table></div>
     </section>
 
     <section class="card">
@@ -523,7 +572,7 @@ fn render_html_report(ingestion: &Ingestion) -> String {
         policies = s.policies,
         files = s.files_scanned,
         harness_pills = harness_pills,
-        grade_color = grade_color,
+        grade_color = g_color,
         grade = escape_html(&sc.grade),
         overall = sc.overall,
         sprawl = sc.sprawl,
@@ -535,34 +584,10 @@ fn render_html_report(ingestion: &Ingestion) -> String {
         findings_html = findings_html,
         clusters_html = clusters_html,
         def_count = ingestion.definitions.len(),
+        defs_note = defs_note,
         defs_rows = defs_rows,
         improvements_html = improvements_html,
     )
-}
-
-fn score_color(score: u8) -> &'static str {
-    if score >= 80 {
-        "#16a34a"
-    } else if score >= 60 {
-        "#d97706"
-    } else {
-        "#dc2626"
-    }
-}
-
-fn escape_html(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 fn write_defs(out: &mut String, ingestion: &Ingestion, title: &str, kind: CanonKind) {
@@ -596,6 +621,396 @@ fn write_defs(out: &mut String, ingestion: &Ingestion, title: &str, kind: CanonK
 
 fn first_note(def: &ingest::Artifact) -> String {
     def.notes.first().cloned().unwrap_or_default()
+}
+
+fn escape_md_cell(value: &str) -> String {
+    value.replace(['\r', '\n'], " ").replace('|', "\\|")
+}
+
+fn render_fleet_report(fleet: &FleetIngestion) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "# Fleet AI governance audit: {}", fleet.root);
+    let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "- overall: **{}/100 (Grade {})** (range {min}..={max})",
+        fleet.average_overall,
+        fleet.grade,
+        min = fleet.min_overall,
+        max = fleet.max_overall
+    );
+    let _ = writeln!(
+        out,
+        "- coverage: **{}%** ({} of {} repositories managed by Base)",
+        fleet.coverage_pct, fleet.governed_count, fleet.repo_count
+    );
+    let _ = writeln!(
+        out,
+        "- dimensions: sprawl {}/100 | portability {}/100 | governance {}/100",
+        fleet.average_sprawl, fleet.average_portability, fleet.average_governance
+    );
+    let _ = writeln!(
+        out,
+        "- inventory: {} agents, {} skills, {} pipelines/commands, {} policies, {} sprawl clusters",
+        fleet.total_agents,
+        fleet.total_skills,
+        fleet.total_commands,
+        fleet.total_policies,
+        fleet.total_clusters
+    );
+    if !fleet.harness_adoption.is_empty() {
+        let adoption = fleet
+            .harness_adoption
+            .iter()
+            .map(|(h, count)| format!("{h}: {count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(out, "- harness adoption: {adoption}");
+    }
+    let _ = writeln!(out);
+
+    let _ = writeln!(out, "## Top organization risks");
+    for risk in &fleet.top_risks {
+        let _ = writeln!(out, "- {risk}");
+    }
+    if !fleet.errors.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "## Partial scan errors ({})", fleet.errors.len());
+        for err in &fleet.errors {
+            let _ = writeln!(out, "- `{}`: {}", err.relative_path, err.error);
+        }
+    }
+    let _ = writeln!(out);
+
+    let _ = writeln!(out, "## Repository leaderboard (lowest score first)");
+    let _ = writeln!(
+        out,
+        "| Repository | Grade | Score | Sprawl | Portability | Governance | Base | Harnesses | Top finding |"
+    );
+    let _ = writeln!(out, "|---|---|---|---|---|---|---|---|---|");
+    for repo in &fleet.repos {
+        let sc = &repo.scorecard;
+        let harnesses = if repo.harnesses.is_empty() {
+            "none".to_owned()
+        } else {
+            repo.harnesses.join(", ")
+        };
+        let finding = repo.top_finding.as_deref().unwrap_or("—");
+        let governed = if repo.base_managed { "yes" } else { "no" };
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {}/100 | {} | {} | {} | {governed} | {} | {} |",
+            escape_md_cell(&repo.relative_path),
+            sc.grade,
+            sc.overall,
+            sc.sprawl,
+            sc.portability,
+            sc.governance,
+            escape_md_cell(&harnesses),
+            escape_md_cell(finding)
+        );
+    }
+    out
+}
+
+fn render_fleet_html_report(fleet: &FleetIngestion) -> String {
+    let g_color = grade_color(&fleet.grade);
+    let harness_pills = if fleet.harness_adoption.is_empty() {
+        "<span class=\"pill\">none detected</span>".to_owned()
+    } else {
+        fleet
+            .harness_adoption
+            .iter()
+            .map(|(h, count)| format!("<span class=\"pill\">{} · {count}</span>", escape_html(h)))
+            .collect::<Vec<_>>()
+            .join("")
+    };
+
+    let grade_pills = ["A", "B", "C", "D", "F"]
+        .into_iter()
+        .map(|g| {
+            let count = fleet.grade_distribution.get(g).copied().unwrap_or(0);
+            format!("<span class=\"pill\">Grade {g}: {count}</span>")
+        })
+        .collect::<Vec<_>>()
+        .join("");
+
+    let risks_html = fleet
+        .top_risks
+        .iter()
+        .map(|risk| format!("<li>{}</li>", escape_html(risk)))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let errors_section = if fleet.errors.is_empty() {
+        String::new()
+    } else {
+        let rows = fleet
+            .errors
+            .iter()
+            .map(|e| {
+                format!(
+                    "<li><code>{}</code>: {}</li>",
+                    escape_html(&e.relative_path),
+                    escape_html(&e.error)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "<section class=\"card\"><h2>Partial Scan Errors ({})</h2><ul>{rows}</ul></section>",
+            fleet.errors.len()
+        )
+    };
+
+    let repo_rows = fleet
+        .repos
+        .iter()
+        .map(|repo| {
+            let sc = &repo.scorecard;
+            let row_color = grade_color(&sc.grade);
+            let harnesses = if repo.harnesses.is_empty() {
+                "none".to_owned()
+            } else {
+                repo.harnesses.join(", ")
+            };
+            let base_badge = if repo.base_managed {
+                "<span class=\"badge sev-ok\">Managed</span>"
+            } else {
+                "<span class=\"badge sev-med\">Ungoverned</span>"
+            };
+            let finding = repo
+                .top_finding
+                .as_deref()
+                .unwrap_or("Canonical controls active");
+            format!(
+                "<tr data-governed=\"{gov}\" data-score=\"{score}\" data-grade=\"{grade_attr}\" data-search=\"{search}\">\
+                 <td><code>{path}</code></td>\
+                 <td><span class=\"badge\" style=\"background:{row_color};\">{grade}</span></td>\
+                 <td><strong>{score}</strong>/100</td>\
+                 <td>{sprawl}</td>\
+                 <td>{portability}</td>\
+                 <td>{governance}</td>\
+                 <td>{base_badge}</td>\
+                 <td>{harnesses}</td>\
+                 <td>{finding}</td>\
+                 </tr>",
+                gov = if repo.base_managed { "true" } else { "false" },
+                score = sc.overall,
+                grade_attr = escape_html(&sc.grade),
+                search = escape_html(&format!(
+                    "{} {} {} {}",
+                    repo.relative_path, repo.name, harnesses, finding
+                ))
+                .to_lowercase(),
+                path = escape_html(&repo.relative_path),
+                row_color = row_color,
+                grade = escape_html(&sc.grade),
+                sprawl = sc.sprawl,
+                portability = sc.portability,
+                governance = sc.governance,
+                base_badge = base_badge,
+                harnesses = escape_html(&harnesses),
+                finding = escape_html(finding),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Base Fleet Governance Scorecard — {root}</title>
+  <style>
+    :root {{
+      --bg: #0b0f17; --card: #121826; --border: #222b3d; --fg: #e6edf7; --muted: #94a3b8;
+      --accent: #38bdf8; --ok: #16a34a; --med: #d97706; --high: #dc2626;
+    }}
+    @media (prefers-color-scheme: light) {{
+      :root {{
+        --bg: #f8fafc; --card: #ffffff; --border: #e2e8f0; --fg: #0f172a; --muted: #475569;
+        --accent: #0284c7;
+      }}
+    }}
+    @media print {{
+      body {{ background: #fff; color: #0f172a; padding: 12px; }}
+      .card {{ border-color: #cbd5e1; break-inside: avoid; }}
+      .controls {{ display: none !important; }}
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{ margin: 0; padding: 32px 20px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.5; }}
+    .wrap {{ max-width: 1120px; margin: 0 auto; display: grid; gap: 20px; }}
+    .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px; min-width: 0; }}
+    .hero {{ display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; }}
+    .grade {{ width: 92px; height: 92px; border-radius: 16px; background: {g_color}; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 700; flex-shrink: 0; }}
+    .grade-letter {{ font-size: 38px; line-height: 1; }}
+    .grade-score {{ font-size: 13px; opacity: 0.92; margin-top: 4px; }}
+    .eyebrow {{ font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); font-weight: 600; }}
+    h1 {{ margin: 4px 0 8px; font-size: 22px; }}
+    h2 {{ margin: 0 0 12px; font-size: 16px; }}
+    .muted {{ color: var(--muted); font-size: 13px; }}
+    .pills {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
+    .pill {{ background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); color: var(--accent); padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }}
+    .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }}
+    .kpi-val {{ font-size: 28px; font-weight: 700; margin: 4px 0; }}
+    .grid3 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }}
+    .metric-head {{ display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; margin-bottom: 8px; }}
+    .bar {{ height: 10px; background: var(--border); border-radius: 999px; overflow: hidden; }}
+    .bar > div {{ height: 100%; border-radius: 999px; }}
+    ul {{ margin: 0; padding-left: 18px; display: grid; gap: 8px; font-size: 14px; }}
+    .badge {{ font-size: 11px; text-transform: uppercase; font-weight: 700; padding: 2px 8px; border-radius: 6px; color: #fff; display: inline-block; }}
+    .sev-med {{ background: var(--med); }}
+    .sev-ok {{ background: var(--ok); }}
+    .controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }}
+    .btn {{ background: transparent; border: 1px solid var(--border); color: var(--fg); padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; }}
+    .btn.active {{ border-color: var(--accent); color: var(--accent); background: rgba(56, 189, 248, 0.12); }}
+    .search {{ margin-left: auto; min-width: min(220px, 100%); padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font-size: 13px; }}
+    .table-wrap {{ width: 100%; overflow-x: auto; }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+    th, td {{ text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }}
+    th {{ color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; }}
+    code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="card hero">
+      <div>
+        <div class="eyebrow">Base Executive Fleet Governance Audit · Verified {verified}</div>
+        <h1>{root}</h1>
+        <div class="muted">{repo_count} repositories audited · {agents} agents · {skills} skills · {commands} pipelines · {policies} policies · score range {min_overall}..={max_overall}</div>
+        <div class="pills">{harness_pills}</div>
+        <div class="pills">{grade_pills}</div>
+      </div>
+      <div class="grade">
+        <div class="grade-letter">{grade}</div>
+        <div class="grade-score">{avg_overall}/100</div>
+      </div>
+    </section>
+
+    <section class="kpi-grid">
+      <div class="card"><div class="eyebrow">Base Coverage</div><div class="kpi-val">{coverage_pct}%</div><div class="muted">{governed} of {repo_count} governed</div></div>
+      <div class="card"><div class="eyebrow">Ungoverned Repos</div><div class="kpi-val">{ungoverned}</div><div class="muted">Missing verified .base/base.toml</div></div>
+      <div class="card"><div class="eyebrow">Sprawl Signals</div><div class="kpi-val">{clusters}</div><div class="muted">Duplicate agent clusters</div></div>
+      <div class="card"><div class="eyebrow">Lifecycle Hooks</div><div class="kpi-val">{policies}</div><div class="muted">Active guard &amp; gate hooks</div></div>
+    </section>
+
+    <section class="grid3">
+      <div class="card">
+        <div class="metric-head"><span>Fleet Sprawl Control</span><span>{avg_sprawl}/100</span></div>
+        <div class="bar"><div style="width:{avg_sprawl}%;background:{sprawl_color};"></div></div>
+      </div>
+      <div class="card">
+        <div class="metric-head"><span>Fleet Portability</span><span>{avg_port}/100</span></div>
+        <div class="bar"><div style="width:{avg_port}%;background:{port_color};"></div></div>
+      </div>
+      <div class="card">
+        <div class="metric-head"><span>Fleet Governance</span><span>{avg_gov}/100</span></div>
+        <div class="bar"><div style="width:{avg_gov}%;background:{gov_color};"></div></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Top Organization Risks</h2>
+      <ul>{risks_html}</ul>
+    </section>
+    {errors_section}
+
+    <section class="card">
+      <h2>Repository Leaderboard <span id="fleet-match-count" class="muted">({repo_count} of {repo_count})</span></h2>
+      <div class="controls">
+        <button type="button" class="btn active" data-filter="all">All ({repo_count})</button>
+        <button type="button" class="btn" data-filter="ungoverned">Ungoverned ({ungoverned})</button>
+        <button type="button" class="btn" data-filter="risk">At Risk (&lt;70)</button>
+        <button type="button" class="btn" data-filter="grade-a">Grade A</button>
+        <input type="search" id="fleet-search" class="search" placeholder="Filter repo, harness, or finding..." />
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Repository</th><th>Grade</th><th>Score</th><th>Sprawl</th><th>Portability</th><th>Governance</th><th>Status</th><th>Harnesses</th><th>Primary Finding</th></tr></thead>
+        <tbody id="fleet-body">{repo_rows}</tbody>
+      </table></div>
+      <p id="fleet-empty" class="muted" style="display:none;margin-top:12px;">No repositories match the current filter.</p>
+    </section>
+  </main>
+  <script>
+    (function () {{
+      var activeFilter = 'all';
+      var query = '';
+      var buttons = document.querySelectorAll('.controls .btn');
+      var search = document.getElementById('fleet-search');
+      var rows = document.querySelectorAll('#fleet-body tr');
+      var countEl = document.getElementById('fleet-match-count');
+      var emptyEl = document.getElementById('fleet-empty');
+      function apply() {{
+        var shown = 0;
+        for (var i = 0; i < rows.length; i++) {{
+          var r = rows[i];
+          var score = parseInt(r.getAttribute('data-score') || '0', 10);
+          var gov = r.getAttribute('data-governed') === 'true';
+          var grade = r.getAttribute('data-grade') || '';
+          var hay = r.getAttribute('data-search') || '';
+          var okFilter = activeFilter === 'all'
+            || (activeFilter === 'ungoverned' && !gov)
+            || (activeFilter === 'risk' && score < 70)
+            || (activeFilter === 'grade-a' && grade === 'A');
+          var okQuery = !query || hay.indexOf(query) !== -1;
+          var visible = okFilter && okQuery;
+          r.style.display = visible ? '' : 'none';
+          if (visible) shown++;
+        }}
+        if (countEl) countEl.textContent = '(' + shown + ' of ' + rows.length + ')';
+        if (emptyEl) emptyEl.style.display = shown === 0 ? '' : 'none';
+      }}
+      buttons.forEach(function (btn) {{
+        btn.addEventListener('click', function () {{
+          buttons.forEach(function (b) {{ b.classList.remove('active'); }});
+          btn.classList.add('active');
+          activeFilter = btn.getAttribute('data-filter') || 'all';
+          apply();
+        }});
+      }});
+      if (search) {{
+        search.addEventListener('input', function () {{
+          query = (search.value || '').trim().toLowerCase();
+          apply();
+        }});
+      }}
+    }})();
+  </script>
+</body>
+</html>
+"#,
+        root = escape_html(&fleet.root),
+        verified = escape_html(&fleet.format_verified),
+        repo_count = fleet.repo_count,
+        agents = fleet.total_agents,
+        skills = fleet.total_skills,
+        commands = fleet.total_commands,
+        policies = fleet.total_policies,
+        min_overall = fleet.min_overall,
+        max_overall = fleet.max_overall,
+        harness_pills = harness_pills,
+        grade_pills = grade_pills,
+        g_color = g_color,
+        grade = escape_html(&fleet.grade),
+        avg_overall = fleet.average_overall,
+        coverage_pct = fleet.coverage_pct,
+        governed = fleet.governed_count,
+        ungoverned = fleet.ungoverned_count,
+        clusters = fleet.total_clusters,
+        avg_sprawl = fleet.average_sprawl,
+        avg_port = fleet.average_portability,
+        avg_gov = fleet.average_governance,
+        sprawl_color = score_color(fleet.average_sprawl),
+        port_color = score_color(fleet.average_portability),
+        gov_color = score_color(fleet.average_governance),
+        risks_html = risks_html,
+        errors_section = errors_section,
+        repo_rows = repo_rows,
+    )
 }
 
 fn truncate(text: &str, max: usize) -> String {

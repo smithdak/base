@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -54,7 +53,15 @@ impl Config {
 
     pub fn load(project_root: &Path) -> Result<Self> {
         let path = Self::path(project_root);
-        let source = fs::read_to_string(&path)
+        if let crate::integrity::RelativePathState::LinkOrReparse(at) =
+            crate::integrity::probe_relative_path(project_root, ".base/base.toml")?
+        {
+            bail!(
+                "refusing to follow symlink or reparse point {}",
+                project_root.join(at).display()
+            );
+        }
+        let source = crate::integrity::read_to_string_no_link(&path)
             .with_context(|| format!("cannot read {}; run `base init`", path.display()))?;
         let config: Self = toml::from_str(&source)
             .with_context(|| format!("invalid TOML in {}", path.display()))?;
@@ -305,7 +312,7 @@ fn default_version() -> u32 {
 }
 
 fn default_base_requirement() -> String {
-    ">=0.3.0, <0.4.0".to_owned()
+    ">=0.4.0, <0.5.0".to_owned()
 }
 
 fn default_targets() -> Vec<Target> {

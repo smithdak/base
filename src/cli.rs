@@ -138,6 +138,10 @@ pub struct IngestArgs {
     /// Fail with a non-zero exit code if the governance scorecard overall score is below this threshold (0..=100).
     #[arg(long, value_name = "SCORE", value_parser = clap::value_parser!(u8).range(0..=100))]
     pub min_score: Option<u8>,
+
+    /// Scan a directory of repositories and aggregate an org-wide Fleet Governance Scorecard.
+    #[arg(long)]
+    pub fleet: bool,
 }
 
 #[derive(Debug, Args)]
@@ -343,8 +347,12 @@ pub enum WorkCommand {
 
 #[derive(Debug, Args)]
 pub struct LogArgs {
-    /// Run slug. Omit to list history.
+    /// Run slug. Omit to inspect repository history.
     pub slug: Option<String>,
+
+    /// Export a tamper-evident compliance audit packet (.html, .json, or .md) with SHA-256 digests.
+    #[arg(long, value_name = "PATH")]
+    pub export: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

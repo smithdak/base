@@ -2924,3 +2924,314 @@ fn ingest_min_score_enforces_ci_governance_threshold() {
         ],
     );
 }
+
+#[test]
+fn ingest_fleet_aggregates_multiple_repos_and_enforces_min_score() {
+    let scratch_cwd = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+
+    // 1. Governed Base repo.
+    let governed = workspace.path().join("svc-governed");
+    fs::create_dir_all(&governed).unwrap();
+    success(&governed, home.path(), &["start"]);
+
+    // 2. Ungoverned multi-harness sprawl repo.
+    let messy = workspace.path().join("svc-legacy");
+    for i in 1..=3 {
+        seed_file(
+            &messy.join(format!(".claude/agents/sec-{i}.md")),
+            &format!("---\nname: sec-{i}\ndescription: Scan {i}.\ntools: Read, Grep\n---\n"),
+        );
+    }
+    seed_file(
+        &messy.join(".cursor/rules/legacy.mdc"),
+        "---\ndescription: Legacy\nalwaysApply: true\n---\n\nBe careful.\n",
+    );
+
+    let report_path = scratch_cwd.path().join("fleet.html");
+    let out = success(
+        scratch_cwd.path(),
+        home.path(),
+        &[
+            "--json",
+            "ingest",
+            workspace.path().to_str().unwrap(),
+            "--fleet",
+            "--report",
+            report_path.to_str().unwrap(),
+        ],
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["repo_count"], 2);
+    assert_eq!(json["governed_count"], 1);
+    assert_eq!(json["ungoverned_count"], 1);
+    assert_eq!(json["coverage_pct"], 50);
+    assert!(report_path.is_file());
+    let html = fs::read_to_string(&report_path).unwrap();
+    assert!(html.contains("Base Executive Fleet Governance Audit"));
+    assert!(html.contains("svc-legacy"));
+    assert!(html.contains("svc-governed"));
+
+    let failed = base(
+        scratch_cwd.path(),
+        home.path(),
+        &[
+            "ingest",
+            workspace.path().to_str().unwrap(),
+            "--fleet",
+            "--min-score",
+            "95",
+        ],
+    );
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("fleet governance scorecard"));
+}
+
+#[test]
+fn log_export_generates_verifiable_compliance_audit_packet_and_flags_drift() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+
+    success(project.path(), home.path(), &["start"]);
+    success(
+        project.path(),
+        home.path(),
+        &["work", "new", "Ship audit trail", "--criterion", "Verified"],
+    );
+    success(
+        project.path(),
+        home.path(),
+        &["work", "move", "W-0001", "done", "--verdict", "pass"],
+    );
+
+    // Seed a run with approved stage gate and passing verifier evidence.
+    seed_file(
+        &project
+            .path()
+            .join(".base/runs/2026-11-28-audit-demo/approvals/plan-approval.md.request"),
+        "pending\n",
+    );
+    success(
+        project.path(),
+        home.path(),
+        &[
+            "approve",
+            "2026-11-28-audit-demo",
+            "plan-approval",
+            "--by",
+            "auditor",
+            "--note",
+            "Approved for test",
+        ],
+    );
+    success(
+        project.path(),
+        home.path(),
+        &[
+            "verify",
+            "delivery-foundation",
+            "--run",
+            "2026-11-28-audit-demo",
+        ],
+    );
+
+    let packet_html = project.path().join("packet.html");
+    let packet_json = project.path().join("packet.json");
+    let out1 = success(
+        project.path(),
+        home.path(),
+        &["--json", "log", "--export", packet_html.to_str().unwrap()],
+    );
+    let out2 = success(
+        project.path(),
+        home.path(),
+        &["--json", "log", "--export", packet_json.to_str().unwrap()],
+    );
+    let p1: serde_json::Value = serde_json::from_slice(&out1.stdout).unwrap();
+    let p2: serde_json::Value = serde_json::from_slice(&out2.stdout).unwrap();
+    assert_eq!(p1["posture"], "verified");
+    assert_eq!(p1["root_digest"], p2["root_digest"]);
+    assert_eq!(p1["work_summary"]["done_pass"], 1);
+    assert_eq!(p1["approvals"].as_array().unwrap().len(), 1);
+    assert_eq!(p1["verifiers"].as_array().unwrap().len(), 1);
+    assert!(packet_html.is_file());
+    assert!(packet_json.is_file());
+    let html = fs::read_to_string(&packet_html).unwrap();
+    assert!(html.contains("Base Compliance Audit Packet"));
+    assert!(html.contains("VERIFIED"));
+
+    // Corrupt a generated file -> posture must honestly flip to attention-required.
+    fs::write(project.path().join("CLAUDE.md"), "# tampered by hand\n").unwrap();
+    let drifted_out = success(
+        project.path(),
+        home.path(),
+        &["--json", "log", "--export", packet_json.to_str().unwrap()],
+    );
+    let drifted: serde_json::Value = serde_json::from_slice(&drifted_out.stdout).unwrap();
+    assert_eq!(drifted["posture"], "attention-required");
+    assert!(drifted["generated_surfaces"]["drifted"].as_u64().unwrap() >= 1);
+
+    // Restore sync, then test 3 deeper tamper vectors:
+    // (a) editing .base/canon/ without re-syncing,
+    // (b) dropping an untracked file inside .base/packs/software-delivery/,
+    // (c) recording a denied/malformed approval artifact.
+    success(project.path(), home.path(), &["sync", "--force"]);
+    let restored: serde_json::Value = serde_json::from_slice(
+        &success(
+            project.path(),
+            home.path(),
+            &["--json", "log", "--export", packet_json.to_str().unwrap()],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(restored["posture"], "verified");
+    assert!(restored["manifest"].as_array().unwrap().iter().any(|e| {
+        e["path"]
+            .as_str()
+            .is_some_and(|p| p.starts_with(".base/canon/"))
+    }));
+
+    // (a) Tamper .base/canon without running sync -> canon/sync drift must flip posture & root_digest.
+    seed_file(
+        &project.path().join(".base/canon/rules/unsynced.md"),
+        "---\nid: unsynced\ndescription: Unsynced rule\n---\n\nAlways sync.\n",
+    );
+    let canon_tamper: serde_json::Value = serde_json::from_slice(
+        &success(
+            project.path(),
+            home.path(),
+            &["--json", "log", "--export", packet_json.to_str().unwrap()],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(canon_tamper["posture"], "attention-required");
+    assert_ne!(canon_tamper["root_digest"], restored["root_digest"]);
+    fs::remove_file(project.path().join(".base/canon/rules/unsynced.md")).unwrap();
+
+    // (b) Drop untracked file inside vendored pack -> pack must report tampered.
+    seed_file(
+        &project
+            .path()
+            .join(".base/packs/software-delivery/rules/injected.md"),
+        "---\nid: injected\ndescription: Untracked.\n---\n\nBad.\n",
+    );
+    let pack_tamper: serde_json::Value = serde_json::from_slice(
+        &success(
+            project.path(),
+            home.path(),
+            &["--json", "log", "--export", packet_json.to_str().unwrap()],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(pack_tamper["posture"], "attention-required");
+    assert_eq!(pack_tamper["packs"][0]["status"], "tampered");
+    fs::remove_file(
+        project
+            .path()
+            .join(".base/packs/software-delivery/rules/injected.md"),
+    )
+    .unwrap();
+
+    // (c) Malformed approval file without verdict cannot silently pass as approved.
+    seed_file(
+        &project
+            .path()
+            .join(".base/runs/2026-11-28-bad-gate/approvals/plan-approval.md"),
+        "# Forged\n\n- gate: plan-approval\n- by: attacker\n",
+    );
+    let malformed_gate: serde_json::Value = serde_json::from_slice(
+        &success(
+            project.path(),
+            home.path(),
+            &["--json", "log", "--export", packet_json.to_str().unwrap()],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(malformed_gate["posture"], "attention-required");
+    fs::remove_dir_all(project.path().join(".base/runs/2026-11-28-bad-gate")).unwrap();
+
+    // (d) Duplicate `- verdict:` lines cannot trick parser into approved.
+    seed_file(
+        &project
+            .path()
+            .join(".base/runs/2026-11-28-dup-gate/approvals/plan-approval.md"),
+        "# Forged\n\n- gate: plan-approval\n- verdict: denied\n- verdict: approved\n- by: attacker\n",
+    );
+    let dup_gate: serde_json::Value = serde_json::from_slice(
+        &success(
+            project.path(),
+            home.path(),
+            &["--json", "log", "--export", packet_json.to_str().unwrap()],
+        )
+        .stdout,
+    )
+    .unwrap();
+    assert_eq!(dup_gate["posture"], "attention-required");
+}
+
+#[test]
+fn ingest_single_component_relative_claude_matches_absolute_path() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    seed_file(
+        &project.path().join(".claude/settings.json"),
+        r#"{
+  "permissions": {
+    "allow": ["Read"],
+    "deny": ["Bash(git push * main*)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "base __hook pre-tool" }] }
+    ]
+  }
+}"#,
+    );
+    seed_file(
+        &project.path().join(".claude/agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Review changes.\n---\n\nReview carefully.\n",
+    );
+
+    let rel_output = Command::new(env!("CARGO_BIN_EXE_base"))
+        .current_dir(project.path())
+        .env("BASE_HOME", home.path())
+        .args(["--json", "ingest", ".claude"])
+        .output()
+        .expect("base command runs");
+    assert!(
+        rel_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rel_output.stderr)
+    );
+    let rel_out: serde_json::Value = serde_json::from_slice(&rel_output.stdout).unwrap();
+    let abs_claude = project.path().join(".claude");
+    let abs_out: serde_json::Value = serde_json::from_slice(
+        &success(
+            project.path(),
+            home.path(),
+            &["--json", "ingest", abs_claude.to_str().unwrap()],
+        )
+        .stdout,
+    )
+    .unwrap();
+
+    assert_eq!(
+        rel_out["summary"]["policies"],
+        abs_out["summary"]["policies"]
+    );
+    assert_eq!(rel_out["config"]["deny"], abs_out["config"]["deny"]);
+    assert_eq!(rel_out["config"]["sources"], abs_out["config"]["sources"]);
+    assert_eq!(
+        rel_out["summary"]["files_scanned"],
+        abs_out["summary"]["files_scanned"]
+    );
+    assert_eq!(
+        rel_out["config"]["sources"],
+        serde_json::json!([".claude/settings.json"])
+    );
+}
