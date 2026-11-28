@@ -181,6 +181,15 @@ pub fn run(project_root: &Path, json: bool) -> Result<()> {
                         output: format!(".github/prompts/{}.prompt.md", pipeline.meta.id),
                     });
                 }
+                Target::Cursor => surfaces.push(SurfaceRow {
+                    kind: "pipeline",
+                    id: pipeline.meta.id.clone(),
+                    target: target.to_string(),
+                    fidelity: "native",
+                    profile: "cursor-skill",
+                    scope: "cursor",
+                    output: format!(".cursor/skills/{}/SKILL.md", pipeline.meta.id),
+                }),
             }
         }
     }
@@ -202,6 +211,9 @@ pub fn run(project_root: &Path, json: bool) -> Result<()> {
                     Target::Claude | Target::Copilot => {
                         "one or more match-tools entries are outside Base's verified portable alias set"
                     }
+                    Target::Cursor => {
+                        "Cursor hooks cover shell execution via beforeShellExecution/afterShellExecution; non-shell tool matchers retain prose fallback"
+                    }
                 };
                 warnings.push(format!(
                     "policy `{}` has partial {} tool-event coverage: {reason}",
@@ -221,6 +233,7 @@ pub fn run(project_root: &Path, json: bool) -> Result<()> {
                     Target::Codex if fidelity != "assisted" => ".codex/hooks.json".to_owned(),
                     Target::Codex => "AGENTS.md (assisted contract)".to_owned(),
                     Target::Copilot => ".github/hooks/base.json".to_owned(),
+                    Target::Cursor => ".cursor/hooks.json".to_owned(),
                 },
             });
         }
@@ -421,6 +434,11 @@ fn hook_profile(target: Target) -> (&'static str, &'static str, &'static str) {
             "copilot-cli-cloud",
             "compatible Base on PATH and repository hooks enabled; host timeouts are fail-open",
         ),
+        Target::Cursor => (
+            "cursor-project-hook",
+            "cursor",
+            "compatible Base on PATH and Cursor project hooks enabled; shell execution is hook-gated",
+        ),
     }
 }
 
@@ -429,6 +447,7 @@ fn agent_profile(target: Target) -> &'static str {
         Target::Claude => "claude-subagent",
         Target::Codex => "codex-subagent",
         Target::Copilot => "copilot-custom-agent",
+        Target::Cursor => "cursor-subagent",
     }
 }
 
@@ -437,6 +456,7 @@ fn agent_scope(target: Target) -> &'static str {
         Target::Claude => "claude-code",
         Target::Codex => "codex",
         Target::Copilot => "copilot-ide-cli-cloud",
+        Target::Cursor => "cursor",
     }
 }
 
@@ -444,6 +464,7 @@ fn skill_profile(target: Target) -> &'static str {
     match target {
         Target::Claude => "claude-skill",
         Target::Codex | Target::Copilot => "agent-skill",
+        Target::Cursor => "cursor-skill",
     }
 }
 
@@ -452,6 +473,7 @@ fn skill_scope(target: Target) -> &'static str {
         Target::Claude => "claude-code",
         Target::Codex => "codex",
         Target::Copilot => "copilot-cli-cloud",
+        Target::Cursor => "cursor",
     }
 }
 
@@ -572,6 +594,11 @@ fn print_notes(config: &crate::config::Config) {
     if config.targets.contains(&Target::Copilot) {
         println!(
             "copilot: custom agents, Agent Skills for CLI/cloud, VS Code prompt files, and CLI/cloud repository hooks; hooks require Base in the execution environment and host timeouts remain fail-open"
+        );
+    }
+    if config.targets.contains(&Target::Cursor) {
+        println!(
+            "cursor: always-applied .cursor/rules/base.mdc, subagents, skills, and project hooks (sessionStart, beforeShellExecution, afterShellExecution, sessionEnd); non-shell tool gates retain prose fallback"
         );
     }
 }

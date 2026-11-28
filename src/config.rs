@@ -184,6 +184,7 @@ pub enum Target {
     Claude,
     Codex,
     Copilot,
+    Cursor,
 }
 
 impl fmt::Display for Target {
@@ -192,6 +193,7 @@ impl fmt::Display for Target {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Copilot => "copilot",
+            Self::Cursor => "cursor",
         })
     }
 }
@@ -204,6 +206,7 @@ impl FromStr for Target {
             "claude" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
             "copilot" => Ok(Self::Copilot),
+            "cursor" => Ok(Self::Cursor),
             _ => bail!("unknown target `{value}`"),
         }
     }
@@ -306,7 +309,12 @@ fn default_base_requirement() -> String {
 }
 
 fn default_targets() -> Vec<Target> {
-    vec![Target::Claude, Target::Codex, Target::Copilot]
+    vec![
+        Target::Claude,
+        Target::Codex,
+        Target::Copilot,
+        Target::Cursor,
+    ]
 }
 
 fn default_branch() -> String {

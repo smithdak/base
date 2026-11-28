@@ -1,19 +1,19 @@
 # Adapter surfaces and fidelity
 
-Surface selection was verified against official product documentation on 2026-07-20. Harness
+Surface selection was verified against official product documentation on 2026-11-28. Harness
 surfaces are volatile; re-verify this mapping before changing an adapter contract.
 
-| Canon kind | Claude Code | Codex | GitHub Copilot |
-|---|---|---|---|
-| rules | `CLAUDE.md` | `AGENTS.md` | `.github/copilot-instructions.md` |
-| agents | `.claude/agents/<id>.md` | `.codex/agents/<id>.toml` | `.github/agents/<id>.agent.md` |
-| skills | `.claude/skills/<id>/` | `.agents/skills/<id>/` | `.agents/skills/<id>/` |
-| pipelines | `.claude/skills/<id>/SKILL.md` | `.agents/skills/<id>/SKILL.md` | Agent Skill for CLI/cloud plus `.github/prompts/<id>.prompt.md` for VS Code |
-| policies | `.claude/settings.json` | `.codex/hooks.json` | `.github/hooks/base.json` |
-| default-branch guard | permission deny + `PreToolUse` | `PreToolUse` + project rules as defense in depth | `PreToolUse` repository hook |
-| artifact stage gate | `PreToolUse` repository hook | trusted `PreToolUse` repository hook | `PreToolUse` repository hook |
-| verifiers | `base verify` instruction | `base verify` instruction | `base verify` instruction |
-| knowledge/state | instruction pointers + session context | instruction pointers + trusted session context | instruction pointers + session context |
+| Canon kind | Claude Code | Codex | GitHub Copilot | Cursor |
+|---|---|---|---|---|
+| rules | `CLAUDE.md` | `AGENTS.md` | `.github/copilot-instructions.md` | `.cursor/rules/base.mdc` |
+| agents | `.claude/agents/<id>.md` | `.codex/agents/<id>.toml` | `.github/agents/<id>.agent.md` | `.cursor/agents/<id>.md` |
+| skills | `.claude/skills/<id>/` | `.agents/skills/<id>/` | `.agents/skills/<id>/` | `.cursor/skills/<id>/` |
+| pipelines | `.claude/skills/<id>/SKILL.md` | `.agents/skills/<id>/SKILL.md` | Agent Skill for CLI/cloud plus `.github/prompts/<id>.prompt.md` for VS Code | `.cursor/skills/<id>/SKILL.md` |
+| policies | `.claude/settings.json` | `.codex/hooks.json` | `.github/hooks/base.json` | `.cursor/hooks.json` |
+| default-branch guard | permission deny + `PreToolUse` | `PreToolUse` + project rules as defense in depth | `PreToolUse` repository hook | `beforeShellExecution` repository hook |
+| artifact stage gate | `PreToolUse` repository hook | trusted `PreToolUse` repository hook | `PreToolUse` repository hook | `beforeShellExecution` repository hook |
+| verifiers | `base verify` instruction | `base verify` instruction | `base verify` instruction | `base verify` instruction |
+| knowledge/state | instruction pointers + session context | instruction pointers + trusted session context | instruction pointers + session context | instruction pointers + session context |
 
 Codex and Copilot share `.agents/skills/`; Base owns every shared generated path once. A shared
 pipeline records the actual runtime (`codex` or `copilot`) instead of baking one target into the
@@ -60,6 +60,16 @@ These are adapter-fidelity terms, not security certifications.
   GitHub MCP namespace as `github-mcp-server-*`; Base maps canonical `mcp__github__*` globs to that
   namespace. Other canonical `mcp__<server>__*` globs are `partial-hook` for Copilot until an
   explicit server-name mapping exists.
+- **Cursor:** `.cursor/rules/base.mdc` (`alwaysApply: true`), `.cursor/agents/<id>.md` custom
+  subagents, `.cursor/skills/<id>/SKILL.md` skills and pipelines, and `.cursor/hooks.json` (`version: 1`)
+  are native. Cursor subagent frontmatter has no portable filesystem sandbox field, so non-inherit
+  access postures (`read-only` / `workspace-write`) are recorded as explicit behavioral instructions.
+  Lifecycle policies map `session-start` to `sessionStart`, `pre-tool-use` to
+  `beforeShellExecution`, `post-tool-use` to `afterShellExecution`, and `session-end` to
+  `sessionEnd`, with `failClosed: true` emitted for standing/fail-closed guards. Because
+  `beforeShellExecution` and `afterShellExecution` intercept shell execution rather than arbitrary
+  file/MCP tools, `match-tools` policies are `native-hook` only when limited to `Bash`; empty or
+  non-shell matchers are reported as `partial-hook` and retain their prose fallback.
 
 Base compiles canonical `match-tools` full-name globs to explicitly anchored regular expressions.
 It never passes raw host regex through, avoiding Claude's unanchored-regex behavior diverging from
@@ -101,3 +111,5 @@ them.
 - [GitHub Copilot custom-agent configuration](https://docs.github.com/en/copilot/reference/custom-agents-configuration)
 - [GitHub Copilot hooks](https://docs.github.com/en/copilot/reference/hooks-reference)
 - [VS Code prompt files](https://code.visualstudio.com/docs/agent-customization/prompt-files)
+- [Cursor rules](https://docs.cursor.com/context/rules)
+- [Cursor subagents, skills, and hooks](https://docs.cursor.com/agent/hooks)

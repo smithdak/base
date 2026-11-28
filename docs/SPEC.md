@@ -1,8 +1,8 @@
 # Base operating-model core — architecture spec
 
 **One sentence:** define a repository operating model once—rules, agents, skills, pipelines,
-policies, verifiers, knowledge, and state—and compile it to Claude Code, Codex, and GitHub Copilot
-without making Base an agent orchestrator.
+policies, verifiers, knowledge, and state—and compile it to Claude Code, Codex, GitHub Copilot, and
+Cursor without making Base an agent orchestrator.
 
 Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.2
 contract.
@@ -14,7 +14,7 @@ contract.
 2. **One canon, native adapters.** Target output is compiled, never independently authored. Native
    target asymmetries are reported rather than hidden behind a least-common-denominator claim.
 3. **Base owns lifecycle, not inference.** The CLI composes, validates, renders, gates, verifies,
-   and records. Claude Code, Codex, or Copilot owns the model loop.
+   and records. Claude Code, Codex, Copilot, or Cursor owns the model loop.
 4. **Evidence has types.** `fail` and `inconclusive` are distinct non-passing outcomes. A local pass
    cannot prove unavailable infrastructure or an external release gate.
 5. **Reusable core, explicit project edge.** Versioned packs hold shared operating models;
@@ -69,9 +69,10 @@ paths must be normal repository-relative components; symlink/reparse-point trave
 
 An allowlisted `.base/native/` mirror composes existing target-specific instruction and JSON
 configuration into `CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`,
-`.claude/settings.json`, `.codex/hooks.json`, and `.github/hooks/base.json`. Markdown is appended;
-JSON is recursively merged with native arrays before Base arrays and Base winning scalar/type
-conflicts. The committed overlay is input; the target file remains manifest-owned output.
+`.cursor/rules/base.mdc`, `.claude/settings.json`, `.codex/hooks.json`, `.github/hooks/base.json`,
+and `.cursor/hooks.json`. Markdown is appended; JSON is recursively merged with native arrays
+before Base arrays and Base winning scalar/type conflicts. The committed overlay is input; the
+target file remains manifest-owned output.
 
 Non-hook CLI commands take a shared or exclusive advisory file lock at `.base/.lock`; config,
 pack, generated-surface, work, approval, and state mutations are exclusive. Reads/verifiers are
@@ -79,11 +80,13 @@ shared. Acquisition is bounded at 30 seconds, and `.base/.gitignore` excludes th
 Global bundled-pack refresh uses `$BASE_HOME/.lock`; adoption holds the project lock and a shared
 global-library lock. This prevents same-working-copy Base processes from losing config updates.
 
-Claude Code, Codex, and Copilot receive native custom agents. Claude gets project skills under
-`.claude/skills`; Codex and Copilot share open Agent Skills under `.agents/skills`. All three receive
-native lifecycle hooks for equivalent events. Codex `session-end` remains assisted, and Codex
-project hooks require explicit trust. Copilot pipelines have separate CLI/cloud Agent Skill and VS
-Code prompt-file profiles. The current matrix and verified-as-of references are in `ADAPTERS.md`.
+Claude Code, Codex, Copilot, and Cursor receive native custom agents. Claude gets project skills
+under `.claude/skills`, Cursor gets project skills under `.cursor/skills`, and Codex and Copilot
+share open Agent Skills under `.agents/skills`. All four receive native lifecycle hooks for
+equivalent events. Codex `session-end` remains assisted, Codex project hooks require explicit
+trust, and Cursor tool hooks cover shell execution (`beforeShellExecution`/`afterShellExecution`).
+Copilot pipelines have separate CLI/cloud Agent Skill and VS Code prompt-file profiles. The current
+matrix and verified-as-of references are in `ADAPTERS.md`.
 
 ## 5. State and evidence
 

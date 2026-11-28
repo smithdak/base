@@ -14,6 +14,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Native **Cursor** adapter (`Target::Cursor`) compiling `.cursor/rules/base.mdc`,
+  `.cursor/agents/<id>.md`, `.cursor/skills/<id>/SKILL.md`, and `.cursor/hooks.json`
+  (`sessionStart`, `beforeShellExecution`, `afterShellExecution`, `sessionEnd`) with
+  `.base/native/` overlay support and honest shell-hook fidelity reporting (`D-030`).
+- `[package.metadata.binstall]` in `Cargo.toml` and prebuilt binary install instructions in
+  `README.md`.
 - Cross-platform GitHub Actions CI (`fmt`, `clippy`, `test`, `base sync --check`, `base check`, and
   `cargo audit`) across Ubuntu, macOS, and Windows.
 - Tag-triggered GitHub Release workflow publishing prebuilt binaries and `SHA256SUMS.txt` for Linux,

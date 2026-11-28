@@ -179,7 +179,7 @@ pub fn run(start: &Path, args: StartArgs, json: bool) -> Result<()> {
         _ => {}
     }
     next.push(
-        "invoke the delivery pipeline from your harness: /delivery <task> (Claude Code) or mention $delivery <task> (Codex, Copilot)"
+        "invoke the delivery pipeline from your harness: /delivery <task> (Claude Code, Cursor) or mention $delivery <task> (Codex, Copilot)"
             .to_owned(),
     );
     next.push("commit .base/ and the generated surfaces together".to_owned());
