@@ -1,8 +1,8 @@
 ---
 id: W-0023
 title: Remote Git and path pack adoption plus v0.3.0 release
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-11-28
 tags:
 - packs

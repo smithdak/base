@@ -7,6 +7,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-28
+
+### Fixed
+
+- `base ingest` now reads `[generated]` keys from `.base/base.toml` to deduplicate Base-managed compiled projections across Claude, Codex, Copilot, and Cursor targets, eliminating false cross-target agent sprawl and manual-migration penalties on Base-governed repositories (`W-0025`).
+
+### Changed
+
+- Updated dependencies via Dependabot (`dirs` `7.0.0`, `sha2` `0.11.2`, `serde` `1.0.229`, `serde_json` `1.0.154`, `walkdir` `2.5.1`).
+- Closed delivery work items `W-0020` through `W-0024` with recorded `pass` verdicts and resolved the historical `2026-08-24-merge-onboarding-stack` `plan-approval` request.
+
 ## [0.3.0] - 2026-11-28
 
 ### Added

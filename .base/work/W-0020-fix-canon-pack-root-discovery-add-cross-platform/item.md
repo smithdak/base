@@ -1,8 +1,8 @@
 ---
 id: W-0020
 title: Fix canon pack root discovery, add cross-platform CI, releases, and OSS hygiene
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-11-28
 tags:
 - ci
