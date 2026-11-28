@@ -519,3 +519,19 @@ to. Newest entries at the bottom.
 - **Commits us to:** maintaining Cursor alongside the existing three targets in `base check`,
   `base sync`, `base __hook`, `docs/ADAPTERS.md`, and cross-platform CI tests without overstating
   shell-hook coverage as full-tool coverage.
+
+## D-031: Zero-setup multi-harness ingestion and executive governance scorecard
+
+- **Status:** accepted (2026-11-28)
+- **Context:** `base ingest` previously required an initialized `.base/` project root even when the
+  user was not recording `--run` evidence, and only inspected Claude Code `.claude/` / plugin trees.
+  Teams adopting Base arrive with mixed setups across Claude Code, Cursor, Codex, and GitHub
+  Copilot, and need a zero-friction way to audit AI sprawl, vendor lock-in, and missing governance
+  controls before initializing Base.
+- **Decision:** Allow `base ingest <path>` to run anywhere without an initialized project when
+  `--run` is omitted, expand deterministic discovery to Cursor (`.cursor/`), Codex
+  (`AGENTS.md`, `.codex/`), GitHub Copilot (`.github/`), and shared `.agents/skills/`, and compute a
+  deterministic `Scorecard` (`overall`, `grade`, `sprawl`, `portability`, `governance`, `findings`).
+  Add `--report <PATH>` to emit either Markdown or a self-contained HTML executive scorecard.
+- **Commits us to:** keeping `base ingest` read-only with deterministic scoring grounded strictly in
+  observed files and clusters, never guessing unverified runtime behavior.

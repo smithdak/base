@@ -14,6 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Zero-setup multi-harness `base ingest` discovering Claude Code, Cursor, Codex, and GitHub Copilot
+  surfaces with a deterministic Governance & Sprawl `Scorecard` and `--report <path>` standalone
+  HTML / Markdown executive scorecard export (`D-031`).
 - Native **Cursor** adapter (`Target::Cursor`) compiling `.cursor/rules/base.mdc`,
   `.cursor/agents/<id>.md`, `.cursor/skills/<id>/SKILL.md`, and `.cursor/hooks.json`
   (`sessionStart`, `beforeShellExecution`, `afterShellExecution`, `sessionEnd`) with
