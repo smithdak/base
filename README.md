@@ -98,6 +98,21 @@ base canon list                           # see everything composing today, by s
 base check && base sync                   # validate and render to all harnesses
 ```
 
+### Reference packs & auditing
+
+Adopt versioned reference packs directly from [smithdak/base-packs](https://github.com/smithdak/base-packs)
+or audit any existing repository without initializing Base first:
+
+```console
+# Adopt official AppSec & SOC2 delivery packs from a pinned Git tag
+base adopt security-review --from https://github.com/smithdak/base-packs.git --ref v1.0.0
+base adopt soc2-delivery --from https://github.com/smithdak/base-packs.git --ref v1.0.0
+base check && base sync
+
+# Audit any Claude, Cursor, Codex, or Copilot repo into a shareable HTML scorecard
+base ingest ./your-repo --report scorecard.html
+```
+
 > [!IMPORTANT]
 > Never edit managed pack bytes under `.base/packs/` or generated files like `CLAUDE.md` — change
 > the source under `.base/canon/` and rerun `base sync`. Treat third-party packs as code: review
