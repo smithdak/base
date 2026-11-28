@@ -1,8 +1,8 @@
 ---
 id: W-0011
 title: Promote Base into the cross-harness operating-model core
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-07-20
 tags:
 - architecture

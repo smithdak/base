@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to Base are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Fixed
+
+- `base canon new --pack <id>` no longer requires running inside an initialized Base project or Git
+  repository when scaffolding into the global pack library.
+
+### Added
+
+- Cross-platform GitHub Actions CI (`fmt`, `clippy`, `test`, `base sync --check`, `base check`, and
+  `cargo audit`) across Ubuntu, macOS, and Windows.
+- Tag-triggered GitHub Release workflow publishing prebuilt binaries and `SHA256SUMS.txt` for Linux,
+  macOS (Apple Silicon and Intel), and Windows.
+- Dependabot configuration (`cargo` and `github-actions`), `SECURITY.md`, `CHANGELOG.md`, and
+  `*.local.json` ignore rule.
+
+## [0.2.0] - 2026-08-27
+
+### Added
+
+- Cross-harness operating-model core (`version = 2` config schema) compiling canon into native
+  surfaces for Claude Code, Codex, and GitHub Copilot.
+- Versioned, hash-pinned repository packs (`.base/packs/`) with `base adopt <pack> [--upgrade]` and
+  bundled `software-delivery` `1.2.0` pack.
+- First-class canonical `skills/` (with byte-preserving resources), `policies/`, and `verifiers/`
+  with typed `pass | fail | inconclusive` outcomes and isolated process-group / Job Object execution.
+- One-command repository onboarding via `base start` (including `--migrate-native` brownfield
+  coexistence via `.base/native/`).
+- Canon authoring helpers (`base canon new` and `base canon list`) and pack scaffolding/validation
+  (`base pack new` and `base pack check`).
+- Capability-first ingestion engine (`base ingest`) and `/migrate` redesign pipeline.
+- Cross-session continuity via `.base/state/` (`current-work` and validated `handoff.md`), team-safe
+  `.base/work/.ids/` reservations, advisory `.base/.lock` locking, and CRLF-canonical drift hashing.
+- Restructured documentation suite (`README.md`, `docs/README.md`, `docs/SPEC.md`, `docs/CANON.md`,
+  `docs/ADAPTERS.md`, `docs/UPGRADING.md`, `docs/DECISIONS.md`).
+
+## [0.1.0] - 2026-07-16
+
+### Added
+
+- Initial walking skeleton: canonical definitions (`rules`, `agents`, `pipelines`, `knowledge`),
+  `base init`, `base sync`, `base check`, `base work`, `base log`, and `base approve` stage-approval
+  artifact gates.
