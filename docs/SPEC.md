@@ -4,7 +4,7 @@
 policies, verifiers, knowledge, and state—and compile it to Claude Code, Codex, GitHub Copilot,
 Cursor, Gemini CLI, and Antigravity without making Base an agent orchestrator.
 
-Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.7
+Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.8
 contract.
 
 ## 1. Principles
@@ -111,14 +111,21 @@ verified-as-of references are in `ADAPTERS.md`.
 ## 6. Gates and failure posture
 
 Stage approval uses an operator-intended verdict artifact written with `base approve`. The command
-requires the exact request, validates one-line fields, and uses create-new reservation so concurrent
-deciders get one CLI-level winner. Hooks deny ordinary agent writes to configured response paths
-and deny covered mutation while a request lacks a response. Approval resumes mechanically; denial
-is terminal for that plan, but routing it to `record aborted` remains behavioral, so fidelity is
-`hybrid-hook`. The scanner accepts a well-formed artifact; `by` is self-asserted, and an unrestricted
-same-account process can bypass hooks or forge/change bytes. This is a trusted-working-copy
-workflow control, not authenticated human identity, cryptographic authorization, or filesystem
-immutability.
+requires the exact non-symlink `.request` file, binds `request-sha256` (and `git-head` when
+available), validates one-line fields, and uses create-new reservation so concurrent deciders get one
+CLI-level winner. Stage-approval gates may declare `require-verifier = "<suite>"` (or pass
+`--require-verifier <suite>`) so approvals block unless the **latest** verifier report for
+`<suite>` under `.base/runs/<slug>/evidence/verifications/` passed all checks (stale prior passes
+after a newer failure are rejected; `--deny` remains allowed without passing verification). Approvers
+may also pass `--sign [--key-file <PATH>]` (or set `BASE_SIGNING_KEY`) to attach a pure-Rust RFC 2104
+HMAC-SHA256 signature over the canonical bound payload, which `base log --verify [--key-file] [--require-signed]`
+recomputes in constant time alongside request/evidence digest bindings, cross-gate path matching, and
+`.base/history.jsonl` validity. HMAC-SHA256 uses a shared symmetric secret between signer and CI
+verifier: it detects post-signing tampering and proves secret possession, whereas asymmetric multi-party
+non-repudiation stays outside this symmetric primitive. Hooks deny ordinary agent writes to
+configured response paths and deny covered mutation while a request lacks a response. Approval resumes
+mechanically; denial is terminal for that plan, but routing it to `record aborted` remains
+behavioral, so fidelity is `hybrid-hook`. While `by` stays operator-entered, `base work move <id> done --verdict pass --run <slug> --require-verifier <suite>` likewise gates work closure on latest passing proof.
 
 The built-in standing denial guards common direct default-branch writes through native pre-tool
 hooks, with Codex rules as defense in depth. It recognizes ordinary/forced refspecs, `HEAD`/`@` on
@@ -149,9 +156,9 @@ managed pack bytes, or manifest-listed generated output.
 | `base adopt <pack> [--upgrade] [--from] [--ref]` | vendor or safely upgrade an immutable versioned pack from the global library, a local path, or a Git repository |
 | `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet]` | inverse-read one repository or a multi-repo fleet into portable inventory, scaffolded canon, governance scorecards, and baseline regression diffs |
 | `base pack <new\|check>` | scaffold a library pack skeleton or validate a drafted pack before adoption |
-| `base work <list\|new\|show\|move\|board>` | manage folder-backed work items and the kanban board |
-| `base log [<slug>] [--export]` | inspect run history, one run folder, or export a tamper-evident compliance audit packet |
-| `base approve [--deny] [--by] [--note]` | write a create-new operator stage-gate verdict |
+| `base work <list\|new\|show\|move\|board>` | manage folder-backed work items, verifier-gated closures, and the kanban board |
+| `base log [<slug>] [--export] [--verify] [--key-file] [--require-signed]` | inspect run history, export a SHA-256 compliance audit packet, or fail-closed verify bindings and HMAC signatures |
+| `base approve [--deny] [--by] [--note] [--require-verifier] [--sign] [--key-file]` | write an evidence-bound, optionally HMAC-SHA256 signed operator stage-gate verdict |
 | `base verify <suite> [--run]` | execute typed verifier checks and optionally retain evidence |
 | `base state <show\|set\|clear\|context>` | manage current work and emit portable session context |
 | `base doctor [--fix]` | diagnose Base installation, project health, sync drift, and hook readiness |
@@ -159,7 +166,7 @@ managed pack bytes, or manifest-listed generated output.
 `tests/spec.rs` tethers the visible verb set, documented flags, nested verb alternations, global
 `--json` promise, and prose count to the clap definition.
 
-## 8. v0.7 definition of done
+## 8. v0.8 definition of done
 
 1. Versioned packs (local, global library, and pinned remote Git repos via `base adopt --from --ref`)
    compose with deterministic precedence, SHA-256 verification, and safe upgrades.
@@ -175,8 +182,7 @@ managed pack bytes, or manifest-listed generated output.
 5. `base ingest` audits single repositories and multi-repo `--fleet` trees zero-setup into HTML,
    Markdown, and JSON scorecards, supports `--baseline` / `--fail-on-regression` diffing in CI and
    `action.yml`, and `base doctor [--fix]` verifies installation and repository health cleanly.
-6. Current work, folder-backed verdicts, immutable approval artifacts, retained verifier evidence, and
-   `base log --export` compliance audit packets provide verifiable cross-session delivery proof.
+6. Evidence-gated stage approvals (`require-verifier`), verifier-gated work closures (`base work move --run --require-verifier`), content-bound & HMAC-SHA256 signed approval artifacts (`base approve --sign`), `base log --verify [--require-signed]`, and `action.yml` release-gate outputs provide verifiable cross-session delivery proof.
 7. Generated UTF-8 drift is invariant to Git CRLF checkout conversion; non-UTF-8 resources remain
    byte-exact.
 8. Format, clippy, cross-platform tests (Linux, macOS, Windows), generated drift checks, and the

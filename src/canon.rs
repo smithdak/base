@@ -177,6 +177,13 @@ impl Canon {
                 );
             }
         }
+        for gate in &config.gates {
+            if let Some(suite) = &gate.require_verifier
+                && !self.verifiers.contains_key(suite)
+            {
+                bail!("gate `{}` requires missing verifier `{suite}`", gate.id);
+            }
+        }
         Ok(())
     }
 

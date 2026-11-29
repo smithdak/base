@@ -8,8 +8,13 @@ use chrono::{SecondsFormat, Utc};
 use serde::Serialize;
 
 use crate::cli::ApproveArgs;
-use crate::config::{Config, GateKind};
+use crate::config::{Config, GateKind, validate_id};
+use crate::integrity::{
+    ApprovalSigningFields, RelativePathState, canonical_approval_signing_payload, digest,
+    hmac_sha256_hex, load_signing_key, probe_relative_path, read_safe_relative_file,
+};
 
+use super::verify::latest_passing_verifier_evidence;
 use super::{print_json, validate_run_slug};
 
 #[derive(Debug, Serialize)]
@@ -20,10 +25,25 @@ struct ApprovalReport {
     by: String,
     at: String,
     path: String,
+    request_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    required_verifier: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    git_head: Option<String>,
+    signed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature: Option<String>,
 }
 
 pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
     validate_run_slug(&args.run)?;
+    if let Some(suite) = &args.require_verifier {
+        validate_id(suite, "verifier suite")?;
+    }
     let config = Config::load(project_root)?;
     let Some(gate) = config.gate(&args.gate) else {
         bail!(
@@ -34,6 +54,19 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
     if gate.kind != GateKind::StageApproval {
         bail!("gate `{}` is not a stage-approval gate", args.gate);
     }
+    if let (Some(configured), Some(cli_suite)) = (&gate.require_verifier, &args.require_verifier)
+        && configured != cli_suite
+    {
+        bail!(
+            "gate `{}` requires verifier `{configured}` and cannot be overridden with `{cli_suite}`",
+            gate.id
+        );
+    }
+    let effective_verifier = args
+        .require_verifier
+        .as_deref()
+        .or(gate.require_verifier.as_deref())
+        .map(str::to_owned);
 
     let run_folder = project_root.join(".base/runs").join(&args.run);
     if !run_folder.is_dir() {
@@ -41,33 +74,118 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
     }
 
     let request_relative = gate.request_path();
-    let request = run_folder.join(&request_relative);
-    if !request.is_file() {
-        bail!(
-            "gate `{}` has no pending request at .base/runs/{}/{}; verdicts cannot be recorded before the stage requests one",
-            args.gate,
-            args.run,
-            request_relative
-        );
-    }
+    let req_project_rel = format!(".base/runs/{}/{}", args.run, request_relative);
+    let req_bytes = match read_safe_relative_file(project_root, &req_project_rel)? {
+        Some(bytes) => bytes,
+        None => {
+            let request = run_folder.join(&request_relative);
+            if fs::symlink_metadata(&request).is_ok() {
+                bail!(
+                    "pending request `.base/runs/{}/{}` traverses a symlink or is not a regular file",
+                    args.run,
+                    request_relative
+                );
+            }
+            bail!(
+                "gate `{}` has no pending request at .base/runs/{}/{}; verdicts cannot be recorded before the stage requests one",
+                args.gate,
+                args.run,
+                request_relative
+            );
+        }
+    };
+    let request_sha256 = digest(&req_bytes);
 
     let relative = gate.approval_path();
+    let app_project_rel = format!(".base/runs/{}/{}", args.run, relative);
+    if let RelativePathState::LinkOrReparse(at) =
+        probe_relative_path(project_root, &app_project_rel)?
+    {
+        bail!("approval path `{at}` traverses a symlink or reparse point");
+    }
     let artifact = run_folder.join(&relative);
 
     let verdict = if args.deny { "denied" } else { "approved" };
-    let by = args.by.clone().unwrap_or_else(|| decider(project_root));
+    let by = args
+        .by
+        .clone()
+        .unwrap_or_else(|| decider(project_root))
+        .trim()
+        .to_owned();
     validate_field(&by, "approval decider")?;
-    if let Some(note) = &args.note {
+    let trimmed_note = args.note.as_deref().map(|n| n.trim().to_owned());
+    if let Some(note) = &trimmed_note {
         validate_field(note, "approval note")?;
     }
     let at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+
+    let evidence_match = if !args.deny
+        && let Some(suite) = effective_verifier.as_deref()
+    {
+        Some(latest_passing_verifier_evidence(
+            project_root,
+            &args.run,
+            suite,
+        )?)
+    } else {
+        None
+    };
+
+    let signing_key = if args.sign {
+        Some(load_signing_key(args.key_file.as_deref())?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "--sign requires `--key-file <PATH>` or the `BASE_SIGNING_KEY` environment variable"
+            )
+        })?)
+    } else {
+        None
+    };
+
+    let git_head = git_head_sha(project_root);
+    let required_verifier = if !args.deny { effective_verifier } else { None };
+    let evidence_path = evidence_match.as_ref().map(|m| m.path.clone());
+    let evidence_sha256 = evidence_match.as_ref().map(|m| m.sha256.clone());
+
+    let signature = signing_key.as_deref().map(|key| {
+        let payload = canonical_approval_signing_payload(&ApprovalSigningFields {
+            run: &args.run,
+            gate: &gate.id,
+            verdict,
+            by: &by,
+            at: &at,
+            note: trimmed_note.as_deref(),
+            request_sha256: &request_sha256,
+            required_verifier: required_verifier.as_deref(),
+            evidence_path: evidence_path.as_deref(),
+            evidence_sha256: evidence_sha256.as_deref(),
+            git_head: git_head.as_deref(),
+        });
+        hmac_sha256_hex(key, &payload)
+    });
 
     let mut record = format!(
         "# Gate decision: {verdict}\n\n- gate: {}\n- run: {}\n- verdict: {verdict}\n- by: {by}\n- at: {at}\n",
         gate.id, args.run
     );
-    if let Some(note) = &args.note {
+    if let Some(note) = &trimmed_note {
         record.push_str(&format!("- note: {note}\n"));
+    }
+    record.push_str(&format!("- request-sha256: {request_sha256}\n"));
+    if let Some(suite) = &required_verifier {
+        record.push_str(&format!("- required-verifier: {suite}\n"));
+    }
+    if let Some(path) = &evidence_path {
+        record.push_str(&format!("- evidence-path: {path}\n"));
+    }
+    if let Some(sha) = &evidence_sha256 {
+        record.push_str(&format!("- evidence-sha256: {sha}\n"));
+    }
+    if let Some(head) = &git_head {
+        record.push_str(&format!("- git-head: {head}\n"));
+    }
+    if let Some(sig) = &signature {
+        record.push_str("- signature-alg: hmac-sha256\n");
+        record.push_str(&format!("- signature: {sig}\n"));
     }
 
     if let Some(parent) = artifact.parent() {
@@ -102,6 +220,13 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
         verdict,
         by,
         at,
+        request_sha256,
+        required_verifier,
+        evidence_path,
+        evidence_sha256,
+        git_head,
+        signed: signature.is_some(),
+        signature,
     };
     if json {
         return print_json(&report);
@@ -111,6 +236,18 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
         report.verdict, report.gate, report.run, report.path
     );
     Ok(())
+}
+
+fn git_head_sha(project_root: &Path) -> Option<String> {
+    Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .filter(|head| !head.is_empty() && !head.contains(['\r', '\n']))
 }
 
 fn validate_field(value: &str, kind: &str) -> Result<()> {

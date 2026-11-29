@@ -11,8 +11,9 @@ use serde_json::Value;
 use crate::cli::LogArgs;
 use crate::config::{Config, Gate, GateKind};
 use crate::integrity::{
-    digest, generated_digest, is_link_or_reparse_point, read_safe_relative_file,
-    validate_relative_path,
+    ApprovalSigningFields, canonical_approval_signing_payload, constant_time_eq, digest,
+    generated_digest, hmac_sha256_hex, is_link_or_reparse_point, is_sha256, load_signing_key,
+    read_safe_relative_file, validate_relative_path,
 };
 
 use super::sync::synchronize;
@@ -32,6 +33,8 @@ struct GateSummary {
     id: String,
     kind: String,
     description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    require_verifier: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -60,6 +63,8 @@ struct WorkAuditItem {
     status: String,
     verdict: String,
     created: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run: Option<String>,
     path: String,
     sha256: String,
 }
@@ -84,8 +89,35 @@ struct ApprovalAuditRecord {
     at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    required_verifier: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    git_head: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature_alg: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature: Option<String>,
+    binding_status: String,
+    signature_status: String,
     path: String,
     sha256: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SignatureAuditSummary {
+    key_configured: bool,
+    require_signed: bool,
+    total: usize,
+    verified: usize,
+    unsigned: usize,
+    unverified_no_key: usize,
+    invalid: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -121,6 +153,7 @@ struct AuditPacket {
     packs: Vec<PackIntegrity>,
     generated_surfaces: SurfaceIntegrity,
     work_summary: WorkAuditSummary,
+    signature_summary: SignatureAuditSummary,
     approvals: Vec<ApprovalAuditRecord>,
     pending_approvals: Vec<String>,
     verifiers: Vec<VerifierAuditRecord>,
@@ -133,15 +166,12 @@ struct AuditPacket {
 }
 
 pub fn run(project_root: &Path, args: LogArgs, json: bool) -> Result<()> {
+    if !args.verify && args.export.is_none() && (args.key_file.is_some() || args.require_signed) {
+        bail!("--key-file and --require-signed require `--verify` or `--export`");
+    }
     let history = load_history(project_root)?;
-    if let Some(export_path) = &args.export {
-        return export_audit_packet(
-            project_root,
-            args.slug.as_deref(),
-            export_path,
-            history,
-            json,
-        );
+    if args.export.is_some() || args.verify {
+        return run_audit(project_root, &args, history, json);
     }
     match args.slug {
         None => list(history, json),
@@ -149,13 +179,71 @@ pub fn run(project_root: &Path, args: LogArgs, json: bool) -> Result<()> {
     }
 }
 
-fn export_audit_packet(
+fn run_audit(project_root: &Path, args: &LogArgs, history: Vec<Value>, json: bool) -> Result<()> {
+    let signing_key = load_signing_key(args.key_file.as_deref())?;
+    let packet = build_audit_packet(
+        project_root,
+        args.slug.as_deref(),
+        history,
+        signing_key.as_deref(),
+        args.require_signed,
+    )?;
+
+    if let Some(export_path) = &args.export {
+        let content = if is_json_path(export_path) {
+            serde_json::to_string_pretty(&packet)?
+        } else if is_html_path(export_path) {
+            render_audit_html(&packet)
+        } else {
+            render_audit_markdown(&packet)
+        };
+        write_output_file(export_path, &content)?;
+    }
+
+    if json {
+        print_json(&packet)?;
+    } else {
+        if let Some(export_path) = &args.export {
+            println!("audit packet: {}", export_path.display());
+        }
+        println!("posture: {}", packet.posture);
+        println!("root_digest: {}", packet.root_digest);
+        println!(
+            "evidence: {} packs, {}/{} clean surfaces, {} work items, {} approvals ({} verified sigs, {} pending), {} verifiers, {} manifest files",
+            packet.packs.len(),
+            packet.generated_surfaces.clean,
+            packet.generated_surfaces.total,
+            packet.work_summary.total,
+            packet.approvals.len(),
+            packet.signature_summary.verified,
+            packet.pending_approvals.len(),
+            packet.verifiers.len(),
+            packet.manifest.len()
+        );
+        if args.verify && packet.posture != "verified" {
+            for note in &packet.posture_notes {
+                eprintln!("audit issue: {note}");
+            }
+        }
+    }
+
+    if args.verify && packet.posture != "verified" {
+        bail!(
+            "audit verification failed (posture: {}): {}",
+            packet.posture,
+            packet.posture_notes.join("; ")
+        );
+    }
+    Ok(())
+}
+
+fn build_audit_packet(
     project_root: &Path,
     slug: Option<&str>,
-    export_path: &Path,
     history: Vec<Value>,
-    json: bool,
-) -> Result<()> {
+    signing_key: Option<&[u8]>,
+    require_signed: bool,
+) -> Result<AuditPacket> {
     let config = Config::load(project_root)?;
     let mut manifest_map: BTreeMap<String, String> = BTreeMap::new();
     let mut posture_notes = Vec::new();
@@ -236,13 +324,26 @@ fn export_audit_packet(
         Some((name, dir)) => vec![(name.clone(), dir.clone())],
         None => collect_all_run_dirs(project_root, &mut posture_notes)?,
     };
-    let (approvals, pending_approvals, verifiers) = collect_run_artifacts(
+    let artifacts = collect_run_artifacts(
         project_root,
         &run_dirs,
         &config.gates,
         &mut manifest_map,
         &mut posture_notes,
     )?;
+    let mut approvals = artifacts.approvals;
+    let pending_approvals = artifacts.pending_requests;
+    let verifiers = artifacts.verifiers;
+
+    verify_approvals(
+        &config.gates,
+        &mut approvals,
+        &verifiers,
+        &artifacts.request_digests,
+        signing_key,
+        require_signed,
+        &mut posture_notes,
+    );
 
     let scoped_history: Vec<Value> = match &scoped_slug {
         Some((dir_name, _)) => {
@@ -318,6 +419,28 @@ fn export_audit_packet(
         ));
     }
 
+    let signature_summary = SignatureAuditSummary {
+        key_configured: signing_key.is_some(),
+        require_signed,
+        total: approvals.len(),
+        verified: approvals
+            .iter()
+            .filter(|a| a.signature_status == "verified")
+            .count(),
+        unsigned: approvals
+            .iter()
+            .filter(|a| a.signature_status == "unsigned")
+            .count(),
+        unverified_no_key: approvals
+            .iter()
+            .filter(|a| a.signature_status == "unverified-no-key")
+            .count(),
+        invalid: approvals
+            .iter()
+            .filter(|a| a.signature_status == "invalid")
+            .count(),
+    };
+
     let posture = if posture_notes.is_empty() {
         posture_notes.push(
             "All canonical sources, vendored packs, generated harness surfaces, stage-approval gates, work verdicts, and verifier receipts verified."
@@ -338,7 +461,7 @@ fn export_audit_packet(
     }
     let root_digest = digest(canonical_manifest.as_bytes());
 
-    let packet = AuditPacket {
+    Ok(AuditPacket {
         generated_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
         base_version: env!("CARGO_PKG_VERSION").to_owned(),
         repository: project_root
@@ -362,11 +485,13 @@ fn export_audit_packet(
                 id: g.id.clone(),
                 kind: g.kind.to_string(),
                 description: g.description.clone(),
+                require_verifier: g.require_verifier.clone(),
             })
             .collect(),
         packs,
         generated_surfaces,
         work_summary,
+        signature_summary,
         approvals,
         pending_approvals,
         verifiers,
@@ -375,36 +500,7 @@ fn export_audit_packet(
         history: scoped_history,
         root_digest,
         manifest,
-    };
-
-    let content = if is_json_path(export_path) {
-        serde_json::to_string_pretty(&packet)?
-    } else if is_html_path(export_path) {
-        render_audit_html(&packet)
-    } else {
-        render_audit_markdown(&packet)
-    };
-    write_output_file(export_path, &content)?;
-
-    if json {
-        print_json(&packet)?;
-    } else {
-        println!("audit packet: {}", export_path.display());
-        println!("posture: {}", packet.posture);
-        println!("root_digest: {}", packet.root_digest);
-        println!(
-            "evidence: {} packs, {}/{} clean surfaces, {} work items, {} approvals ({} pending), {} verifiers, {} manifest files",
-            packet.packs.len(),
-            packet.generated_surfaces.clean,
-            packet.generated_surfaces.total,
-            packet.work_summary.total,
-            packet.approvals.len(),
-            packet.pending_approvals.len(),
-            packet.verifiers.len(),
-            packet.manifest.len()
-        );
-    }
-    Ok(())
+    })
 }
 
 fn hash_tree(
@@ -666,6 +762,7 @@ fn collect_work_audit(
             status: item.status.to_string(),
             verdict: item.verdict.to_string(),
             created: item.created,
+            run: item.run,
             path: item.path,
             sha256,
         });
@@ -725,20 +822,24 @@ fn collect_all_run_dirs(
     Ok(dirs)
 }
 
+struct RunArtifactsCollection {
+    approvals: Vec<ApprovalAuditRecord>,
+    pending_requests: Vec<String>,
+    verifiers: Vec<VerifierAuditRecord>,
+    request_digests: BTreeMap<String, String>,
+}
+
 fn collect_run_artifacts(
     project_root: &Path,
     run_dirs: &[(String, PathBuf)],
     gates: &[Gate],
     manifest: &mut BTreeMap<String, String>,
     posture_notes: &mut Vec<String>,
-) -> Result<(
-    Vec<ApprovalAuditRecord>,
-    Vec<String>,
-    Vec<VerifierAuditRecord>,
-)> {
+) -> Result<RunArtifactsCollection> {
     let mut approvals = Vec::new();
     let mut pending_requests = Vec::new();
     let mut verifiers = Vec::new();
+    let mut request_digests: BTreeMap<String, String> = BTreeMap::new();
     let mut resolved_paths: BTreeSet<String> = BTreeSet::new();
     let mut seen_approval_paths: BTreeSet<String> = BTreeSet::new();
     let mut seen_request_paths: BTreeSet<String> = BTreeSet::new();
@@ -772,13 +873,20 @@ fn collect_run_artifacts(
                     let sha = digest(&bytes);
                     manifest.insert(rel.clone(), sha.clone());
                     if rel.ends_with(".request") {
+                        request_digests.insert(rel.clone(), sha);
                         if seen_request_paths.insert(rel.clone()) {
                             requests_in_run.push(rel);
                         }
                     } else if rel.ends_with(".md") && seen_approval_paths.insert(rel.clone()) {
                         resolved_paths.insert(rel.clone());
                         let text = String::from_utf8_lossy(&bytes);
-                        approvals.push(parse_approval_record(run_name, &rel, &sha, &text));
+                        approvals.push(parse_approval_record(
+                            run_name,
+                            &rel,
+                            &sha,
+                            &text,
+                            posture_notes,
+                        ));
                     }
                 }
             }
@@ -791,7 +899,9 @@ fn collect_run_artifacts(
             let req_disk = project_root.join(&request_rel);
             if fs::symlink_metadata(&req_disk).is_ok() {
                 if let Some(bytes) = read_safe_relative_file(project_root, &request_rel)? {
-                    manifest.insert(request_rel.clone(), digest(&bytes));
+                    let sha = digest(&bytes);
+                    manifest.insert(request_rel.clone(), sha.clone());
+                    request_digests.insert(request_rel.clone(), sha);
                     if seen_request_paths.insert(request_rel.clone()) {
                         requests_in_run.push(request_rel);
                     }
@@ -810,7 +920,13 @@ fn collect_run_artifacts(
                     if seen_approval_paths.insert(approval_rel.clone()) {
                         resolved_paths.insert(approval_rel.clone());
                         let text = String::from_utf8_lossy(&bytes);
-                        approvals.push(parse_approval_record(run_name, &approval_rel, &sha, &text));
+                        approvals.push(parse_approval_record(
+                            run_name,
+                            &approval_rel,
+                            &sha,
+                            &text,
+                            posture_notes,
+                        ));
                     }
                 } else {
                     posture_notes.push(format!(
@@ -909,30 +1025,345 @@ fn collect_run_artifacts(
     approvals.sort_by(|a, b| a.path.cmp(&b.path));
     pending_requests.sort();
     verifiers.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok((approvals, pending_requests, verifiers))
+    Ok(RunArtifactsCollection {
+        approvals,
+        pending_requests,
+        verifiers,
+        request_digests,
+    })
 }
 
-fn parse_approval_record(run: &str, path: &str, sha256: &str, text: &str) -> ApprovalAuditRecord {
+fn verify_approvals(
+    gates: &[Gate],
+    approvals: &mut [ApprovalAuditRecord],
+    verifiers: &[VerifierAuditRecord],
+    request_digests: &BTreeMap<String, String>,
+    signing_key: Option<&[u8]>,
+    require_signed: bool,
+    posture_notes: &mut Vec<String>,
+) {
+    let gate_map: BTreeMap<&str, &Gate> = gates.iter().map(|g| (g.id.as_str(), g)).collect();
+    let verifier_by_key: BTreeMap<(&str, &str), &VerifierAuditRecord> = verifiers
+        .iter()
+        .map(|v| ((v.run.as_str(), v.path.as_str()), v))
+        .collect();
+
+    for approval in approvals.iter_mut() {
+        let mut binding_issues = 0usize;
+        let path_gate = gates
+            .iter()
+            .filter(|g| g.kind == GateKind::StageApproval)
+            .find(|g| {
+                format!(".base/runs/{}/{}", approval.run, g.approval_path())
+                    .eq_ignore_ascii_case(&approval.path)
+            });
+        if let Some(expected_gate) = path_gate
+            && approval.gate != expected_gate.id
+        {
+            binding_issues += 1;
+            posture_notes.push(format!(
+                "approval `{}` occupies path for gate `{}`, but declares gate `{}`",
+                approval.path, expected_gate.id, approval.gate
+            ));
+        }
+        let target_gate = path_gate.or_else(|| gate_map.get(approval.gate.as_str()).copied());
+        let expected_req_path = target_gate
+            .map(|g| format!(".base/runs/{}/{}", approval.run, g.request_path()))
+            .unwrap_or_else(|| format!("{}.request", approval.path));
+
+        if let Some(rec_req) = &approval.request_sha256 {
+            if !is_sha256(rec_req) {
+                binding_issues += 1;
+                posture_notes.push(format!(
+                    "approval `{}` has invalid request-sha256 `{rec_req}`",
+                    approval.path
+                ));
+            } else {
+                match request_digests.get(&expected_req_path) {
+                    Some(actual) if constant_time_eq(rec_req.as_bytes(), actual.as_bytes()) => {}
+                    Some(_) => {
+                        binding_issues += 1;
+                        posture_notes.push(format!(
+                            "approval `{}` request-sha256 does not match `{expected_req_path}`",
+                            approval.path
+                        ));
+                    }
+                    None => {
+                        binding_issues += 1;
+                        posture_notes.push(format!(
+                            "approval `{}` references missing or unsafe request `{expected_req_path}`",
+                            approval.path
+                        ));
+                    }
+                }
+            }
+        }
+
+        if let Some(rec_ev_sha) = &approval.evidence_sha256
+            && !is_sha256(rec_ev_sha)
+        {
+            binding_issues += 1;
+            posture_notes.push(format!(
+                "approval `{}` has invalid evidence-sha256 `{rec_ev_sha}`",
+                approval.path
+            ));
+        }
+
+        if let Some(ev_path) = &approval.evidence_path {
+            if validate_relative_path(ev_path, "evidence path").is_err() {
+                binding_issues += 1;
+                posture_notes.push(format!(
+                    "approval `{}` has unsafe evidence-path `{ev_path}`",
+                    approval.path
+                ));
+            } else if let Some(verifier) =
+                verifier_by_key.get(&(approval.run.as_str(), ev_path.as_str()))
+            {
+                if !verifier.verdict.eq_ignore_ascii_case("pass") {
+                    binding_issues += 1;
+                    posture_notes.push(format!(
+                        "approval `{}` cites verifier evidence `{ev_path}` with non-passing verdict `{}`",
+                        approval.path, verifier.verdict
+                    ));
+                }
+                if let Some(rec_sha) = &approval.evidence_sha256
+                    && !constant_time_eq(rec_sha.as_bytes(), verifier.sha256.as_bytes())
+                {
+                    binding_issues += 1;
+                    posture_notes.push(format!(
+                        "approval `{}` evidence-sha256 mismatch against `{ev_path}`",
+                        approval.path
+                    ));
+                } else if approval.evidence_sha256.is_none() {
+                    binding_issues += 1;
+                    posture_notes.push(format!(
+                        "approval `{}` cites evidence-path `{ev_path}` without evidence-sha256",
+                        approval.path
+                    ));
+                }
+                if let Some(req_suite) = &approval.required_verifier
+                    && &verifier.suite != req_suite
+                {
+                    binding_issues += 1;
+                    posture_notes.push(format!(
+                        "approval `{}` requires verifier `{req_suite}` but evidence `{ev_path}` is for `{}`",
+                        approval.path, verifier.suite
+                    ));
+                }
+            } else {
+                binding_issues += 1;
+                posture_notes.push(format!(
+                    "approval `{}` references missing verifier evidence `{ev_path}`",
+                    approval.path
+                ));
+            }
+        } else if approval.evidence_sha256.is_some() {
+            binding_issues += 1;
+            posture_notes.push(format!(
+                "approval `{}` records evidence-sha256 without evidence-path",
+                approval.path
+            ));
+        }
+
+        if approval.verdict.eq_ignore_ascii_case("approved")
+            && let Some(gate) = target_gate
+            && let Some(cfg_suite) = &gate.require_verifier
+        {
+            if approval.required_verifier.as_deref() != Some(cfg_suite.as_str())
+                || approval.evidence_path.is_none()
+                || approval.evidence_sha256.is_none()
+            {
+                binding_issues += 1;
+                posture_notes.push(format!(
+                    "gate `{}` requires verifier `{cfg_suite}`, but approval `{}` lacks bound evidence",
+                    gate.id, approval.path
+                ));
+            }
+            let matching_reports: Vec<&VerifierAuditRecord> = verifiers
+                .iter()
+                .filter(|v| v.run == approval.run && &v.suite == cfg_suite)
+                .collect();
+            for report in &matching_reports {
+                if chrono::DateTime::parse_from_rfc3339(&report.finished_at)
+                    .ok()
+                    .and_then(|dt| dt.timestamp_nanos_opt())
+                    .is_none()
+                {
+                    binding_issues += 1;
+                    posture_notes.push(format!(
+                        "verifier report `{}` has missing or invalid finished_at timestamp `{}`",
+                        report.path, report.finished_at
+                    ));
+                }
+            }
+            let latest_for_suite = matching_reports.into_iter().max_by(|a, b| {
+                let a_ts = chrono::DateTime::parse_from_rfc3339(&a.finished_at)
+                    .ok()
+                    .and_then(|dt| dt.timestamp_nanos_opt())
+                    .unwrap_or(i64::MAX);
+                let b_ts = chrono::DateTime::parse_from_rfc3339(&b.finished_at)
+                    .ok()
+                    .and_then(|dt| dt.timestamp_nanos_opt())
+                    .unwrap_or(i64::MAX);
+                a_ts.cmp(&b_ts)
+                    .then_with(|| a.finished_at.cmp(&b.finished_at))
+                    .then_with(|| a.path.cmp(&b.path))
+            });
+            match latest_for_suite {
+                Some(latest) if latest.verdict.eq_ignore_ascii_case("pass") => {}
+                Some(latest) => {
+                    binding_issues += 1;
+                    posture_notes.push(format!(
+                        "gate `{}` requires passing verifier `{cfg_suite}`, but latest report `{}` has verdict `{}`",
+                        gate.id, latest.path, latest.verdict
+                    ));
+                }
+                None => {
+                    binding_issues += 1;
+                    posture_notes.push(format!(
+                        "gate `{}` requires passing verifier `{cfg_suite}`, but no verifier report exists in run `{}`",
+                        gate.id, approval.run
+                    ));
+                }
+            }
+        }
+
+        approval.binding_status = if binding_issues > 0 {
+            "mismatch".to_owned()
+        } else if approval.request_sha256.is_some() {
+            "verified".to_owned()
+        } else {
+            "unbound".to_owned()
+        };
+
+        let has_sig_metadata = approval.signature.is_some() || approval.signature_alg.is_some();
+        if has_sig_metadata {
+            let valid_format = approval.signature_alg.as_deref() == Some("hmac-sha256")
+                && approval.signature.as_deref().is_some_and(is_sha256)
+                && approval.request_sha256.as_deref().is_some_and(is_sha256)
+                && !approval.verdict.eq_ignore_ascii_case("malformed");
+            if !valid_format {
+                approval.signature_status = "invalid".to_owned();
+                posture_notes.push(format!(
+                    "approval `{}` has malformed signature metadata",
+                    approval.path
+                ));
+            } else if let Some(key) = signing_key {
+                let sig = approval.signature.as_deref().expect("checked");
+                let req_sha = approval.request_sha256.as_deref().expect("checked");
+                let payload = canonical_approval_signing_payload(&ApprovalSigningFields {
+                    run: &approval.run,
+                    gate: &approval.gate,
+                    verdict: &approval.verdict,
+                    by: &approval.by,
+                    at: &approval.at,
+                    note: approval.note.as_deref(),
+                    request_sha256: req_sha,
+                    required_verifier: approval.required_verifier.as_deref(),
+                    evidence_path: approval.evidence_path.as_deref(),
+                    evidence_sha256: approval.evidence_sha256.as_deref(),
+                    git_head: approval.git_head.as_deref(),
+                });
+                let expected = hmac_sha256_hex(key, &payload);
+                if constant_time_eq(sig.as_bytes(), expected.as_bytes()) {
+                    approval.signature_status = "verified".to_owned();
+                } else {
+                    approval.signature_status = "invalid".to_owned();
+                    posture_notes.push(format!(
+                        "HMAC-SHA256 signature verification failed for `{}`",
+                        approval.path
+                    ));
+                }
+            } else {
+                approval.signature_status = "unverified-no-key".to_owned();
+                posture_notes.push(format!(
+                    "signed approval `{}` could not be verified without `--key-file` or `BASE_SIGNING_KEY`",
+                    approval.path
+                ));
+            }
+        } else {
+            approval.signature_status = "unsigned".to_owned();
+            if require_signed {
+                posture_notes.push(format!(
+                    "approval `{}` is unsigned (--require-signed is active)",
+                    approval.path
+                ));
+            }
+        }
+    }
+}
+
+fn parse_approval_record(
+    run: &str,
+    path: &str,
+    sha256: &str,
+    text: &str,
+    posture_notes: &mut Vec<String>,
+) -> ApprovalAuditRecord {
     let mut gate = String::new();
+    let mut run_field: Option<String> = None;
     let mut verdict: Option<String> = None;
     let mut verdict_count = 0usize;
     let mut by = String::from("unknown");
     let mut at = String::from("-");
     let mut note = None;
+    let mut request_sha256 = None;
+    let mut required_verifier = None;
+    let mut evidence_path = None;
+    let mut evidence_sha256 = None;
+    let mut git_head = None;
+    let mut signature_alg = None;
+    let mut signature = None;
+    let mut seen_keys: BTreeSet<&'static str> = BTreeSet::new();
+    let mut duplicate_keys = false;
 
     for line in text.lines() {
         let trimmed = line.trim();
+        let assign_unique =
+            |key: &'static str, seen: &mut BTreeSet<&'static str>, dup: &mut bool| {
+                if !seen.insert(key) {
+                    *dup = true;
+                }
+            };
         if let Some(rest) = trimmed.strip_prefix("- gate:") {
+            assign_unique("gate", &mut seen_keys, &mut duplicate_keys);
             gate = rest.trim().to_owned();
+        } else if let Some(rest) = trimmed.strip_prefix("- run:") {
+            assign_unique("run", &mut seen_keys, &mut duplicate_keys);
+            run_field = Some(rest.trim().to_owned());
         } else if let Some(rest) = trimmed.strip_prefix("- verdict:") {
             verdict_count += 1;
             verdict = Some(rest.trim().to_owned());
         } else if let Some(rest) = trimmed.strip_prefix("- by:") {
+            assign_unique("by", &mut seen_keys, &mut duplicate_keys);
             by = rest.trim().to_owned();
         } else if let Some(rest) = trimmed.strip_prefix("- at:") {
+            assign_unique("at", &mut seen_keys, &mut duplicate_keys);
             at = rest.trim().to_owned();
         } else if let Some(rest) = trimmed.strip_prefix("- note:") {
+            assign_unique("note", &mut seen_keys, &mut duplicate_keys);
             note = Some(rest.trim().to_owned());
+        } else if let Some(rest) = trimmed.strip_prefix("- request-sha256:") {
+            assign_unique("request-sha256", &mut seen_keys, &mut duplicate_keys);
+            request_sha256 = Some(rest.trim().to_owned());
+        } else if let Some(rest) = trimmed.strip_prefix("- required-verifier:") {
+            assign_unique("required-verifier", &mut seen_keys, &mut duplicate_keys);
+            required_verifier = Some(rest.trim().to_owned());
+        } else if let Some(rest) = trimmed.strip_prefix("- evidence-path:") {
+            assign_unique("evidence-path", &mut seen_keys, &mut duplicate_keys);
+            evidence_path = Some(rest.trim().to_owned());
+        } else if let Some(rest) = trimmed.strip_prefix("- evidence-sha256:") {
+            assign_unique("evidence-sha256", &mut seen_keys, &mut duplicate_keys);
+            evidence_sha256 = Some(rest.trim().to_owned());
+        } else if let Some(rest) = trimmed.strip_prefix("- git-head:") {
+            assign_unique("git-head", &mut seen_keys, &mut duplicate_keys);
+            git_head = Some(rest.trim().to_owned());
+        } else if let Some(rest) = trimmed.strip_prefix("- signature-alg:") {
+            assign_unique("signature-alg", &mut seen_keys, &mut duplicate_keys);
+            signature_alg = Some(rest.trim().to_owned());
+        } else if let Some(rest) = trimmed.strip_prefix("- signature:") {
+            assign_unique("signature", &mut seen_keys, &mut duplicate_keys);
+            signature = Some(rest.trim().to_owned());
         }
     }
     if gate.is_empty() {
@@ -942,7 +1373,19 @@ fn parse_approval_record(run: &str, path: &str, sha256: &str, text: &str) -> App
             .unwrap_or("gate")
             .to_owned();
     }
-    let verdict = if verdict_count != 1 {
+    if duplicate_keys {
+        posture_notes.push(format!(
+            "approval artifact `{path}` contains duplicate metadata keys"
+        ));
+    }
+    if let Some(rf) = &run_field
+        && rf != run
+    {
+        posture_notes.push(format!(
+            "approval artifact `{path}` declares run `{rf}`, expected `{run}`"
+        ));
+    }
+    let verdict = if verdict_count != 1 || duplicate_keys {
         "malformed".to_owned()
     } else {
         verdict
@@ -956,6 +1399,15 @@ fn parse_approval_record(run: &str, path: &str, sha256: &str, text: &str) -> App
         by,
         at,
         note,
+        request_sha256,
+        required_verifier,
+        evidence_path,
+        evidence_sha256,
+        git_head,
+        signature_alg,
+        signature,
+        binding_status: "unbound".to_owned(),
+        signature_status: "unsigned".to_owned(),
         path: path.to_owned(),
         sha256: sha256.to_owned(),
     }
@@ -982,7 +1434,16 @@ fn render_audit_markdown(p: &AuditPacket) -> String {
 
     let _ = writeln!(out, "## Declared Governance Gates ({})", p.gates.len());
     for g in &p.gates {
-        let _ = writeln!(out, "- `{}` [{}] — {}", g.id, g.kind, g.description);
+        let req_suffix = g
+            .require_verifier
+            .as_deref()
+            .map(|suite| format!(" (requires verifier `{suite}`)"))
+            .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "- `{}` [{}]{req_suffix} — {}",
+            g.id, g.kind, g.description
+        );
     }
     let _ = writeln!(out);
 
@@ -1004,7 +1465,15 @@ fn render_audit_markdown(p: &AuditPacket) -> String {
     );
     let _ = writeln!(out);
 
-    let _ = writeln!(out, "## Stage Approvals & Gates ({})", p.approvals.len());
+    let _ = writeln!(
+        out,
+        "## Stage Approvals & Gates ({} · {} verified sigs, {} unsigned, {} unverified, {} invalid)",
+        p.approvals.len(),
+        p.signature_summary.verified,
+        p.signature_summary.unsigned,
+        p.signature_summary.unverified_no_key,
+        p.signature_summary.invalid
+    );
     for a in &p.approvals {
         let note_suffix = a
             .note
@@ -1013,8 +1482,8 @@ fn render_audit_markdown(p: &AuditPacket) -> String {
             .unwrap_or_default();
         let _ = writeln!(
             out,
-            "- `{}` on run `{}`: **{}** by `{}` at `{}`{note_suffix} (`{}`)",
-            a.gate, a.run, a.verdict, a.by, a.at, a.sha256
+            "- `{}` on run `{}`: **{}** by `{}` at `{}` [binding: `{}`, sig: `{}`]{note_suffix} (`{}`)",
+            a.gate, a.run, a.verdict, a.by, a.at, a.binding_status, a.signature_status, a.sha256
         );
     }
     if !p.pending_approvals.is_empty() {
@@ -1084,15 +1553,17 @@ fn render_audit_html(p: &AuditPacket) -> String {
         .join("\n");
 
     let gates_html = if p.gates.is_empty() {
-        "<tr><td colspan=\"3\" class=\"muted\">No gates declared.</td></tr>".to_owned()
+        "<tr><td colspan=\"4\" class=\"muted\">No gates declared.</td></tr>".to_owned()
     } else {
         p.gates
             .iter()
             .map(|g| {
+                let req = g.require_verifier.as_deref().unwrap_or("—");
                 format!(
-                    "<tr><td><code>{}</code></td><td><code>{}</code></td><td>{}</td></tr>",
+                    "<tr><td><code>{}</code></td><td><code>{}</code></td><td><code>{}</code></td><td>{}</td></tr>",
                     escape_html(&g.id),
                     escape_html(&g.kind),
+                    escape_html(req),
                     escape_html(&g.description),
                 )
             })
@@ -1124,7 +1595,7 @@ fn render_audit_html(p: &AuditPacket) -> String {
     };
 
     let approval_rows = if p.approvals.is_empty() {
-        "<tr><td colspan=\"6\" class=\"muted\">No recorded stage-approval artifacts in scope.</td></tr>".to_owned()
+        "<tr><td colspan=\"8\" class=\"muted\">No recorded stage-approval artifacts in scope.</td></tr>".to_owned()
     } else {
         p.approvals
             .iter()
@@ -1134,12 +1605,24 @@ fn render_audit_html(p: &AuditPacket) -> String {
                 } else {
                     "sev-high"
                 };
+                let bind_cls = match a.binding_status.as_str() {
+                    "verified" => "sev-ok",
+                    "unbound" => "sev-med",
+                    _ => "sev-high",
+                };
+                let sig_cls = match a.signature_status.as_str() {
+                    "verified" => "sev-ok",
+                    "unsigned" => "sev-med",
+                    _ => "sev-high",
+                };
                 let note = a.note.as_deref().unwrap_or("—");
                 format!(
-                    "<tr><td><code>{}</code></td><td><code>{}</code></td><td><span class=\"badge {cls}\">{}</span></td><td>{}</td><td><code>{}</code></td><td>{}</td></tr>",
+                    "<tr><td><code>{}</code></td><td><code>{}</code></td><td><span class=\"badge {cls}\">{}</span></td><td><span class=\"badge {bind_cls}\">{}</span></td><td><span class=\"badge {sig_cls}\">{}</span></td><td>{}</td><td><code>{}</code></td><td>{}</td></tr>",
                     escape_html(&a.run),
                     escape_html(&a.gate),
                     escape_html(&a.verdict),
+                    escape_html(&a.binding_status),
+                    escape_html(&a.signature_status),
                     escape_html(&a.by),
                     escape_html(&a.at),
                     escape_html(note),
@@ -1148,6 +1631,13 @@ fn render_audit_html(p: &AuditPacket) -> String {
             .collect::<Vec<_>>()
             .join("\n")
     };
+
+    let approval_subtitle = format!(
+        "{} pending · {} verified sigs · {} unsigned",
+        p.pending_approvals.len(),
+        p.signature_summary.verified,
+        p.signature_summary.unsigned,
+    );
 
     let verifier_rows = if p.verifiers.is_empty() {
         "<tr><td colspan=\"5\" class=\"muted\">No retained verifier evidence files in scope.</td></tr>".to_owned()
@@ -1292,7 +1782,7 @@ fn render_audit_html(p: &AuditPacket) -> String {
     <section class="kpi-grid">
       <div class="card"><div class="eyebrow">Generated Surfaces</div><div class="kpi-val">{clean_surfaces}/{total_surfaces}</div><div class="muted">{drifted_surfaces} drifted · {missing_surfaces} missing</div></div>
       <div class="card"><div class="eyebrow">Vendored Packs</div><div class="kpi-val">{pack_count}</div><div class="muted">{pack_subtitle}</div></div>
-      <div class="card"><div class="eyebrow">Stage Approvals</div><div class="kpi-val">{approval_count}</div><div class="muted">{pending_count} pending requests</div></div>
+      <div class="card"><div class="eyebrow">Stage Approvals</div><div class="kpi-val">{approval_count}</div><div class="muted">{approval_subtitle}</div></div>
       <div class="card"><div class="eyebrow">Work Items Pass</div><div class="kpi-val">{done_pass}/{work_total}</div><div class="muted">{done_fail} failed · {work_open} open</div></div>
     </section>
 
@@ -1304,7 +1794,7 @@ fn render_audit_html(p: &AuditPacket) -> String {
     <section class="card">
       <h2>Declared Governance Gates</h2>
       <div class="table-wrap"><table>
-        <thead><tr><th>Gate</th><th>Kind</th><th>Description</th></tr></thead>
+        <thead><tr><th>Gate</th><th>Kind</th><th>Require Verifier</th><th>Description</th></tr></thead>
         <tbody>{gates_html}</tbody>
       </table></div>
     </section>
@@ -1320,7 +1810,7 @@ fn render_audit_html(p: &AuditPacket) -> String {
     <section class="card">
       <h2>Human Stage-Approval Gate Log</h2>
       <div class="table-wrap"><table>
-        <thead><tr><th>Run</th><th>Gate</th><th>Verdict</th><th>Decided By</th><th>Timestamp (UTC)</th><th>Note</th></tr></thead>
+        <thead><tr><th>Run</th><th>Gate</th><th>Verdict</th><th>Binding</th><th>Signature</th><th>Decided By</th><th>Timestamp (UTC)</th><th>Note</th></tr></thead>
         <tbody>{approval_rows}</tbody>
       </table></div>
     </section>
@@ -1407,7 +1897,7 @@ fn render_audit_html(p: &AuditPacket) -> String {
         pack_count = p.packs.len(),
         pack_subtitle = escape_html(&pack_subtitle),
         approval_count = p.approvals.len(),
-        pending_count = p.pending_approvals.len(),
+        approval_subtitle = escape_html(&approval_subtitle),
         done_pass = p.work_summary.done_pass,
         work_total = p.work_summary.total,
         done_fail = p.work_summary.done_fail,

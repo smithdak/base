@@ -4221,3 +4221,568 @@ fn doctor_respects_uninitialized_git_repos_cursor_minimal_and_version_mismatch()
         .unwrap();
     assert_eq!(cli_ver["status"], "fail");
 }
+
+fn write_verifier_report(
+    repo: &Path,
+    run_slug: &str,
+    suite: &str,
+    file_name: &str,
+    verdict: &str,
+    finished_at: &str,
+) -> std::path::PathBuf {
+    let dir = repo
+        .join(".base/runs")
+        .join(run_slug)
+        .join("evidence/verifications");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(file_name);
+    let check_verdict = if verdict == "pass" { "pass" } else { "fail" };
+    let payload = serde_json::json!({
+        "suite": suite,
+        "description": "Test verifier",
+        "verdict": verdict,
+        "started_at": finished_at,
+        "finished_at": finished_at,
+        "checks": [{
+            "id": "unit",
+            "argv": ["cargo", "test"],
+            "cwd": ".",
+            "verdict": check_verdict,
+            "exit_code": if verdict == "pass" { 0 } else { 1 },
+            "duration_ms": 12,
+            "stdout_bytes": 0,
+            "stderr_bytes": 0,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "output_retained": false,
+            "output_truncated": false,
+            "note": null
+        }],
+        "evidence_path": format!(".base/runs/{run_slug}/evidence/verifications/{file_name}"),
+    });
+    fs::write(&path, serde_json::to_string_pretty(&payload).unwrap()).unwrap();
+    path
+}
+
+#[test]
+fn evidence_gated_approvals_work_verdicts_and_signed_audit_verification() {
+    let home = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    success(repo.path(), home.path(), &["start"]);
+
+    // Declare a verifier + two stage gates (one with require-verifier = "ci-suite")
+    fs::create_dir_all(repo.path().join(".base/canon/verifiers")).unwrap();
+    fs::write(
+        repo.path().join(".base/canon/verifiers/ci-suite.md"),
+        "---\nid: ci-suite\ndescription: CI suite\nchecks:\n  - id: ok\n    run: [cargo, --version]\n    timeout-seconds: 30\n---\n\nCI suite.\n",
+    )
+    .unwrap();
+    let cfg_path = repo.path().join(".base/base.toml");
+    let mut cfg = fs::read_to_string(&cfg_path).unwrap();
+    cfg.push_str(
+        "\n[[gates]]\nid = \"release-gate\"\nkind = \"stage-approval\"\ndescription = \"Release sign-off\"\nsatisfied-by = \"approvals/release-gate.md\"\nrequire-verifier = \"ci-suite\"\n",
+    );
+    fs::write(&cfg_path, cfg).unwrap();
+    success(repo.path(), home.path(), &["sync"]);
+
+    // Set up runs
+    let r1 = "run-gated";
+    fs::create_dir_all(repo.path().join(".base/runs").join(r1).join("approvals")).unwrap();
+    fs::write(
+        repo.path()
+            .join(".base/runs")
+            .join(r1)
+            .join("approvals/release-gate.md.request"),
+        "request v1\n",
+    )
+    .unwrap();
+
+    // 1. Approval without verifier evidence fails
+    let no_ev = base(
+        repo.path(),
+        home.path(),
+        &["approve", r1, "release-gate", "--by", "alice"],
+    );
+    assert!(!no_ev.status.success());
+
+    // 2. Stale-pass defense: old pass at 10:00 + newer fail at 10:05 MUST STILL BLOCK!
+    write_verifier_report(
+        repo.path(),
+        r1,
+        "ci-suite",
+        "ci-suite-20261129T100000.000Z.json",
+        "pass",
+        "2026-11-29T10:00:00Z",
+    );
+    write_verifier_report(
+        repo.path(),
+        r1,
+        "ci-suite",
+        "ci-suite-20261129T100500.000Z.json",
+        "fail",
+        "2026-11-29T10:05:00Z",
+    );
+    let stale_pass = base(
+        repo.path(),
+        home.path(),
+        &["approve", r1, "release-gate", "--by", "alice"],
+    );
+    assert!(!stale_pass.status.success());
+
+    // 3. Denial on a failing run is STILL permitted without passing checks
+    let r_deny = "run-denied";
+    fs::create_dir_all(
+        repo.path()
+            .join(".base/runs")
+            .join(r_deny)
+            .join("approvals"),
+    )
+    .unwrap();
+    fs::write(
+        repo.path()
+            .join(".base/runs")
+            .join(r_deny)
+            .join("approvals/release-gate.md.request"),
+        "deny test\n",
+    )
+    .unwrap();
+    success(
+        repo.path(),
+        home.path(),
+        &["approve", r_deny, "release-gate", "--deny", "--by", "alice"],
+    );
+
+    // 4. Work-item --require-verifier blocks on non-done & failed latest verifier, succeeds when latest passes
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "work",
+            "new",
+            "Gated delivery",
+            "--criterion",
+            "Verified clean",
+        ],
+    );
+    let non_done = base(
+        repo.path(),
+        home.path(),
+        &[
+            "work",
+            "move",
+            "W-0001",
+            "doing",
+            "--run",
+            r1,
+            "--require-verifier",
+            "ci-suite",
+        ],
+    );
+    assert!(!non_done.status.success());
+    let work_blocked = base(
+        repo.path(),
+        home.path(),
+        &[
+            "work",
+            "move",
+            "W-0001",
+            "done",
+            "--verdict",
+            "pass",
+            "--run",
+            r1,
+            "--require-verifier",
+            "ci-suite",
+        ],
+    );
+    assert!(!work_blocked.status.success());
+
+    // Add a clean latest passing verifier report at 10:10
+    let pass_report = write_verifier_report(
+        repo.path(),
+        r1,
+        "ci-suite",
+        "ci-suite-20261129T101000.000Z.json",
+        "pass",
+        "2026-11-29T10:10:00Z",
+    );
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "work",
+            "move",
+            "W-0001",
+            "done",
+            "--verdict",
+            "pass",
+            "--run",
+            r1,
+            "--require-verifier",
+            "ci-suite",
+        ],
+    );
+    let work_item_md =
+        fs::read_to_string(repo.path().join(".base/work/W-0001-gated-delivery/item.md")).unwrap();
+    assert!(work_item_md.contains("run: run-gated"));
+
+    // 5. Signed approval with `--key-file` + verification on isolated run slug
+    let key_dir = TempDir::new().unwrap();
+    let key_file = key_dir.path().join("hmac.key");
+    fs::write(&key_file, "super-secret-signing-key-32-bytes!\n").unwrap();
+    let approve_json = success(
+        repo.path(),
+        home.path(),
+        &[
+            "--json",
+            "approve",
+            r1,
+            "release-gate",
+            "--by",
+            "  alice  ",
+            "--note",
+            "  ready to ship ",
+            "--sign",
+            "--key-file",
+            &key_file.display().to_string(),
+        ],
+    );
+    let approve_body: serde_json::Value = serde_json::from_slice(&approve_json.stdout).unwrap();
+    assert_eq!(approve_body["signed"], true);
+    assert_eq!(approve_body["required_verifier"], "ci-suite");
+    assert!(approve_body["request_sha256"].is_string());
+    assert!(approve_body["evidence_sha256"].is_string());
+
+    // Remove the earlier fail/stale reports inside r1 so run `r1` has only the verified passing state
+    fs::remove_file(
+        repo.path()
+            .join(".base/runs")
+            .join(r1)
+            .join("evidence/verifications/ci-suite-20261129T100000.000Z.json"),
+    )
+    .unwrap();
+    fs::remove_file(
+        repo.path()
+            .join(".base/runs")
+            .join(r1)
+            .join("evidence/verifications/ci-suite-20261129T100500.000Z.json"),
+    )
+    .unwrap();
+
+    // Passing `base log <r1> --verify --require-signed --key-file ...`
+    let verify_ok = success(
+        repo.path(),
+        home.path(),
+        &[
+            "--json",
+            "log",
+            r1,
+            "--verify",
+            "--require-signed",
+            "--key-file",
+            &key_file.display().to_string(),
+        ],
+    );
+    let verify_body: serde_json::Value = serde_json::from_slice(&verify_ok.stdout).unwrap();
+    assert_eq!(verify_body["posture"], "verified");
+    assert_eq!(verify_body["signature_summary"]["verified"], 1);
+    assert_eq!(verify_body["approvals"][0]["binding_status"], "verified");
+
+    // Passing via BASE_SIGNING_KEY env var too
+    let env_ok = Command::new(env!("CARGO_BIN_EXE_base"))
+        .current_dir(repo.path())
+        .args(["log", r1, "--verify", "--require-signed"])
+        .env("BASE_HOME", home.path())
+        .env("BASE_SIGNING_KEY", "super-secret-signing-key-32-bytes!")
+        .output()
+        .unwrap();
+    assert!(env_ok.status.success());
+
+    // Passing `--key-file` without `--verify` or `--export` fails loudly
+    let missing_flag = base(
+        repo.path(),
+        home.path(),
+        &["log", r1, "--key-file", &key_file.display().to_string()],
+    );
+    assert!(!missing_flag.status.success());
+
+    // Wrong key fails verification
+    let wrong_key = key_dir.path().join("wrong.key");
+    fs::write(&wrong_key, "wrong-secret-signing-key-32-bytes!\n").unwrap();
+    let bad_key = base(
+        repo.path(),
+        home.path(),
+        &[
+            "log",
+            r1,
+            "--verify",
+            "--require-signed",
+            "--key-file",
+            &wrong_key.display().to_string(),
+        ],
+    );
+    assert!(!bad_key.status.success());
+
+    // Unsigned check: missing key fails `--require-signed`
+    let no_key = base(
+        repo.path(),
+        home.path(),
+        &["log", r1, "--verify", "--require-signed"],
+    );
+    assert!(!no_key.status.success());
+
+    // Tamper request file -> must fail verify!
+    let req_path = repo
+        .path()
+        .join(".base/runs")
+        .join(r1)
+        .join("approvals/release-gate.md.request");
+    let orig_req = fs::read_to_string(&req_path).unwrap();
+    fs::write(&req_path, "tampered request\n").unwrap();
+    let tampered_req = base(
+        repo.path(),
+        home.path(),
+        &[
+            "log",
+            r1,
+            "--verify",
+            "--require-signed",
+            "--key-file",
+            &key_file.display().to_string(),
+        ],
+    );
+    assert!(!tampered_req.status.success());
+    fs::write(&req_path, orig_req).unwrap();
+
+    // Tamper verifier evidence file -> must fail verify!
+    let orig_ev = fs::read_to_string(&pass_report).unwrap();
+    fs::write(&pass_report, orig_ev.replace("Test verifier", "Tampered")).unwrap();
+    let tampered_ev = base(
+        repo.path(),
+        home.path(),
+        &[
+            "log",
+            r1,
+            "--verify",
+            "--require-signed",
+            "--key-file",
+            &key_file.display().to_string(),
+        ],
+    );
+    assert!(!tampered_ev.status.success());
+    fs::write(&pass_report, orig_ev).unwrap();
+
+    // Tamper approval artifact field (`by: alice` -> `by: mallory`) -> must fail HMAC!
+    let app_path = repo
+        .path()
+        .join(".base/runs")
+        .join(r1)
+        .join("approvals/release-gate.md");
+    let orig_app = fs::read_to_string(&app_path).unwrap();
+    fs::write(&app_path, orig_app.replace("- by: alice", "- by: mallory")).unwrap();
+    let tampered_app = base(
+        repo.path(),
+        home.path(),
+        &[
+            "log",
+            r1,
+            "--verify",
+            "--require-signed",
+            "--key-file",
+            &key_file.display().to_string(),
+        ],
+    );
+    assert!(!tampered_app.status.success());
+    fs::write(&app_path, &orig_app).unwrap();
+
+    // Cross-gate replay check: copying signed plan-approval (no verifier) into release-gate.md must fail!
+    fs::write(
+        repo.path()
+            .join(".base/runs")
+            .join(r1)
+            .join("approvals/plan-approval.md.request"),
+        "plan req\n",
+    )
+    .unwrap();
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "approve",
+            r1,
+            "plan-approval",
+            "--by",
+            "alice",
+            "--sign",
+            "--key-file",
+            &key_file.display().to_string(),
+        ],
+    );
+    let plan_app = fs::read_to_string(
+        repo.path()
+            .join(".base/runs")
+            .join(r1)
+            .join("approvals/plan-approval.md"),
+    )
+    .unwrap();
+    fs::write(&app_path, plan_app).unwrap();
+    let replayed = base(
+        repo.path(),
+        home.path(),
+        &[
+            "log",
+            r1,
+            "--verify",
+            "--require-signed",
+            "--key-file",
+            &key_file.display().to_string(),
+        ],
+    );
+    assert!(!replayed.status.success());
+    fs::write(&app_path, orig_app).unwrap();
+
+    // Malformed .base/history.jsonl fails `base log --verify`
+    fs::write(repo.path().join(".base/history.jsonl"), "{not-valid-json\n").unwrap();
+    let bad_history = base(repo.path(), home.path(), &["log", r1, "--verify"]);
+    assert!(!bad_history.status.success());
+
+    // Clear history so we can test verifier timestamp/schema tampering & caller-CWD `--key-file` with `-C`
+    fs::remove_file(repo.path().join(".base/history.jsonl")).unwrap();
+
+    // Missing/invalid finished_at or `{suite}-*.json` without `"suite"` must block `base approve` and `base log --verify`
+    write_verifier_report(
+        repo.path(),
+        r1,
+        "ci-suite",
+        "ci-suite-20261129T101500.000Z.json",
+        "fail",
+        "not-a-timestamp",
+    );
+    let bad_ts_verify = base(
+        repo.path(),
+        home.path(),
+        &[
+            "log",
+            r1,
+            "--verify",
+            "--require-signed",
+            "--key-file",
+            &key_file.display().to_string(),
+        ],
+    );
+    assert!(!bad_ts_verify.status.success());
+
+    let r_bad = "run-bad-schema";
+    fs::create_dir_all(repo.path().join(".base/runs").join(r_bad).join("approvals")).unwrap();
+    fs::write(
+        repo.path()
+            .join(".base/runs")
+            .join(r_bad)
+            .join("approvals/release-gate.md.request"),
+        "bad schema test\n",
+    )
+    .unwrap();
+    write_verifier_report(
+        repo.path(),
+        r_bad,
+        "ci-suite",
+        "ci-suite-20261129T100000.000Z.json",
+        "pass",
+        "2026-11-29T10:00:00Z",
+    );
+    fs::write(
+        repo.path()
+            .join(".base/runs")
+            .join(r_bad)
+            .join("evidence/verifications/ci-suite-20261129T100500.000Z.json"),
+        "{\"verdict\":\"fail\"}\n",
+    )
+    .unwrap();
+    let bad_schema_approve = base(
+        repo.path(),
+        home.path(),
+        &["approve", r_bad, "release-gate", "--by", "alice"],
+    );
+    assert!(!bad_schema_approve.status.success());
+
+    // Remove the injected invalid timestamp report from r1 and confirm `-C <repo> log --key-file <rel>` resolves key from caller CWD
+    fs::remove_file(
+        repo.path()
+            .join(".base/runs")
+            .join(r1)
+            .join("evidence/verifications/ci-suite-20261129T101500.000Z.json"),
+    )
+    .unwrap();
+    let cwd_verify = Command::new(env!("CARGO_BIN_EXE_base"))
+        .current_dir(key_dir.path())
+        .arg("--directory")
+        .arg(repo.path())
+        .args([
+            "log",
+            r1,
+            "--verify",
+            "--require-signed",
+            "--key-file",
+            "hmac.key",
+        ])
+        .env("BASE_HOME", home.path())
+        .output()
+        .unwrap();
+    assert!(
+        cwd_verify.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cwd_verify.stderr)
+    );
+
+    // Prefix isolation: sibling suite `ci-suite` alongside `ci` in the same run must not break `--require-verifier ci`
+    fs::write(
+        repo.path().join(".base/canon/verifiers/ci.md"),
+        "---\nid: ci\ndescription: Short CI suite\nchecks:\n  - id: ok\n    run: [cargo, --version]\n    timeout-seconds: 30\n---\n\nShort CI suite.\n",
+    )
+    .unwrap();
+    let r_prefix = "run-prefix";
+    fs::create_dir_all(
+        repo.path()
+            .join(".base/runs")
+            .join(r_prefix)
+            .join("approvals"),
+    )
+    .unwrap();
+    fs::write(
+        repo.path()
+            .join(".base/runs")
+            .join(r_prefix)
+            .join("approvals/plan-approval.md.request"),
+        "prefix isolation\n",
+    )
+    .unwrap();
+    write_verifier_report(
+        repo.path(),
+        r_prefix,
+        "ci",
+        "ci-20261129T100000.000Z.json",
+        "pass",
+        "2026-11-29T10:00:00Z",
+    );
+    write_verifier_report(
+        repo.path(),
+        r_prefix,
+        "ci-suite",
+        "ci-suite-20261129T100500.000Z.json",
+        "fail",
+        "2026-11-29T10:05:00Z",
+    );
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "approve",
+            r_prefix,
+            "plan-approval",
+            "--require-verifier",
+            "ci",
+            "--by",
+            "alice",
+        ],
+    );
+}

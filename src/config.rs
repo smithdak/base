@@ -151,6 +151,15 @@ impl Config {
                     );
                 }
             }
+            if let Some(suite) = &gate.require_verifier {
+                if gate.kind != GateKind::StageApproval {
+                    bail!(
+                        "gate `{}`: require-verifier applies only to stage-approval gates",
+                        gate.id
+                    );
+                }
+                validate_id(suite, "verifier suite")?;
+            }
         }
         let mut pack_ids = BTreeSet::new();
         for pack in &self.packs {
@@ -243,6 +252,13 @@ pub struct Gate {
         skip_serializing_if = "Option::is_none"
     )]
     pub satisfied_by: Option<String>,
+    /// Verifier suite id that must have a passing run report before this gate can be approved.
+    #[serde(
+        rename = "require-verifier",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub require_verifier: Option<String>,
 }
 
 impl Gate {
@@ -466,7 +482,7 @@ fn default_version() -> u32 {
 }
 
 fn default_base_requirement() -> String {
-    ">=0.7.0, <0.8.0".to_owned()
+    ">=0.8.0, <0.9.0".to_owned()
 }
 
 fn default_targets() -> Vec<Target> {
@@ -492,12 +508,14 @@ fn default_gates() -> Vec<Gate> {
             description: "Do not execute until the user explicitly approves the written plan."
                 .to_owned(),
             satisfied_by: Some("approvals/plan-approval.md".to_owned()),
+            require_verifier: None,
         },
         Gate {
             id: "never-push-default-branch".to_owned(),
             kind: GateKind::StandingDenial,
             description: "Never push directly to the repository default branch.".to_owned(),
             satisfied_by: None,
+            require_verifier: None,
         },
     ]
 }
@@ -596,8 +614,24 @@ mod tests {
             kind: GateKind::StageApproval,
             description: "Review security".to_owned(),
             satisfied_by: Some("APPROVALS/PLAN-APPROVAL.MD".to_owned()),
+            require_verifier: None,
         });
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn require_verifier_is_constrained_to_stage_gates_and_valid_ids() {
+        let mut config = Config::default();
+        config.gates[1].require_verifier = Some("base".to_owned());
+        assert!(config.validate().is_err());
+
+        let mut config = Config::default();
+        config.gates[0].require_verifier = Some("../bad".to_owned());
+        assert!(config.validate().is_err());
+
+        let mut config = Config::default();
+        config.gates[0].require_verifier = Some("base".to_owned());
+        assert!(config.validate().is_ok());
     }
 
     #[test]

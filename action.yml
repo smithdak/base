@@ -54,6 +54,26 @@ inputs:
     description: "Post or update a sticky pull request comment with the scorecard (requires pull-requests: write)."
     required: false
     default: "false"
+  doctor:
+    description: "Run `base doctor` environment and repository health checks."
+    required: false
+    default: "false"
+  verify-log:
+    description: "Run `base log --verify` as a release/compliance gate."
+    required: false
+    default: "false"
+  require-signed:
+    description: "Fail log verification unless every stage approval carries a valid HMAC-SHA256 signature."
+    required: false
+    default: "false"
+  signing-key:
+    description: "Optional HMAC-SHA256 verification key passed via BASE_SIGNING_KEY only to `base log`."
+    required: false
+    default: ""
+  audit-packet-path:
+    description: "Optional file path (.html, .json, or .md) to export the Compliance Audit Packet."
+    required: false
+    default: ""
   token:
     description: "GitHub token used to look up releases and optionally post PR comments."
     required: false
@@ -78,6 +98,12 @@ outputs:
   report-path:
     description: "Path where the standalone scorecard report was written, if requested."
     value: ${{ steps.score.outputs.report_path }}
+  audit-posture:
+    description: "Compliance audit posture ('verified' or 'attention-required') when audit/verify runs."
+    value: ${{ steps.audit.outputs.posture }}
+  root-digest:
+    description: "Deterministic root SHA-256 of the verified evidence manifest."
+    value: ${{ steps.audit.outputs.root_digest }}
 
 runs:
   using: "composite"
@@ -215,6 +241,91 @@ runs:
         else
           echo "No .base/base.toml under ${TARGET_PATH}; skipping sync check."
         fi
+
+    - name: Run Base doctor health checks
+      if: ${{ inputs.doctor == 'true' }}
+      shell: bash
+      env:
+        BASE_BIN: ${{ steps.resolve.outputs.base_bin }}
+        TARGET_PATH: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        "$BASE_BIN" --directory "$TARGET_PATH" doctor
+
+    - name: Verify audit log and export compliance packet
+      id: audit
+      if: ${{ inputs.verify-log == 'true' || inputs.audit-packet-path != '' }}
+      shell: bash
+      env:
+        BASE_BIN: ${{ steps.resolve.outputs.base_bin }}
+        TARGET_PATH: ${{ inputs.path }}
+        INPUT_VERIFY_LOG: ${{ inputs.verify-log }}
+        INPUT_REQUIRE_SIGNED: ${{ inputs.require-signed }}
+        INPUT_AUDIT_PATH: ${{ inputs.audit-packet-path }}
+        INPUT_SUMMARY: ${{ inputs.summary }}
+        BASE_SIGNING_KEY: ${{ inputs.signing-key }}
+      run: |
+        set -euo pipefail
+        if [ -z "${BASE_SIGNING_KEY:-}" ]; then
+          unset BASE_SIGNING_KEY
+        fi
+
+        WORK_DIR="$(cd "$RUNNER_TEMP" && pwd)/base-audit"
+        mkdir -p "$WORK_DIR"
+        OUT_JSON="${WORK_DIR}/audit.json"
+        ERR_LOG="${WORK_DIR}/audit.err"
+
+        ARGS=(--directory "$TARGET_PATH" --json log)
+        if [ "$INPUT_VERIFY_LOG" = "true" ]; then
+          ARGS+=(--verify)
+        fi
+        if [ "$INPUT_REQUIRE_SIGNED" = "true" ]; then
+          ARGS+=(--require-signed)
+        fi
+        if [ -n "$INPUT_AUDIT_PATH" ]; then
+          RESOLVED_AUDIT="$INPUT_AUDIT_PATH"
+          case "$RESOLVED_AUDIT" in
+            /*|[A-Za-z]:*) ;;
+            *) RESOLVED_AUDIT="$(pwd)/${RESOLVED_AUDIT}" ;;
+          esac
+          ARGS+=(--export "$RESOLVED_AUDIT")
+        fi
+
+        set +e
+        "$BASE_BIN" "${ARGS[@]}" > "$OUT_JSON" 2> "$ERR_LOG"
+        AUDIT_STATUS=$?
+        set -e
+
+        if [ -s "$ERR_LOG" ]; then
+          cat "$ERR_LOG" >&2
+        fi
+
+        if [ -s "$OUT_JSON" ]; then
+          POSTURE="$(jq -r '.posture // "attention-required"' "$OUT_JSON" | tr -d '\r')"
+          ROOT_DIGEST="$(jq -r '.root_digest // ""' "$OUT_JSON" | tr -d '\r')"
+          VERIFIED_SIGS="$(jq -r '.signature_summary.verified // 0' "$OUT_JSON" | tr -d '\r')"
+          UNSIGNED_SIGS="$(jq -r '.signature_summary.unsigned // 0' "$OUT_JSON" | tr -d '\r')"
+          UNVERIFIED_SIGS="$(jq -r '.signature_summary.unverified_no_key // 0' "$OUT_JSON" | tr -d '\r')"
+          INVALID_SIGS="$(jq -r '.signature_summary.invalid // 0' "$OUT_JSON" | tr -d '\r')"
+
+          {
+            echo "posture=$POSTURE"
+            echo "root_digest=$ROOT_DIGEST"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$INPUT_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "## Base Compliance & Audit Gate — \`${POSTURE}\`"
+              echo ""
+              echo "- Root SHA-256: \`${ROOT_DIGEST}\`"
+              echo "- Signatures: ${VERIFIED_SIGS} verified, ${UNSIGNED_SIGS} unsigned, ${UNVERIFIED_SIGS} unverified-no-key, ${INVALID_SIGS} invalid"
+              echo ""
+              jq -r '(.posture_notes // []) | map("- " + .) | join("\n")' "$OUT_JSON" | tr -d '\r'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+        fi
+
+        exit "$AUDIT_STATUS"
 
     - name: Compute scorecard and enforce gate
       id: score

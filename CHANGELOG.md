@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-29
+
+### Added
+
+- **Evidence-gated approvals & work verdicts (`W-0037`, `D-039`):** Optional `require-verifier = "<suite>"` on `[[gates]]` in `.base/base.toml`, `base approve <run> <gate> --require-verifier <suite>`, and `base work move <id> done --verdict pass --run <slug> --require-verifier <suite>` block approval/closure unless the **latest** verifier run in `.base/runs/<slug>/evidence/verifications/` passed all checks (stale passes before a newer failure are rejected; `--deny` remains allowed without passing checks).
+- **Content-bound & HMAC-SHA256 signed approvals (`W-0038`, `D-039`):** `base approve` binds `request-sha256`, `required-verifier`, `evidence-path`, `evidence-sha256`, and `git-head` to non-symlink request/proof files and supports pure-Rust RFC 2104 HMAC-SHA256 signing via `--sign [--key-file <PATH>]` or `BASE_SIGNING_KEY`.
+- **Authoritative audit verification (`base log --verify [--key-file <PATH>] [--require-signed]`, `W-0038`, `D-039`):** Verifies pack hashes, sync drift, request/evidence SHA-256 bindings, cross-gate path correspondence, `require-verifier` satisfaction, HMAC-SHA256 signatures, and `.base/history.jsonl` integrity with non-zero exit on tampering or failure.
+- **GitHub Action Release/Compliance Gate Mode (`W-0039`):** [`action.yml`](action.yml) adds `doctor`, `verify-log`, `require-signed`, `signing-key`, and `audit-packet-path` inputs plus `audit-posture` and `root-digest` outputs.
+
+### Changed
+
+- Updated `tests/spec.rs`, `docs/SPEC.md` (`v0.8` contract), `docs/DECISIONS.md` (`D-039`), and default `requires-base` requirement to `>=0.8.0, <0.9.0`.
+
 ## [0.7.0] - 2026-11-29
 
 ### Added

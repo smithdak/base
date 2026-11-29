@@ -24,6 +24,8 @@ struct WorkMeta {
     created: String,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    run: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -57,7 +59,17 @@ pub fn run(project_root: &Path, args: WorkArgs, json: bool) -> Result<()> {
             id,
             status,
             verdict,
-        } => move_item(project_root, &id, status, verdict, json),
+            run,
+            require_verifier,
+        } => move_item(
+            project_root,
+            &id,
+            status,
+            verdict,
+            run,
+            require_verifier,
+            json,
+        ),
         WorkCommand::Board => board(project_root, json),
     }
 }
@@ -69,6 +81,7 @@ pub(crate) struct WorkSummary {
     pub status: WorkStatus,
     pub verdict: WorkVerdict,
     pub created: String,
+    pub run: Option<String>,
     pub path: String,
     pub reservation_path: Option<String>,
 }
@@ -83,6 +96,7 @@ pub(crate) fn load_work_summaries(project_root: &Path) -> Result<Vec<WorkSummary
             status: item.meta.status,
             verdict: item.meta.verdict,
             created: item.meta.created,
+            run: item.meta.run,
             path: item.path,
             reservation_path: item.reservation_path,
         })
@@ -198,6 +212,7 @@ fn new(
                 .map(|tag| tag.trim().to_owned())
                 .filter(|tag| !tag.is_empty())
                 .collect(),
+            run: None,
         },
         path: relative(project_root, &path),
         reservation_path: Some(relative(project_root, &reservation)),
@@ -234,8 +249,36 @@ fn move_item(
     id: &str,
     status: WorkStatus,
     verdict: Option<WorkVerdict>,
+    run: Option<String>,
+    require_verifier: Option<String>,
     json: bool,
 ) -> Result<()> {
+    if let Some(run_slug) = &run {
+        super::validate_run_slug(run_slug)?;
+        match crate::integrity::probe_relative_path(
+            project_root,
+            &format!(".base/runs/{run_slug}"),
+        )? {
+            crate::integrity::RelativePathState::RegularDir => {}
+            crate::integrity::RelativePathState::Missing => {
+                bail!("no run folder at .base/runs/{run_slug}");
+            }
+            crate::integrity::RelativePathState::LinkOrReparse(at) => {
+                bail!("run path `{at}` traverses a symlink or reparse point");
+            }
+            crate::integrity::RelativePathState::RegularFile
+            | crate::integrity::RelativePathState::Other => {
+                bail!("run path `.base/runs/{run_slug}` is not a directory");
+            }
+        }
+    }
+    if let Some(suite) = &require_verifier {
+        crate::config::validate_id(suite, "verifier suite")?;
+        if status != WorkStatus::Done {
+            bail!("--require-verifier only applies when moving a work item to done");
+        }
+    }
+
     let items = load_items(project_root)?;
     let mut item = find_item(&items, id)?.clone();
     let (total, checked) = criteria_counts(&item.body).with_context(|| {
@@ -256,6 +299,14 @@ fn move_item(
                 item.meta.id
             ),
         };
+        if verdict == WorkVerdict::Pass
+            && let Some(suite) = &require_verifier
+        {
+            let run_slug = run
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("--require-verifier requires `--run <RUN>`"))?;
+            super::verify::latest_passing_verifier_evidence(project_root, run_slug, suite)?;
+        }
         item.meta.verdict = verdict;
     } else if verdict.is_some() {
         bail!("--verdict only applies when moving to done");
@@ -263,6 +314,9 @@ fn move_item(
         item.meta.verdict = WorkVerdict::Pending;
     }
 
+    if let Some(run_slug) = run {
+        item.meta.run = Some(run_slug);
+    }
     item.meta.status = status;
     if status == WorkStatus::Done && item.meta.verdict == WorkVerdict::Pass && checked < total {
         eprintln!(

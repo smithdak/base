@@ -350,10 +350,34 @@ fn reserve_evidence(
     at: chrono::DateTime<Utc>,
 ) -> Result<EvidenceFile> {
     validate_run_slug(slug)?;
-    let run = project_root.join(".base/runs").join(slug);
-    if !run.is_dir() {
-        bail!("no run folder at .base/runs/{slug}");
+    match crate::integrity::probe_relative_path(project_root, &format!(".base/runs/{slug}"))? {
+        crate::integrity::RelativePathState::RegularDir => {}
+        crate::integrity::RelativePathState::Missing => bail!("no run folder at .base/runs/{slug}"),
+        crate::integrity::RelativePathState::LinkOrReparse(link_at) => {
+            bail!("run path `{link_at}` traverses a symlink or reparse point");
+        }
+        crate::integrity::RelativePathState::RegularFile
+        | crate::integrity::RelativePathState::Other => {
+            bail!("run path `.base/runs/{slug}` is not a directory");
+        }
     }
+    for sub in [
+        format!(".base/runs/{slug}/evidence"),
+        format!(".base/runs/{slug}/evidence/verifications"),
+    ] {
+        match crate::integrity::probe_relative_path(project_root, &sub)? {
+            crate::integrity::RelativePathState::Missing
+            | crate::integrity::RelativePathState::RegularDir => {}
+            crate::integrity::RelativePathState::LinkOrReparse(link_at) => {
+                bail!("verifier evidence path `{link_at}` traverses a symlink or reparse point");
+            }
+            crate::integrity::RelativePathState::RegularFile
+            | crate::integrity::RelativePathState::Other => {
+                bail!("verifier evidence path `{sub}` is not a directory");
+            }
+        }
+    }
+    let run = project_root.join(".base/runs").join(slug);
     let stem = format!(
         "{}-{}-p{}",
         suite,
@@ -393,6 +417,208 @@ fn reserve_evidence(
         "could not reserve a unique verifier evidence path under {}",
         directory.display()
     )
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct VerifierEvidenceMatch {
+    pub path: String,
+    pub sha256: String,
+}
+
+pub(crate) fn latest_passing_verifier_evidence(
+    project_root: &Path,
+    run_slug: &str,
+    suite: &str,
+) -> Result<VerifierEvidenceMatch> {
+    validate_run_slug(run_slug)?;
+    crate::config::validate_id(suite, "verifier suite")?;
+
+    let verif_rel = format!(".base/runs/{run_slug}/evidence/verifications");
+    match crate::integrity::probe_relative_path(project_root, &verif_rel)? {
+        crate::integrity::RelativePathState::RegularDir => {}
+        crate::integrity::RelativePathState::Missing => {
+            bail!(
+                "no verifier evidence for `{suite}` in `.base/runs/{run_slug}`; run `base verify {suite} --run {run_slug}` first"
+            );
+        }
+        crate::integrity::RelativePathState::LinkOrReparse(at) => {
+            bail!("verifier evidence directory `{at}` traverses a symlink or reparse point");
+        }
+        crate::integrity::RelativePathState::RegularFile
+        | crate::integrity::RelativePathState::Other => {
+            bail!("verifier evidence path `{verif_rel}` is not a directory");
+        }
+    }
+
+    let verif_dir = project_root
+        .join(".base/runs")
+        .join(run_slug)
+        .join("evidence/verifications");
+    let mut entries: Vec<_> = fs::read_dir(&verif_dir)
+        .with_context(|| format!("cannot read {}", verif_dir.display()))?
+        .filter_map(|e| e.ok())
+        .collect();
+    entries.sort_by_key(|e| e.file_name());
+
+    struct Candidate {
+        ts_nanos: i64,
+        finished_at: String,
+        rel: String,
+        verdict: String,
+        checks_passed: usize,
+        checks_total: usize,
+        sha256: String,
+        malformed_reason: Option<String>,
+    }
+
+    let file_prefix = format!("{suite}-");
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(project_root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Some(bytes) = crate::integrity::read_safe_relative_file(project_root, &rel)? else {
+            bail!("verifier evidence `{rel}` traverses a symlink or is not a regular file");
+        };
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let value: serde_json::Value = match serde_json::from_slice(&bytes) {
+            Ok(v) => v,
+            Err(err) => {
+                if file_name.starts_with(&file_prefix) {
+                    candidates.push(Candidate {
+                        ts_nanos: i64::MAX,
+                        finished_at: String::new(),
+                        rel,
+                        verdict: "malformed".to_owned(),
+                        checks_passed: 0,
+                        checks_total: 0,
+                        sha256: crate::integrity::digest(&bytes),
+                        malformed_reason: Some(format!("malformed JSON: {err}")),
+                    });
+                }
+                continue;
+            }
+        };
+        match value.get("suite").and_then(serde_json::Value::as_str) {
+            Some(s) if s == suite => {}
+            Some(other) if !other.is_empty() && file_name.starts_with(&format!("{other}-")) => {
+                continue;
+            }
+            _ => {
+                if file_name.starts_with(&file_prefix) {
+                    candidates.push(Candidate {
+                        ts_nanos: i64::MAX,
+                        finished_at: String::new(),
+                        rel,
+                        verdict: "malformed".to_owned(),
+                        checks_passed: 0,
+                        checks_total: 0,
+                        sha256: crate::integrity::digest(&bytes),
+                        malformed_reason: Some(format!(
+                            "verifier file matches `{file_prefix}*` but lacks matching `suite: \"{suite}\"`"
+                        )),
+                    });
+                }
+                continue;
+            }
+        }
+        let verdict = value
+            .get("verdict")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("malformed")
+            .to_owned();
+        let finished_at = value
+            .get("finished_at")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let checks = value.get("checks").and_then(serde_json::Value::as_array);
+        let parsed_ts = chrono::DateTime::parse_from_rfc3339(&finished_at)
+            .ok()
+            .and_then(|dt| dt.timestamp_nanos_opt());
+        let (checks_passed, checks_total, ts_nanos, malformed_reason) = match (checks, parsed_ts) {
+            (Some(list), Some(ts)) => (
+                list.iter()
+                    .filter(|c| {
+                        c.get("verdict").and_then(serde_json::Value::as_str) == Some("pass")
+                    })
+                    .count(),
+                list.len(),
+                ts,
+                None,
+            ),
+            (None, _) => (
+                0,
+                0,
+                i64::MAX,
+                Some("missing checks array in verifier report".to_owned()),
+            ),
+            (Some(_), None) => (
+                0,
+                0,
+                i64::MAX,
+                Some(format!(
+                    "missing or invalid finished_at timestamp `{finished_at}`"
+                )),
+            ),
+        };
+        candidates.push(Candidate {
+            ts_nanos,
+            finished_at,
+            rel,
+            verdict,
+            checks_passed,
+            checks_total,
+            sha256: crate::integrity::digest(&bytes),
+            malformed_reason,
+        });
+    }
+
+    if candidates.is_empty() {
+        bail!(
+            "no passing verifier evidence for `{suite}` in `.base/runs/{run_slug}`; run `base verify {suite} --run {run_slug}` first"
+        );
+    }
+
+    candidates.sort_by(|a, b| {
+        b.ts_nanos
+            .cmp(&a.ts_nanos)
+            .then_with(|| b.finished_at.cmp(&a.finished_at))
+            .then_with(|| b.rel.cmp(&a.rel))
+    });
+    let latest = candidates.into_iter().next().expect("checked non-empty");
+    if let Some(reason) = latest.malformed_reason {
+        bail!(
+            "latest verifier evidence for `{suite}` at `{}` is invalid: {reason}",
+            latest.rel
+        );
+    }
+    if !latest.verdict.eq_ignore_ascii_case("pass")
+        || latest.checks_total == 0
+        || latest.checks_passed != latest.checks_total
+    {
+        bail!(
+            "latest verifier evidence for `{suite}` at `{}` did not pass (verdict `{}`, {}/{} checks passed)",
+            latest.rel,
+            latest.verdict,
+            latest.checks_passed,
+            latest.checks_total
+        );
+    }
+
+    Ok(VerifierEvidenceMatch {
+        path: latest.rel,
+        sha256: latest.sha256,
+    })
 }
 
 #[cfg(test)]
