@@ -880,7 +880,7 @@ mod tests {
         assert_eq!(
             normalize_repo_path_from_cwd("./sub/../.env.", Some(root.path()), Some(root.path()))
                 .as_deref(),
-            Some(".env")
+            Some(if cfg!(windows) { ".env" } else { ".env." })
         );
     }
 
