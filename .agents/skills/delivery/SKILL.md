@@ -13,7 +13,7 @@ The project must also define and run the behavior-specific verifier suite named 
 verifier is an executable contract, not a prose checklist.
 
 Use the task supplied alongside this explicitly invoked skill.
-Record the actual runtime, `codex` or `copilot`, as `harness` in the run ledger.
+Record the actual runtime (`codex`, `copilot`, `gemini`, or `antigravity`) as `harness` in the run ledger.
 
 ## 1. Delivery Discover
 

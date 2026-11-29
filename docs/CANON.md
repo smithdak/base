@@ -47,16 +47,17 @@ tools:
 
 `access` is `inherit`, `read-only`, or `workspace-write`. Codex maps it to native `sandbox_mode`.
 Claude maps `read-only` to `permissionMode: plan`; Copilot restricts a read-only agent to its native
-`read` and `search` tools. Workspace-write remains a required posture on Claude, Copilot, and
-Cursor because those targets do not supply Codex-equivalent filesystem sandbox boundaries. `tools`
-is emitted as the Claude allowlist, as Cursor's subagent tool list, and using Copilot's compatible
-aliases as its tool list when access is not read-only. An agent may not reference a missing skill or
-a global-only skill from a repository-resident definition.
+`read` and `search` tools. Workspace-write remains a required posture on Claude, Copilot, Cursor,
+Gemini CLI, and Antigravity because those targets do not supply Codex-equivalent filesystem sandbox
+boundaries. `tools` is emitted as the Claude allowlist, as Cursor's subagent tool list, as Gemini
+CLI's translated subagent tool list, and using Copilot's compatible aliases when access is not
+read-only; Antigravity records advisory agent contracts in shared `AGENTS.md`. An agent may not
+reference a missing skill or a global-only skill from a repository-resident definition.
 
 A skill is a directory. `SKILL.md` carries canonical `id` and `description`; every other file below
 the directory is a resource and is copied byte-for-byte to target skill folders. Skill and pipeline
-IDs may not collide because they share target skill paths in Claude, Cursor, and the Codex/Copilot
-Agent Skills directory.
+IDs may not collide because they share target skill paths in Claude, Cursor, and the shared Agent
+Skills directory (`.agents/skills/` for Codex, Copilot, Gemini CLI, and Antigravity).
 
 ## Pipelines
 
@@ -118,14 +119,16 @@ metacharacters. Base escapes all remaining text and emits one anchored regex; ra
 canon. Base translates exact mutation aliases (`Edit`, `Write`, `NotebookEdit`, `apply_patch`) to
 the target's native tool name before compiling and removes duplicates.
 
-Claude Code, Codex, Copilot, and Cursor receive native repository hook bindings for equivalent
-events. Codex `session-end` stays assisted because its `Stop` event is turn-scoped rather than an
-equivalent lifecycle point. Codex project hooks also require explicit trust of the generated
-definition. Codex does not hook every hosted tool: a pre/post-tool policy is `native-hook` only when
-every matcher is `Bash`, `apply_patch`, or an `mcp__*` name. Empty/broader matchers are
-`partial-hook` and retain their prose fallback. Cursor maps `pre-tool-use` and `post-tool-use` to
-`beforeShellExecution` and `afterShellExecution`, so policies are `native-hook` only when every
-matcher is `Bash`; empty or non-shell matchers are `partial-hook`.
+Claude Code, Codex, Copilot, Cursor, Gemini CLI, and Antigravity receive native repository hook
+bindings for equivalent events. Codex and Antigravity `session-end` stay assisted because `Stop` is
+turn-scoped rather than a guaranteed session-end lifecycle point. Codex project hooks also require
+explicit trust of the generated definition. Codex does not hook every hosted tool: a pre/post-tool
+policy is `native-hook` only when every matcher is `Bash`, `apply_patch`, or an `mcp__*` name.
+Empty/broader matchers are `partial-hook` and retain their prose fallback. Cursor maps `pre-tool-use`
+and `post-tool-use` to `beforeShellExecution` and `afterShellExecution`, so policies are
+`native-hook` only when every matcher is `Bash`; empty or non-shell matchers are `partial-hook`.
+Gemini CLI and Antigravity are `native-hook` for `Bash`, `Write`, `Edit`, `NotebookEdit`,
+`apply_patch`, and `mcp__*` (translated to single-underscore `mcp_*`).
 
 Copilot's current built-in GitHub MCP tools use sanitized names such as
 `github-mcp-server-push_files`, so Base maps canonical `mcp__github__*` globs explicitly. Arbitrary
@@ -206,9 +209,10 @@ case-colliding pack or skill-resource paths fail validation.
 ## Native migration overlays
 
 Base owns generated target files, but existing project-specific target configuration can be kept
-under `.base/native/` at one of eight mirrored paths: `CLAUDE.md`, `AGENTS.md`,
+under `.base/native/` at one of ten mirrored paths: `CLAUDE.md`, `AGENTS.md`,
 `.github/copilot-instructions.md`, `.cursor/rules/base.mdc`, `.claude/settings.json`,
-`.codex/hooks.json`, `.github/hooks/base.json`, or `.cursor/hooks.json`. `base start --migrate-native` moves recognized files to these paths
+`.codex/hooks.json`, `.github/hooks/base.json`, `.cursor/hooks.json`, `.gemini/settings.json`, or
+`.agents/hooks.json`. `base start --migrate-native` moves recognized files to these paths
 byte-preserving during onboarding; move them by hand for an already-initialized project. Markdown is
 appended after a visible source marker. JSON inputs must be
 objects; recursive object keys compose, overlay arrays precede Base arrays, and Base wins scalar or

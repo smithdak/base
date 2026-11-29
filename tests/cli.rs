@@ -86,7 +86,9 @@ fn walking_skeleton_syncs_and_detects_drift() {
     assert!(codex_hooks["hooks"]["PreToolUse"].is_array());
     let shared_pipeline =
         fs::read_to_string(project.path().join(".agents/skills/build/SKILL.md")).unwrap();
-    assert!(shared_pipeline.contains("actual runtime, `codex` or `copilot`"));
+    assert!(
+        shared_pipeline.contains("actual runtime (`codex`, `copilot`, `gemini`, or `antigravity`)")
+    );
     assert!(!shared_pipeline.contains("Record `harness` as `codex`"));
     let copilot_hooks: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(project.path().join(".github/hooks/base.json")).unwrap(),
@@ -3246,4 +3248,266 @@ fn ingest_single_component_relative_claude_matches_absolute_path() {
         rel_out["config"]["sources"],
         serde_json::json!([".claude/settings.json"])
     );
+}
+
+#[test]
+fn gemini_and_antigravity_adapters_emit_surfaces_and_enforce_hooks() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+
+    success(project.path(), home.path(), &["init", "--global"]);
+    success(project.path(), home.path(), &["init", "--project"]);
+    seed_file(
+        &project.path().join(".base/canon/policies/session-note.md"),
+        "---\nid: session-note\ndescription: Inject session context.\nevent: session-start\nmode: context\ncommand: [base, state, context]\n---\n\nRun `base state context`.\n",
+    );
+    seed_file(
+        &project.path().join(".base/canon/policies/audit-write.md"),
+        "---\nid: audit-write\ndescription: Observe file edits.\nevent: post-tool-use\nmode: observe\nmatch-tools: [Edit]\ncommand: [base, state, show]\n---\n\nObserve.\n",
+    );
+
+    success(project.path(), home.path(), &["sync"]);
+
+    // Verify Gemini CLI and Antigravity generated files + shared AGENTS.md & .agents/skills/
+    assert!(project.path().join("AGENTS.md").is_file());
+    assert!(project.path().join(".gemini/settings.json").is_file());
+    assert!(project.path().join(".gemini/agents/reviewer.md").is_file());
+    assert!(project.path().join(".agents/hooks.json").is_file());
+
+    let gemini_settings: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(project.path().join(".gemini/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        gemini_settings["context"]["fileName"],
+        serde_json::json!(["AGENTS.md", "GEMINI.md"])
+    );
+    assert!(gemini_settings["hooks"]["BeforeTool"].is_array());
+    assert!(gemini_settings["hooks"]["SessionStart"].is_array());
+
+    let agy_hooks: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(project.path().join(".agents/hooks.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(agy_hooks["base"]["SessionStart"].is_array());
+    assert!(agy_hooks["base"]["PreToolUse"].is_array());
+    assert!(agy_hooks["base"]["PostToolUse"].is_array());
+
+    // `base check --json` reports all 6 targets cleanly
+    let checked = success(project.path(), home.path(), &["check", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&checked.stdout).unwrap();
+    let targets: Vec<&str> = report["enforcement"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["target"].as_str())
+        .collect();
+    assert!(targets.contains(&"gemini"));
+    assert!(targets.contains(&"antigravity"));
+
+    // Runtime hook protocol: Gemini BeforeTool deny + allow + SessionStart context
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_base"));
+    cmd.args([
+        "__hook",
+        "pre-tool",
+        "--target",
+        "gemini",
+        "--default-branch",
+        "main",
+    ])
+    .current_dir(project.path())
+    .env("BASE_HOME", home.path())
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(
+            br#"{"tool_name":"run_shell_command","tool_input":{"command":"git push origin main"}}"#,
+        )
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let gem_deny: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(gem_deny["decision"], "deny");
+
+    // Runtime hook protocol: Antigravity camelCase PreToolUse deny & explicit allow
+    let mut agy_cmd = Command::new(env!("CARGO_BIN_EXE_base"));
+    agy_cmd
+        .args([
+            "__hook",
+            "pre-tool",
+            "--target",
+            "antigravity",
+            "--default-branch",
+            "main",
+        ])
+        .current_dir(project.path())
+        .env("BASE_HOME", home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    let mut agy_child = agy_cmd.spawn().unwrap();
+    agy_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(
+            format!(
+                "{{\"workspacePaths\":[\"{}\"],\"toolCall\":{{\"name\":\"run_command\",\"args\":{{\"CommandLine\":\"cargo test\"}}}}}}",
+                project.path().display().to_string().replace('\\', "\\\\")
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let agy_allow_out = agy_child.wait_with_output().unwrap();
+    assert!(agy_allow_out.status.success());
+    let agy_allow: serde_json::Value = serde_json::from_slice(&agy_allow_out.stdout).unwrap();
+    assert_eq!(agy_allow["decision"], "allow");
+
+    let mut agy_deny_cmd = Command::new(env!("CARGO_BIN_EXE_base"));
+    agy_deny_cmd
+        .args([
+            "__hook",
+            "pre-tool",
+            "--target",
+            "antigravity",
+            "--default-branch",
+            "main",
+        ])
+        .current_dir(project.path())
+        .env("BASE_HOME", home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    let mut agy_deny_child = agy_deny_cmd.spawn().unwrap();
+    agy_deny_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(
+            format!(
+                "{{\"workspacePaths\":[\"{}\"],\"toolCall\":{{\"name\":\"call_mcp_tool\",\"args\":{{\"ServerName\":\"github\",\"ToolName\":\"push_files\",\"Arguments\":{{\"branch\":\"main\"}}}}}}}}",
+                project.path().display().to_string().replace('\\', "\\\\")
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let agy_deny_out = agy_deny_child.wait_with_output().unwrap();
+    assert!(agy_deny_out.status.success());
+    let agy_deny: serde_json::Value = serde_json::from_slice(&agy_deny_out.stdout).unwrap();
+    assert_eq!(agy_deny["decision"], "deny");
+
+    // SessionStart policy emits injectSteps for Antigravity
+    let binary_dir = Path::new(env!("CARGO_BIN_EXE_base")).parent().unwrap();
+    let test_path = std::env::join_paths(std::iter::once(binary_dir.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let mut pol_cmd = Command::new(env!("CARGO_BIN_EXE_base"));
+    pol_cmd
+        .args([
+            "__hook",
+            "policy",
+            "session-note",
+            "--target",
+            "antigravity",
+        ])
+        .current_dir(project.path())
+        .env("BASE_HOME", home.path())
+        .env("PATH", &test_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    let mut pol_child = pol_cmd.spawn().unwrap();
+    pol_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(
+            format!(
+                "{{\"workspacePaths\":[\"{}\"]}}",
+                project.path().display().to_string().replace('\\', "\\\\")
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let pol_out = pol_child.wait_with_output().unwrap();
+    assert!(pol_out.status.success());
+    let pol_json: serde_json::Value = serde_json::from_slice(&pol_out.stdout).unwrap();
+    assert!(pol_json["injectSteps"][0]["systemMessage"]["systemMessage"].is_string());
+
+    // `.base/native/` overlay preserves custom entries & blocks disabling Base hooks
+    seed_file(
+        &project.path().join(".base/native/.gemini/settings.json"),
+        r#"{"context":{"fileName":["CUSTOM.md","GEMINI.md"]},"ui":{"theme":"dark"}}"#,
+    );
+    seed_file(
+        &project.path().join(".base/native/.agents/hooks.json"),
+        r#"{"custom-lint":{"PreToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"echo lint"}]}]}}"#,
+    );
+    success(project.path(), home.path(), &["sync"]);
+    let merged_gem: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(project.path().join(".gemini/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(merged_gem["ui"]["theme"], "dark");
+    assert_eq!(
+        merged_gem["context"]["fileName"],
+        serde_json::json!(["CUSTOM.md", "AGENTS.md", "GEMINI.md"])
+    );
+    let merged_agy: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(project.path().join(".agents/hooks.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(merged_agy["custom-lint"]["PreToolUse"].is_array());
+    assert!(merged_agy["base"]["PreToolUse"].is_array());
+
+    for payload in [
+        r#"{"base":{"enabled":false}}"#,
+        r#"{"base":{"disabled":true}}"#,
+        r#"{"enabled":false}"#,
+        r#"{"disabled":true}"#,
+        r#"{"disabled":["base"]}"#,
+    ] {
+        seed_file(
+            &project.path().join(".base/native/.agents/hooks.json"),
+            payload,
+        );
+        let blocked = base(project.path(), home.path(), &["sync"]);
+        assert!(!blocked.status.success(), "expected block for {payload}");
+        assert!(
+            String::from_utf8_lossy(&blocked.stderr).contains("cannot disable Base-owned hooks"),
+            "unexpected stderr for {payload}: {}",
+            String::from_utf8_lossy(&blocked.stderr)
+        );
+    }
+    fs::remove_file(project.path().join(".base/native/.agents/hooks.json")).unwrap();
+
+    seed_file(
+        &project.path().join(".base/native/.gemini/settings.json"),
+        r#"{"hooksConfig":{"enabled":false}}"#,
+    );
+    let blocked_gem = base(project.path(), home.path(), &["sync"]);
+    assert!(!blocked_gem.status.success());
+
+    seed_file(
+        &project.path().join(".base/native/.gemini/settings.json"),
+        r#"{"tools":{"enableHooks":false}}"#,
+    );
+    let blocked_gem_tools = base(project.path(), home.path(), &["sync"]);
+    assert!(!blocked_gem_tools.status.success());
+
+    seed_file(
+        &project.path().join(".base/native/.gemini/settings.json"),
+        r#"{"hooksConfig":{"disabled":["base-gates"]}}"#,
+    );
+    let blocked_gem_list = base(project.path(), home.path(), &["sync"]);
+    assert!(!blocked_gem_list.status.success());
+
+    seed_file(
+        &project.path().join(".base/native/.gemini/settings.json"),
+        r#"{"hooksConfig":{"disabled":["base __hook pre-tool --target gemini --default-branch main"]}}"#,
+    );
+    let blocked_gem_cmd = base(project.path(), home.path(), &["sync"]);
+    assert!(!blocked_gem_cmd.status.success());
 }

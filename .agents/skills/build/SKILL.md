@@ -11,7 +11,7 @@ Use this pipeline for repository changes that should leave an auditable plan, re
 entry. Treat the user's invocation text as the task; do not invent a separate objective.
 
 Use the task supplied alongside this explicitly invoked skill.
-Record the actual runtime, `codex` or `copilot`, as `harness` in the run ledger.
+Record the actual runtime (`codex`, `copilot`, `gemini`, or `antigravity`) as `harness` in the run ledger.
 
 ## 1. Intake
 

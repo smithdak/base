@@ -154,6 +154,8 @@ fn source_kind_label(kind: ingest::SourceKind) -> &'static str {
         ingest::SourceKind::LooseCursor => "loose .cursor/",
         ingest::SourceKind::LooseCopilot => "loose copilot (.github/)",
         ingest::SourceKind::LooseCodex => "loose codex",
+        ingest::SourceKind::LooseGemini => "loose Gemini CLI (.gemini/)",
+        ingest::SourceKind::LooseAntigravity => "loose Antigravity (.agents/)",
         ingest::SourceKind::MultiHarness => "multi-harness repository",
     }
 }

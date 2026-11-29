@@ -20,12 +20,32 @@ pub fn render(canon: &Canon, config: &Config) -> Result<RenderedFiles> {
             Target::Codex => render_codex(&mut files, canon, config)?,
             Target::Copilot => render_copilot(&mut files, canon, config)?,
             Target::Cursor => render_cursor(&mut files, canon, config)?,
+            Target::Gemini => render_gemini(&mut files, canon, config)?,
+            Target::Antigravity => render_antigravity(&mut files, canon, config)?,
         }
     }
 
-    // Codex and Copilot both discover the open Agent Skills layout. Emitting it
-    // once avoids duplicate generated ownership when both targets are enabled.
-    if config.targets.contains(&Target::Codex) || config.targets.contains(&Target::Copilot) {
+    // Codex, Gemini CLI, and Antigravity share root `AGENTS.md`. Emit it once so
+    // multiple targets never duplicate generated ownership.
+    if let Some(primary) = [Target::Codex, Target::Gemini, Target::Antigravity]
+        .into_iter()
+        .find(|target| config.targets.contains(target))
+    {
+        insert_text(
+            &mut files,
+            "AGENTS.md",
+            render_instructions(canon, config, primary),
+        );
+    }
+
+    // Codex, Copilot, Gemini CLI, and Antigravity all discover the open Agent
+    // Skills layout under `.agents/skills/`. Emit it once to avoid duplicate ownership.
+    if config.targets.iter().any(|target| {
+        matches!(
+            target,
+            Target::Codex | Target::Copilot | Target::Gemini | Target::Antigravity
+        )
+    }) {
         for skill in repo_skills(canon) {
             render_skill_tree(&mut files, ".agents/skills", skill);
         }
@@ -151,11 +171,6 @@ fn render_claude_settings(canon: &Canon, config: &Config) -> Result<Option<Strin
 }
 
 fn render_codex(files: &mut RenderedFiles, canon: &Canon, config: &Config) -> Result<()> {
-    insert_text(
-        files,
-        "AGENTS.md",
-        render_instructions(canon, config, Target::Codex),
-    );
     for agent in repo_agents(canon) {
         insert_text(
             files,
@@ -656,6 +671,237 @@ fn cursor_policy_event(policy: &Policy) -> &'static str {
     }
 }
 
+fn render_gemini(files: &mut RenderedFiles, canon: &Canon, config: &Config) -> Result<()> {
+    for agent in repo_agents(canon) {
+        insert_text(
+            files,
+            &format!(".gemini/agents/{}.md", agent.meta.id),
+            render_gemini_agent(agent),
+        );
+    }
+    let settings = render_gemini_settings(canon, config)?;
+    files.insert(".gemini/settings.json".to_owned(), settings.into_bytes());
+    Ok(())
+}
+
+fn render_gemini_agent(agent: &Agent) -> String {
+    let mut output = String::new();
+    line(&mut output, "---");
+    line(&mut output, &format!("name: {}", agent.meta.id));
+    line(
+        &mut output,
+        &format!("description: {}", yaml_scalar(&agent.meta.description)),
+    );
+    let tools = translated_tools(&agent.meta.tools, Target::Gemini);
+    if !tools.is_empty() {
+        line(&mut output, &format!("tools: {}", yaml_sequence(&tools)));
+    }
+    line(&mut output, "---");
+    line(&mut output, "");
+    line(&mut output, GENERATED_HEADER);
+    line(&mut output, "");
+    line(&mut output, agent.body.trim());
+    if !agent.meta.skills.is_empty() {
+        line(&mut output, "");
+        line(
+            &mut output,
+            &format!(
+                "Load these project skills before acting (`.agents/skills/`): {}.",
+                agent
+                    .meta
+                    .skills
+                    .iter()
+                    .map(|id| format!("`{id}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
+    }
+    if agent.meta.access != AgentAccess::Inherit {
+        line(&mut output, "");
+        line(
+            &mut output,
+            &format!(
+                "Required access posture: `{}` (Gemini CLI agent frontmatter has no portable filesystem sandbox field, so treat this as a required behavioral constraint).",
+                agent_access(agent.meta.access)
+            ),
+        );
+    }
+    output
+}
+
+fn render_gemini_settings(canon: &Canon, config: &Config) -> Result<String> {
+    let denial = has_default_branch_denial(config);
+    let artifact_gates = has_artifact_gate(config);
+    let mut hooks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+
+    if denial || artifact_gates {
+        let entry = |tools: &[&str]| {
+            json!({
+                "matcher": target_glob_matcher(tools.iter().copied(), Target::Gemini),
+                "hooks": [{
+                    "name": "base-gates",
+                    "type": "command",
+                    "command": format!(
+                        "base __hook pre-tool --target gemini --default-branch {}",
+                        config.default_branch
+                    ),
+                    "timeout": 10000
+                }]
+            })
+        };
+        let before_tool = hooks.entry("BeforeTool".to_owned()).or_default();
+        before_tool.push(entry(&["Bash"]));
+        if artifact_gates {
+            before_tool.push(entry(&["Edit", "Write", "NotebookEdit", "apply_patch"]));
+        }
+        before_tool.push(entry(&["mcp__github__*"]));
+    }
+
+    for policy in repo_policies(canon) {
+        let mut group = json!({
+            "hooks": [{
+                "name": format!("base-policy-{}", policy.meta.id),
+                "type": "command",
+                "command": format!("base __hook policy {} --target gemini", policy.meta.id),
+                "timeout": policy.meta.timeout_seconds.saturating_add(2).saturating_mul(1000)
+            }]
+        });
+        if !policy.meta.match_tools.is_empty() {
+            group["matcher"] = json!(target_glob_matcher(
+                policy.meta.match_tools.iter(),
+                Target::Gemini
+            ));
+        }
+        hooks
+            .entry(gemini_policy_event(policy).to_owned())
+            .or_default()
+            .push(group);
+    }
+
+    let mut root = Map::new();
+    root.insert(
+        "context".to_owned(),
+        json!({ "fileName": ["AGENTS.md", "GEMINI.md"] }),
+    );
+    if !hooks.is_empty() {
+        root.insert("hooks".to_owned(), serde_json::to_value(hooks)?);
+    }
+    let mut source = serde_json::to_string_pretty(&Value::Object(root))
+        .context("cannot serialize Gemini settings")?;
+    source.push('\n');
+    Ok(source)
+}
+
+fn gemini_policy_event(policy: &Policy) -> &'static str {
+    match policy.meta.event {
+        crate::canon::PolicyEvent::SessionStart => "SessionStart",
+        crate::canon::PolicyEvent::PreToolUse => "BeforeTool",
+        crate::canon::PolicyEvent::PostToolUse => "AfterTool",
+        crate::canon::PolicyEvent::SessionEnd => "SessionEnd",
+    }
+}
+
+fn render_antigravity(files: &mut RenderedFiles, canon: &Canon, config: &Config) -> Result<()> {
+    if let Some(hooks) = render_antigravity_hooks(canon, config)? {
+        files.insert(".agents/hooks.json".to_owned(), hooks.into_bytes());
+    }
+    Ok(())
+}
+
+fn render_antigravity_hooks(canon: &Canon, config: &Config) -> Result<Option<String>> {
+    let denial = has_default_branch_denial(config);
+    let artifact_gates = has_artifact_gate(config);
+    let mut base_hook: Map<String, Value> = Map::new();
+    let mut session_start: Vec<Value> = Vec::new();
+    let mut pre_tool: Vec<Value> = Vec::new();
+    let mut post_tool: Vec<Value> = Vec::new();
+
+    if denial || artifact_gates {
+        let entry = |tools: &[&str]| {
+            json!({
+                "matcher": target_glob_matcher(tools.iter().copied(), Target::Antigravity),
+                "hooks": [{
+                    "type": "command",
+                    "command": format!(
+                        "base __hook pre-tool --target antigravity --default-branch {}",
+                        config.default_branch
+                    ),
+                    "timeout": 10
+                }]
+            })
+        };
+        pre_tool.push(entry(&["Bash"]));
+        if artifact_gates {
+            pre_tool.push(entry(&["Edit", "Write", "NotebookEdit", "apply_patch"]));
+        }
+        pre_tool.push(entry(&["mcp__github__*"]));
+    }
+
+    for policy in repo_policies(canon) {
+        let Some(event) = antigravity_policy_event(policy) else {
+            continue;
+        };
+        let handler = json!({
+            "type": "command",
+            "command": format!(
+                "base __hook policy {} --target antigravity",
+                policy.meta.id
+            ),
+            "timeout": policy.meta.timeout_seconds.saturating_add(2)
+        });
+        match event {
+            "SessionStart" => session_start.push(handler),
+            "PreToolUse" | "PostToolUse" => {
+                let matcher = if policy.meta.match_tools.is_empty() {
+                    "*".to_owned()
+                } else {
+                    target_glob_matcher(policy.meta.match_tools.iter(), Target::Antigravity)
+                };
+                let group = json!({
+                    "matcher": matcher,
+                    "hooks": [handler]
+                });
+                if event == "PreToolUse" {
+                    pre_tool.push(group);
+                } else {
+                    post_tool.push(group);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if !session_start.is_empty() {
+        base_hook.insert("SessionStart".to_owned(), Value::Array(session_start));
+    }
+    if !pre_tool.is_empty() {
+        base_hook.insert("PreToolUse".to_owned(), Value::Array(pre_tool));
+    }
+    if !post_tool.is_empty() {
+        base_hook.insert("PostToolUse".to_owned(), Value::Array(post_tool));
+    }
+
+    if base_hook.is_empty() {
+        return Ok(None);
+    }
+    let root = json!({ "base": base_hook });
+    let mut source =
+        serde_json::to_string_pretty(&root).context("cannot serialize Antigravity hooks")?;
+    source.push('\n');
+    Ok(Some(source))
+}
+
+fn antigravity_policy_event(policy: &Policy) -> Option<&'static str> {
+    match policy.meta.event {
+        crate::canon::PolicyEvent::SessionStart => Some("SessionStart"),
+        crate::canon::PolicyEvent::PreToolUse => Some("PreToolUse"),
+        crate::canon::PolicyEvent::PostToolUse => Some("PostToolUse"),
+        // Antigravity Stop fires per executor loop rather than guaranteed session end.
+        crate::canon::PolicyEvent::SessionEnd => None,
+    }
+}
+
 fn portable_hook_commands(
     args: &[String],
     fail_closed: bool,
@@ -737,6 +983,10 @@ fn denial_json(target: Target, reason: &str) -> Value {
             "user_message": reason,
             "agent_message": reason
         }),
+        Target::Gemini | Target::Antigravity => json!({
+            "decision": "deny",
+            "reason": reason
+        }),
     }
 }
 
@@ -791,10 +1041,26 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
             &mut output,
             "Native Claude Code subagents are available under `.claude/agents/`.",
         ),
-        Target::Codex => line(
-            &mut output,
-            "Native Codex custom agents are available under `.codex/agents/`.",
-        ),
+        Target::Codex | Target::Gemini | Target::Antigravity => {
+            if config.targets.contains(&Target::Codex) {
+                line(
+                    &mut output,
+                    "Native Codex custom agents are available under `.codex/agents/`.",
+                );
+            }
+            if config.targets.contains(&Target::Gemini) {
+                line(
+                    &mut output,
+                    "Native Gemini CLI subagents are available under `.gemini/agents/`.",
+                );
+            }
+            if config.targets.contains(&Target::Antigravity) {
+                line(
+                    &mut output,
+                    "Antigravity loads `AGENTS.md`, `.agents/skills/`, and `.agents/hooks.json` directly without a workspace plugin wrapper; follow these agent role contracts below as advisory guidance.",
+                );
+            }
+        }
         Target::Copilot => line(
             &mut output,
             "Native GitHub Copilot custom agents are available under `.github/agents/`.",
@@ -816,9 +1082,11 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
     line(&mut output, "");
     for skill in repo_skills(canon) {
         let invocation = match target {
-            Target::Claude | Target::Cursor => format!("`/{}`", skill.meta.id),
+            Target::Claude | Target::Cursor | Target::Antigravity => {
+                format!("`/{}`", skill.meta.id)
+            }
             Target::Codex => format!("`${}`", skill.meta.id),
-            Target::Copilot => format!("agent skill `{}`", skill.meta.id),
+            Target::Copilot | Target::Gemini => format!("agent skill `{}`", skill.meta.id),
         };
         line(
             &mut output,
@@ -834,12 +1102,15 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
     line(&mut output, "");
     for pipeline in repo_pipelines(canon) {
         let invocation = match target {
-            Target::Claude | Target::Cursor => format!("`/{}`", pipeline.meta.id),
+            Target::Claude | Target::Cursor | Target::Antigravity => {
+                format!("`/{}`", pipeline.meta.id)
+            }
             Target::Codex => format!("`${}`", pipeline.meta.id),
             Target::Copilot => format!(
                 "Agent Skill `${}` or VS Code prompt `.github/prompts/{}.prompt.md`",
                 pipeline.meta.id, pipeline.meta.id
             ),
+            Target::Gemini => format!("agent skill `{}`", pipeline.meta.id),
         };
         line(
             &mut output,
@@ -860,6 +1131,15 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
         );
     } else {
         for policy in repo_policies(canon) {
+            let needs_fallback =
+                if matches!(target, Target::Codex | Target::Gemini | Target::Antigravity) {
+                    [Target::Codex, Target::Gemini, Target::Antigravity]
+                        .into_iter()
+                        .filter(|candidate| config.targets.contains(candidate))
+                        .any(|candidate| policy_fidelity(policy, candidate) != "native-hook")
+                } else {
+                    policy_fidelity(policy, target) != "native-hook"
+                };
             line(
                 &mut output,
                 &format!(
@@ -871,7 +1151,7 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
                     policy.meta.description
                 ),
             );
-            if policy_fidelity(policy, target) != "native-hook" {
+            if needs_fallback {
                 line(
                     &mut output,
                     &format!("  - Fallback: {}", policy.body.trim()),
@@ -1099,7 +1379,7 @@ fn render_pipeline(
     let harness = match surface {
         PipelineSurface::Claude => "Record `harness` as `claude` in the run ledger.",
         PipelineSurface::SharedAgentSkill => {
-            "Record the actual runtime, `codex` or `copilot`, as `harness` in the run ledger."
+            "Record the actual runtime (`codex`, `copilot`, `gemini`, or `antigravity`) as `harness` in the run ledger."
         }
         PipelineSurface::CopilotPrompt => "Record `harness` as `copilot` in the run ledger.",
         PipelineSurface::Cursor => "Record `harness` as `cursor` in the run ledger.",
@@ -1206,12 +1486,22 @@ pub fn enforcement(gate: &Gate, target: Target) -> &'static str {
     match (gate.kind, target) {
         (
             GateKind::StandingDenial,
-            Target::Claude | Target::Codex | Target::Copilot | Target::Cursor,
+            Target::Claude
+            | Target::Codex
+            | Target::Copilot
+            | Target::Cursor
+            | Target::Gemini
+            | Target::Antigravity,
         ) if gate.id == "never-push-default-branch" => "native-hook",
         (GateKind::StandingDenial, _) => "advisory",
         (
             GateKind::StageApproval,
-            Target::Claude | Target::Codex | Target::Copilot | Target::Cursor,
+            Target::Claude
+            | Target::Codex
+            | Target::Copilot
+            | Target::Cursor
+            | Target::Gemini
+            | Target::Antigravity,
         ) if gate.satisfied_by.is_some() => {
             // Pending verdicts are mechanically blocked. Routing a denial to
             // an aborted outcome is still a behavioral pipeline contract.
@@ -1219,16 +1509,21 @@ pub fn enforcement(gate: &Gate, target: Target) -> &'static str {
         }
         (
             GateKind::StageApproval,
-            Target::Claude | Target::Codex | Target::Copilot | Target::Cursor,
+            Target::Claude
+            | Target::Codex
+            | Target::Copilot
+            | Target::Cursor
+            | Target::Gemini
+            | Target::Antigravity,
         ) => "assisted",
     }
 }
 
 pub fn policy_fidelity(policy: &Policy, target: Target) -> &'static str {
     match (target, policy.meta.event) {
-        // Codex exposes turn `Stop`, not a session-end event. Mapping it would
-        // change the lifecycle contract, so Base keeps this policy assisted.
-        (Target::Codex, crate::canon::PolicyEvent::SessionEnd) => "assisted",
+        // Codex and Antigravity expose turn-level `Stop`, not a guaranteed
+        // session-end event. Mapping it would change the lifecycle contract.
+        (Target::Codex | Target::Antigravity, crate::canon::PolicyEvent::SessionEnd) => "assisted",
         (
             Target::Codex | Target::Cursor,
             crate::canon::PolicyEvent::PreToolUse | crate::canon::PolicyEvent::PostToolUse,
@@ -1249,7 +1544,7 @@ pub fn policy_fidelity(policy: &Policy, target: Target) -> &'static str {
 fn target_tool_matcher_supported(matcher: &str, target: Target) -> bool {
     if matcher.starts_with("mcp__") {
         return match target {
-            Target::Claude | Target::Codex => true,
+            Target::Claude | Target::Codex | Target::Gemini | Target::Antigravity => true,
             // Copilot sanitizes the current built-in GitHub MCP server to
             // `github-mcp-server-*`. Other server names need an explicit
             // adapter mapping before Base can claim full matcher fidelity.
@@ -1260,6 +1555,12 @@ fn target_tool_matcher_supported(matcher: &str, target: Target) -> bool {
     match target {
         Target::Codex => matches!(matcher, "Bash" | "apply_patch"),
         Target::Cursor => matches!(matcher, "Bash"),
+        Target::Gemini | Target::Antigravity => {
+            matches!(
+                matcher,
+                "Bash" | "Write" | "Edit" | "NotebookEdit" | "apply_patch"
+            )
+        }
         Target::Claude | Target::Copilot => matches!(
             matcher,
             "Bash"
@@ -1283,13 +1584,17 @@ pub fn agent_path(id: &str, target: Target) -> String {
         Target::Codex => format!(".codex/agents/{id}.toml"),
         Target::Copilot => format!(".github/agents/{id}.agent.md"),
         Target::Cursor => format!(".cursor/agents/{id}.md"),
+        Target::Gemini => format!(".gemini/agents/{id}.md"),
+        Target::Antigravity => "AGENTS.md (advisory)".to_owned(),
     }
 }
 
 pub fn skill_path(id: &str, target: Target) -> String {
     match target {
         Target::Claude => format!(".claude/skills/{id}/SKILL.md"),
-        Target::Codex | Target::Copilot => format!(".agents/skills/{id}/SKILL.md"),
+        Target::Codex | Target::Copilot | Target::Gemini | Target::Antigravity => {
+            format!(".agents/skills/{id}/SKILL.md")
+        }
         Target::Cursor => format!(".cursor/skills/{id}/SKILL.md"),
     }
 }
@@ -1354,6 +1659,67 @@ where
     format!("^(?:{alternatives})$")
 }
 
+fn target_tool_aliases(tool: &str, target: Target) -> Vec<String> {
+    match (target, tool) {
+        (Target::Codex, "Edit" | "Write" | "NotebookEdit") => vec!["apply_patch".to_owned()],
+        (Target::Claude | Target::Copilot, "apply_patch") => vec!["Edit".to_owned()],
+        (Target::Copilot, "NotebookEdit") => vec!["Edit".to_owned()],
+        (Target::Copilot, value) if value.starts_with("mcp__github__") => vec![format!(
+            "github-mcp-server-{}",
+            value.strip_prefix("mcp__github__").unwrap_or_default()
+        )],
+        (Target::Gemini, "Bash") => vec!["run_shell_command".to_owned()],
+        (Target::Gemini, "Read") => vec!["read_file".to_owned()],
+        (Target::Gemini, "Write") => vec!["write_file".to_owned()],
+        (Target::Gemini, "Edit" | "NotebookEdit" | "apply_patch") => vec!["replace".to_owned()],
+        (Target::Gemini, "Grep") => vec!["grep_search".to_owned()],
+        (Target::Gemini, "Glob") => vec!["glob".to_owned()],
+        (Target::Gemini, "WebFetch") => vec!["web_fetch".to_owned()],
+        (Target::Gemini, "WebSearch") => vec!["google_web_search".to_owned()],
+        (Target::Antigravity, "Bash") => vec!["run_command".to_owned()],
+        (Target::Antigravity, "Write") => vec![
+            "write_file".to_owned(),
+            "write_to_file".to_owned(),
+            "create_file".to_owned(),
+        ],
+        (Target::Antigravity, "Edit" | "NotebookEdit" | "apply_patch") => vec![
+            "edit_file".to_owned(),
+            "replace_file_content".to_owned(),
+            "multi_replace_file_content".to_owned(),
+        ],
+        (Target::Gemini, value) if value.starts_with("mcp__") => vec![format!(
+            "mcp_{}",
+            value
+                .strip_prefix("mcp__")
+                .unwrap_or_default()
+                .replace("__", "_")
+        )],
+        (Target::Antigravity, value) if value.starts_with("mcp__") => vec![
+            format!(
+                "mcp_{}",
+                value
+                    .strip_prefix("mcp__")
+                    .unwrap_or_default()
+                    .replace("__", "_")
+            ),
+            "call_mcp_tool".to_owned(),
+        ],
+        _ => vec![tool.to_owned()],
+    }
+}
+
+fn translated_tools(tools: &[String], target: Target) -> Vec<String> {
+    let mut mapped = Vec::new();
+    for tool in tools {
+        for alias in target_tool_aliases(tool, target) {
+            if !mapped.contains(&alias) {
+                mapped.push(alias);
+            }
+        }
+    }
+    mapped
+}
+
 fn target_glob_matcher<I, S>(globs: I, target: Target) -> String
 where
     I: IntoIterator<Item = S>,
@@ -1361,19 +1727,10 @@ where
 {
     let mut translated = Vec::<String>::new();
     for glob in globs {
-        let glob = glob.as_ref();
-        let mapped = match (target, glob) {
-            (Target::Codex, "Edit" | "Write" | "NotebookEdit") => "apply_patch".to_owned(),
-            (Target::Claude | Target::Copilot, "apply_patch") => "Edit".to_owned(),
-            (Target::Copilot, "NotebookEdit") => "Edit".to_owned(),
-            (Target::Copilot, value) if value.starts_with("mcp__github__") => format!(
-                "github-mcp-server-{}",
-                value.trim_start_matches("mcp__github__")
-            ),
-            _ => glob.to_owned(),
-        };
-        if !translated.contains(&mapped) {
-            translated.push(mapped);
+        for mapped in target_tool_aliases(glob.as_ref(), target) {
+            if !translated.contains(&mapped) {
+                translated.push(mapped);
+            }
         }
     }
     glob_matcher(&translated)
@@ -1572,6 +1929,96 @@ mod tests {
         assert_eq!(
             policy_fidelity(&edit_policy, Target::Cursor),
             "partial-hook"
+        );
+    }
+
+    #[test]
+    fn gemini_and_antigravity_fidelity_aliases_and_paths_are_honest() {
+        let config = Config::default();
+        let stage = config.gate("plan-approval").unwrap();
+        let denial = config.gate("never-push-default-branch").unwrap();
+        assert_eq!(enforcement(stage, Target::Gemini), "hybrid-hook");
+        assert_eq!(enforcement(denial, Target::Gemini), "native-hook");
+        assert_eq!(enforcement(stage, Target::Antigravity), "hybrid-hook");
+        assert_eq!(enforcement(denial, Target::Antigravity), "native-hook");
+
+        assert_eq!(
+            agent_path("reviewer", Target::Gemini),
+            ".gemini/agents/reviewer.md"
+        );
+        assert_eq!(
+            agent_path("reviewer", Target::Antigravity),
+            "AGENTS.md (advisory)"
+        );
+        assert_eq!(
+            skill_path("pickup", Target::Gemini),
+            ".agents/skills/pickup/SKILL.md"
+        );
+        assert_eq!(
+            skill_path("pickup", Target::Antigravity),
+            ".agents/skills/pickup/SKILL.md"
+        );
+
+        assert_eq!(
+            target_glob_matcher(["Bash"], Target::Gemini),
+            "^(?:run_shell_command)$"
+        );
+        assert_eq!(
+            target_glob_matcher(
+                ["Edit", "NotebookEdit", "apply_patch", "Write"],
+                Target::Gemini
+            ),
+            "^(?:replace|write_file)$"
+        );
+        assert_eq!(
+            target_glob_matcher(["Bash"], Target::Antigravity),
+            "^(?:run_command)$"
+        );
+        assert_eq!(
+            target_glob_matcher(
+                ["Edit", "NotebookEdit", "apply_patch", "Write"],
+                Target::Antigravity
+            ),
+            "^(?:edit_file|replace_file_content|multi_replace_file_content|write_file|write_to_file|create_file)$"
+        );
+        assert_eq!(
+            target_glob_matcher(["mcp__github__*"], Target::Gemini),
+            "^(?:mcp_github_.*)$"
+        );
+        assert_eq!(
+            target_glob_matcher(["mcp__github__*"], Target::Antigravity),
+            "^(?:mcp_github_.*|call_mcp_tool)$"
+        );
+        assert_eq!(
+            target_glob_matcher(["mcp__mcp__foo"], Target::Gemini),
+            "^(?:mcp_mcp_foo)$"
+        );
+
+        let session_end_policy = Policy {
+            meta: crate::canon::PolicyMeta {
+                id: "wrap-up".to_owned(),
+                description: "Session end summary".to_owned(),
+                event: crate::canon::PolicyEvent::SessionEnd,
+                mode: PolicyMode::Context,
+                command: vec!["echo".to_owned(), "done".to_owned()],
+                match_tools: Vec::new(),
+                timeout_seconds: 10,
+                fail_closed: false,
+            },
+            body: String::new(),
+            source: Source {
+                layer: crate::canon::Layer::Project,
+                pack: None,
+                path: std::path::PathBuf::from("policies/wrap-up.md"),
+            },
+        };
+        assert_eq!(
+            policy_fidelity(&session_end_policy, Target::Gemini),
+            "native-hook"
+        );
+        assert_eq!(
+            policy_fidelity(&session_end_policy, Target::Antigravity),
+            "assisted"
         );
     }
 }

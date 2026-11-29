@@ -3,21 +3,24 @@
 Surface selection was verified against official product documentation on 2026-11-28. Harness
 surfaces are volatile; re-verify this mapping before changing an adapter contract.
 
-| Canon kind | Claude Code | Codex | GitHub Copilot | Cursor |
-|---|---|---|---|---|
-| rules | `CLAUDE.md` | `AGENTS.md` | `.github/copilot-instructions.md` | `.cursor/rules/base.mdc` |
-| agents | `.claude/agents/<id>.md` | `.codex/agents/<id>.toml` | `.github/agents/<id>.agent.md` | `.cursor/agents/<id>.md` |
-| skills | `.claude/skills/<id>/` | `.agents/skills/<id>/` | `.agents/skills/<id>/` | `.cursor/skills/<id>/` |
-| pipelines | `.claude/skills/<id>/SKILL.md` | `.agents/skills/<id>/SKILL.md` | Agent Skill for CLI/cloud plus `.github/prompts/<id>.prompt.md` for VS Code | `.cursor/skills/<id>/SKILL.md` |
-| policies | `.claude/settings.json` | `.codex/hooks.json` | `.github/hooks/base.json` | `.cursor/hooks.json` |
-| default-branch guard | permission deny + `PreToolUse` | `PreToolUse` + project rules as defense in depth | `PreToolUse` repository hook | `beforeShellExecution` repository hook |
-| artifact stage gate | `PreToolUse` repository hook | trusted `PreToolUse` repository hook | `PreToolUse` repository hook | `beforeShellExecution` repository hook |
-| verifiers | `base verify` instruction | `base verify` instruction | `base verify` instruction | `base verify` instruction |
-| knowledge/state | instruction pointers + session context | instruction pointers + trusted session context | instruction pointers + session context | instruction pointers + session context |
+| Canon kind | Claude Code | Codex | GitHub Copilot | Cursor | Gemini CLI | Antigravity |
+|---|---|---|---|---|---|---|
+| rules | `CLAUDE.md` | `AGENTS.md` | `.github/copilot-instructions.md` | `.cursor/rules/base.mdc` | `AGENTS.md` (via `.gemini/settings.json`) | `AGENTS.md` (shared) |
+| agents | `.claude/agents/<id>.md` | `.codex/agents/<id>.toml` | `.github/agents/<id>.agent.md` | `.cursor/agents/<id>.md` | `.gemini/agents/<id>.md` | `AGENTS.md` (`advisory`) |
+| skills | `.claude/skills/<id>/` | `.agents/skills/<id>/` | `.agents/skills/<id>/` | `.cursor/skills/<id>/` | `.agents/skills/<id>/` | `.agents/skills/<id>/` |
+| pipelines | `.claude/skills/<id>/SKILL.md` | `.agents/skills/<id>/SKILL.md` | Agent Skill for CLI/cloud plus `.github/prompts/<id>.prompt.md` for VS Code | `.cursor/skills/<id>/SKILL.md` | `.agents/skills/<id>/SKILL.md` | `.agents/skills/<id>/SKILL.md` |
+| policies | `.claude/settings.json` | `.codex/hooks.json` | `.github/hooks/base.json` | `.cursor/hooks.json` | `.gemini/settings.json` | `.agents/hooks.json` |
+| default-branch guard | permission deny + `PreToolUse` | `PreToolUse` + project rules as defense in depth | `PreToolUse` repository hook | `beforeShellExecution` repository hook | `BeforeTool` repository hook | `PreToolUse` workspace hook |
+| artifact stage gate | `PreToolUse` repository hook | trusted `PreToolUse` repository hook | `PreToolUse` repository hook | `beforeShellExecution` repository hook | `BeforeTool` repository hook | `PreToolUse` workspace hook |
+| verifiers | `base verify` instruction | `base verify` instruction | `base verify` instruction | `base verify` instruction | `base verify` instruction | `base verify` instruction |
+| knowledge/state | instruction pointers + session context | instruction pointers + trusted session context | instruction pointers + session context | instruction pointers + session context | instruction pointers + session context | instruction pointers + session context |
 
-Codex and Copilot share `.agents/skills/`; Base owns every shared generated path once. A shared
-pipeline records the actual runtime (`codex` or `copilot`) instead of baking one target into the
-other. Pipeline and standalone skill IDs therefore cannot collide.
+Codex, GitHub Copilot, Gemini CLI, and Antigravity share `.agents/skills/`, and Codex, Gemini CLI,
+and Antigravity share `AGENTS.md`. Base owns every shared generated path once.
+`.gemini/settings.json` sets `"context": { "fileName": ["AGENTS.md", "GEMINI.md"] }` so shared
+workspaces do not emit duplicate `GEMINI.md` files alongside `AGENTS.md`. A shared pipeline records
+the actual runtime (`codex`, `copilot`, `gemini`, or `antigravity`) instead of baking one target into
+another. Pipeline and standalone skill IDs therefore cannot collide.
 
 ## Fidelity vocabulary
 
@@ -70,13 +73,36 @@ These are adapter-fidelity terms, not security certifications.
   `beforeShellExecution` and `afterShellExecution` intercept shell execution rather than arbitrary
   file/MCP tools, `match-tools` policies are `native-hook` only when limited to `Bash`; empty or
   non-shell matchers are reported as `partial-hook` and retain their prose fallback.
+- **Gemini CLI:** shared `AGENTS.md` (loaded via `context.fileName: ["AGENTS.md", "GEMINI.md"]` in
+  `.gemini/settings.json`), `.gemini/agents/<id>.md` subagents (YAML `tools` translated to Gemini tool
+  names: `run_shell_command`, `read_file`, `write_file`, `replace`, `grep_search`, `glob`,
+  `web_fetch`, `google_web_search`, and single-underscore `mcp_<server>_<tool>`), shared
+  `.agents/skills/<id>/SKILL.md` skills/pipelines, and `.gemini/settings.json` hooks (`SessionStart`,
+  `BeforeTool`, `AfterTool`, `SessionEnd` with millisecond timeouts) are native. Pre/post-tool policy
+  matchers are `native-hook` for `Bash`, `Edit`, `Write`, `NotebookEdit`, `apply_patch`, and
+  `mcp__*` (translated to `mcp_*`); other tool matchers report `partial-hook` with prose fallback. A
+  compatible `base` executable must be on `PATH`.
+- **Antigravity:** direct workspace files avoid global plugin-name collisions: shared `AGENTS.md`,
+  shared `.agents/skills/<id>/SKILL.md`, and `.agents/hooks.json` (`"base"` named-hook entry with
+  camelCase JSON payloads: flat `SessionStart` injecting `systemMessage`, grouped `PreToolUse` /
+  `PostToolUse` matching `run_command`, `write_file`, `write_to_file`, `create_file`, `edit_file`,
+  `replace_file_content`, `multi_replace_file_content`, `call_mcp_tool`, and single-underscore
+  `mcp_<server>_<tool>`). `PreToolUse` emits explicit `{"decision": "allow"}` or
+  `{"decision": "deny", "reason": ...}` and `PostToolUse` observe policies emit `{}`. Canonical
+  `session-end` remains `assisted` because Antigravity `Stop` fires per executor turn rather than
+  guaranteed session end, and agent definitions remain `advisory` in `AGENTS.md` because standalone
+  Antigravity workspace `agents/` directories outside plugins are not yet documented.
 
 Base compiles canonical `match-tools` full-name globs to explicitly anchored regular expressions.
 It never passes raw host regex through, avoiding Claude's unanchored-regex behavior diverging from
 Codex or Copilot matching. Mutation capabilities are translated to each host's aliases: canonical
 `Edit`/`Write`/`NotebookEdit` become Codex `apply_patch`, while canonical `apply_patch` becomes
-Claude/Copilot `Edit`; duplicates collapse deterministically. Copilot MCP server names are not a
-portable mechanical transform; only the current built-in GitHub mapping is first-class in v0.2.
+Claude/Copilot `Edit`, Gemini `replace`, and Antigravity `edit_file`, `replace_file_content`, and
+`multi_replace_file_content`; duplicates collapse deterministically. Gemini CLI translates
+canonical `mcp__<server>__<tool>` globs to single-underscore `mcp_<server>_<tool>`, and
+Antigravity adds `call_mcp_tool` alongside `mcp_<server>_<tool>` so wrapped MCP calls are
+inspected at runtime. Copilot MCP server names are not a portable mechanical transform; only the
+current built-in GitHub mapping is first-class.
 
 It is never reported as equivalent to `native-hook`.
 
@@ -113,3 +139,5 @@ them.
 - [VS Code prompt files](https://code.visualstudio.com/docs/agent-customization/prompt-files)
 - [Cursor rules](https://docs.cursor.com/context/rules)
 - [Cursor subagents, skills, and hooks](https://docs.cursor.com/agent/hooks)
+- [Gemini CLI settings, context, agents, skills, and hooks](https://geminicli.com/docs/get-started/configuration/)
+- [Antigravity customizations guide](https://antigravity.google/docs/features.md)

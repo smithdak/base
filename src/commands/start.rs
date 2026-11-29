@@ -179,7 +179,7 @@ pub fn run(start: &Path, args: StartArgs, json: bool) -> Result<()> {
         _ => {}
     }
     next.push(
-        "invoke the delivery pipeline from your harness: /delivery <task> (Claude Code, Cursor) or mention $delivery <task> (Codex, Copilot)"
+        "invoke the delivery pipeline from your harness: /delivery <task> (Claude Code, Cursor, Antigravity) or mention $delivery <task> / agent skill (Codex, Copilot, Gemini CLI)"
             .to_owned(),
     );
     next.push("commit .base/ and the generated surfaces together".to_owned());
@@ -257,7 +257,12 @@ fn detect_foreign_surfaces(root: &Path, targets: &[Target]) -> Result<Vec<String
     };
     Ok(sync::NATIVE_OVERLAYS
         .iter()
-        .filter(|(relative, target, _)| targets.contains(target) && !owned.contains(*relative))
+        .filter(|(relative, overlay_targets, _)| {
+            overlay_targets
+                .iter()
+                .any(|target| targets.contains(target))
+                && !owned.contains(*relative)
+        })
         .map(|(relative, _, _)| relative.to_string())
         .filter(|relative| {
             root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR))

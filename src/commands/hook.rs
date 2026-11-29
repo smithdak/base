@@ -79,6 +79,8 @@ fn pre_tool(target: Target, default_branch: &str) -> Result<()> {
         });
     if let Some(reason) = denial {
         emit_denial(target, &reason);
+    } else {
+        emit_allow(target);
     }
     Ok(())
 }
@@ -135,10 +137,22 @@ fn run_policy(id: &str, target: Target) -> Result<()> {
     match policy.meta.mode {
         PolicyMode::Context => {
             if !stdout.is_empty() {
-                emit_context(target, policy.meta.event.claude_name(), &stdout);
+                emit_context(target, policy, &stdout);
+            } else if target == Target::Antigravity
+                && policy.meta.event == crate::canon::PolicyEvent::PostToolUse
+            {
+                println!("{{}}");
             }
         }
-        PolicyMode::Observe => {}
+        PolicyMode::Observe => {
+            if target == Target::Antigravity {
+                match policy.meta.event {
+                    crate::canon::PolicyEvent::PreToolUse => emit_allow(target),
+                    crate::canon::PolicyEvent::PostToolUse => println!("{{}}"),
+                    _ => {}
+                }
+            }
+        }
         PolicyMode::Guard => {
             let decision: Value = match serde_json::from_str(&stdout) {
                 Ok(decision) => decision,
@@ -153,7 +167,7 @@ fn run_policy(id: &str, target: Target) -> Result<()> {
             match decision.get("decision").and_then(Value::as_str) {
                 // Absence of an explicit decision is safer than granting around
                 // another runtime permission or policy layer.
-                Some("allow") => {}
+                Some("allow") => emit_allow(target),
                 Some("deny") => {
                     let reason = decision
                         .get("reason")
@@ -183,6 +197,13 @@ fn policy_failure(policy: &Policy, target: Target, reason: String) -> Result<()>
         emit_denial(target, &reason);
     } else {
         eprintln!("base hook warning: {reason}");
+        if target == Target::Antigravity {
+            match policy.meta.event {
+                crate::canon::PolicyEvent::PreToolUse => emit_allow(target),
+                crate::canon::PolicyEvent::PostToolUse => println!("{{}}"),
+                _ => {}
+            }
+        }
     }
     Ok(())
 }
@@ -329,6 +350,12 @@ fn event_cwd(event: &Value) -> Option<PathBuf> {
         .get("cwd")
         .and_then(Value::as_str)
         .filter(|cwd| !cwd.trim().is_empty())
+        .or_else(|| {
+            event
+                .pointer("/workspacePaths/0")
+                .and_then(Value::as_str)
+                .filter(|cwd| !cwd.trim().is_empty())
+        })
         .map(PathBuf::from)
 }
 
@@ -355,13 +382,36 @@ fn emit_denial(target: Target, reason: &str) {
             "user_message": reason,
             "agent_message": reason
         }),
+        Target::Gemini | Target::Antigravity => json!({
+            "decision": "deny",
+            "reason": reason
+        }),
     };
     println!("{output}");
 }
 
-fn emit_context(target: Target, event: &str, context: &str) {
+fn emit_allow(target: Target) {
+    if matches!(target, Target::Gemini | Target::Antigravity) {
+        println!("{}", json!({ "decision": "allow" }));
+    }
+}
+
+fn policy_hook_event_name(policy: &Policy, target: Target) -> &'static str {
+    match target {
+        Target::Gemini => match policy.meta.event {
+            crate::canon::PolicyEvent::SessionStart => "SessionStart",
+            crate::canon::PolicyEvent::PreToolUse => "BeforeTool",
+            crate::canon::PolicyEvent::PostToolUse => "AfterTool",
+            crate::canon::PolicyEvent::SessionEnd => "SessionEnd",
+        },
+        _ => policy.meta.event.claude_name(),
+    }
+}
+
+fn emit_context(target: Target, policy: &Policy, context: &str) {
+    let event = policy_hook_event_name(policy, target);
     let output = match target {
-        Target::Claude | Target::Codex => json!({
+        Target::Claude | Target::Codex | Target::Gemini => json!({
             "hookSpecificOutput": {
                 "hookEventName": event,
                 "additionalContext": context
@@ -369,6 +419,13 @@ fn emit_context(target: Target, event: &str, context: &str) {
         }),
         Target::Copilot => json!({ "additionalContext": context }),
         Target::Cursor => json!({ "additional_context": context }),
+        Target::Antigravity => json!({
+            "injectSteps": [{
+                "systemMessage": {
+                    "systemMessage": context
+                }
+            }]
+        }),
     };
     println!("{output}");
 }
@@ -450,6 +507,46 @@ fn run_and_gate(runs: &Path, request: &Path, gate_id: &str) -> String {
     format!("{slug} {gate_id}")
 }
 
+fn extract_tool_call(event: &Value) -> (String, &Value) {
+    if let Some(name) = event.pointer("/toolCall/name").and_then(Value::as_str) {
+        let args = event.pointer("/toolCall/args").unwrap_or(&Value::Null);
+        if name.eq_ignore_ascii_case("call_mcp_tool") {
+            let server = args
+                .get("ServerName")
+                .or_else(|| args.get("serverName"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let tool = args
+                .get("ToolName")
+                .or_else(|| args.get("toolName"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let inner = args
+                .get("Arguments")
+                .or_else(|| args.get("arguments"))
+                .unwrap_or(args);
+            return (format!("mcp_{server}_{tool}"), inner);
+        }
+        return (name.to_owned(), args);
+    }
+    if let Some(name) = event.get("tool_name").and_then(Value::as_str) {
+        let input = event.get("tool_input").unwrap_or(&Value::Null);
+        return (name.to_owned(), input);
+    }
+    (String::new(), event)
+}
+
+fn extract_command<'a>(input: &'a Value, event: &'a Value) -> &'a str {
+    input
+        .get("command")
+        .or_else(|| input.get("CommandLine"))
+        .or_else(|| input.get("commandLine"))
+        .or_else(|| input.get("cmd"))
+        .or_else(|| event.get("command"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
 fn approval_artifact_write_reason(event: &Value, project_root: &Path) -> Option<String> {
     let config = Config::load(project_root).ok()?;
     let approvals: Vec<String> = config
@@ -461,12 +558,8 @@ fn approval_artifact_write_reason(event: &Value, project_root: &Path) -> Option<
     if approvals.is_empty() {
         return None;
     }
-    let tool = event
-        .get("tool_name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let input = event.get("tool_input").unwrap_or(&Value::Null);
+    let (raw_tool, input) = extract_tool_call(event);
+    let tool = raw_tool.to_ascii_lowercase();
     let patch_targeted = input
         .as_str()
         .or_else(|| input.get("patch").and_then(Value::as_str))
@@ -476,20 +569,26 @@ fn approval_artifact_write_reason(event: &Value, project_root: &Path) -> Option<
         patch_targeted
     } else if matches!(
         tool.as_str(),
-        "write" | "edit" | "notebookedit" | "notebook_edit"
+        "write"
+            | "edit"
+            | "notebookedit"
+            | "notebook_edit"
+            | "write_file"
+            | "replace"
+            | "edit_file"
+            | "write_to_file"
+            | "create_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
     ) || github_branch_write_tool(&tool)
     {
         patch_targeted || path_fields_target_approval(input, None, &approvals)
-    } else if tool == "bash" || tool == "shell" || tool == "shell_command" {
-        input
-            .get("command")
-            .and_then(Value::as_str)
-            .is_some_and(|command| shell_mutates_approval(command, &approvals))
-    } else if tool.is_empty() {
-        event
-            .get("command")
-            .and_then(Value::as_str)
-            .is_some_and(|command| shell_mutates_approval(command, &approvals))
+    } else if matches!(
+        tool.as_str(),
+        "bash" | "shell" | "shell_command" | "run_shell_command" | "run_command"
+    ) || tool.is_empty()
+    {
+        shell_mutates_approval(extract_command(input, event), &approvals)
     } else {
         false
     };
@@ -517,9 +616,7 @@ fn path_fields_target_approval(value: &Value, field: Option<&str>, approvals: &[
             .iter()
             .any(|value| path_fields_target_approval(value, field, approvals)),
         Value::String(path)
-            if field.is_some_and(|field| {
-                field.contains("path") || field == "file" || field == "filename"
-            }) =>
+            if field.is_some_and(|field| field.contains("path") || field.contains("file")) =>
         {
             path_targets_approval(path, approvals)
         }
@@ -571,14 +668,9 @@ fn denial_reason(
     default_branch: &str,
     current_branch: Option<&str>,
 ) -> Option<String> {
-    let tool_name = event
-        .pointer("/tool_name")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if github_branch_write_tool(tool_name) {
-        let branch = event
-            .pointer("/tool_input/branch")
-            .and_then(Value::as_str)?;
+    let (tool_name, input) = extract_tool_call(event);
+    if github_branch_write_tool(&tool_name) {
+        let branch = input.get("branch").and_then(Value::as_str)?;
         let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
         if branch == default_branch {
             return Some(format!(
@@ -587,11 +679,7 @@ fn denial_reason(
         }
         return None;
     }
-    let command = event
-        .pointer("/tool_input/command")
-        .or_else(|| event.get("command"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let command = extract_command(input, event);
     if invokes_base_approve(command) {
         return Some(
             "base stage gate: `base approve` must be run by the human decider from a terminal outside the agent session"
@@ -608,7 +696,10 @@ fn denial_reason(
 
 fn github_branch_write_tool(tool_name: &str) -> bool {
     let tool_name = tool_name.to_ascii_lowercase();
-    if !tool_name.starts_with("mcp__github__") && !tool_name.starts_with("github-mcp-server-") {
+    if !tool_name.starts_with("mcp__github__")
+        && !tool_name.starts_with("github-mcp-server-")
+        && !tool_name.starts_with("mcp_github_")
+    {
         return false;
     }
     [
@@ -1001,5 +1092,111 @@ mod tests {
             "main",
             None
         ));
+    }
+
+    #[test]
+    fn gemini_and_antigravity_payloads_enforce_default_branch_and_artifact_guards() {
+        let project = tempfile::TempDir::new().unwrap();
+        fs::create_dir_all(project.path().join(".base")).unwrap();
+        Config::default().save(project.path()).unwrap();
+
+        let verdict = project
+            .path()
+            .join(".base/runs/demo/approvals/plan-approval.md")
+            .display()
+            .to_string();
+
+        // Gemini CLI tool_name / tool_input shapes
+        let gem_push = json!({
+            "tool_name": "run_shell_command",
+            "tool_input": {"command": "git push origin main"}
+        });
+        assert!(denial_reason(&gem_push, "main", None).is_some());
+
+        let gem_mcp = json!({
+            "tool_name": "mcp_github_push_files",
+            "tool_input": {"branch": "main"}
+        });
+        assert!(denial_reason(&gem_mcp, "main", None).is_some());
+
+        let gem_write = json!({
+            "tool_name": "write_file",
+            "tool_input": {"file_path": verdict, "content": "- verdict: approved"}
+        });
+        assert!(approval_artifact_write_reason(&gem_write, project.path()).is_some());
+
+        // Antigravity camelCase toolCall.name / toolCall.args shapes + workspacePaths fallback
+        let agy_event = json!({
+            "workspacePaths": [project.path().display().to_string()],
+            "toolCall": {
+                "name": "run_command",
+                "args": {"CommandLine": "git push origin HEAD:main"}
+            }
+        });
+        assert_eq!(event_cwd(&agy_event), Some(project.path().to_path_buf()));
+        assert!(denial_reason(&agy_event, "main", None).is_some());
+
+        let agy_edit = json!({
+            "toolCall": {
+                "name": "edit_file",
+                "args": {"TargetFile": ".base/runs/demo/approvals/plan-approval.md"}
+            }
+        });
+        assert!(approval_artifact_write_reason(&agy_edit, project.path()).is_some());
+
+        let agy_mcp = json!({
+            "toolCall": {
+                "name": "mcp_github_create_or_update_file",
+                "args": {"branch": "refs/heads/main"}
+            }
+        });
+        assert!(denial_reason(&agy_mcp, "main", None).is_some());
+
+        // Antigravity lowerCamelCase commandLine, create_file, and wrapped call_mcp_tool payloads
+        let agy_lower_cmd = json!({
+            "toolCall": {
+                "name": "run_command",
+                "args": {"commandLine": "git push origin main"}
+            }
+        });
+        assert!(denial_reason(&agy_lower_cmd, "main", None).is_some());
+
+        let agy_create_file = json!({
+            "toolCall": {
+                "name": "create_file",
+                "args": {"TargetFile": ".base/runs/demo/approvals/plan-approval.md"}
+            }
+        });
+        assert!(approval_artifact_write_reason(&agy_create_file, project.path()).is_some());
+
+        let agy_wrapped_mcp = json!({
+            "toolCall": {
+                "name": "call_mcp_tool",
+                "args": {
+                    "ServerName": "github",
+                    "ToolName": "push_files",
+                    "Arguments": {"branch": "main"}
+                }
+            }
+        });
+        assert!(denial_reason(&agy_wrapped_mcp, "main", None).is_some());
+
+        let agy_wrapped_mcp_artifact = json!({
+            "toolCall": {
+                "name": "call_mcp_tool",
+                "args": {
+                    "ServerName": "github",
+                    "ToolName": "create_or_update_file",
+                    "Arguments": {
+                        "branch": "feat/topic",
+                        "path": ".base/runs/demo/approvals/plan-approval.md"
+                    }
+                }
+            }
+        });
+        assert!(denial_reason(&agy_wrapped_mcp_artifact, "main", None).is_none());
+        assert!(
+            approval_artifact_write_reason(&agy_wrapped_mcp_artifact, project.path()).is_some()
+        );
     }
 }

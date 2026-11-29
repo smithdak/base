@@ -1,10 +1,10 @@
 # Base operating-model core — architecture spec
 
 **One sentence:** define a repository operating model once—rules, agents, skills, pipelines,
-policies, verifiers, knowledge, and state—and compile it to Claude Code, Codex, GitHub Copilot, and
-Cursor without making Base an agent orchestrator.
+policies, verifiers, knowledge, and state—and compile it to Claude Code, Codex, GitHub Copilot,
+Cursor, Gemini CLI, and Antigravity without making Base an agent orchestrator.
 
-Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.4
+Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.5
 contract.
 
 ## 1. Principles
@@ -14,7 +14,7 @@ contract.
 2. **One canon, native adapters.** Target output is compiled, never independently authored. Native
    target asymmetries are reported rather than hidden behind a least-common-denominator claim.
 3. **Base owns lifecycle, not inference.** The CLI composes, validates, renders, gates, verifies,
-   and records. Claude Code, Codex, Copilot, or Cursor owns the model loop.
+   and records. The host agent harness owns the model loop.
 4. **Evidence has types.** `fail` and `inconclusive` are distinct non-passing outcomes. A local pass
    cannot prove unavailable infrastructure or an external release gate.
 5. **Reusable core, explicit project edge.** Versioned packs hold shared operating models;
@@ -28,9 +28,10 @@ personal seed library  ->  ordered vendored packs  -> project overlay (wins)
                                      |
                                      | base check / base sync
                                      v
-              Claude Code       Codex            Copilot               Cursor
-              CLAUDE.md         AGENTS.md        .github/*             .cursor/rules/base.mdc
-              .claude/*         .codex/*         .agents/skills/*      .cursor/{agents,skills,hooks.json}
+  Claude        Codex         Copilot       Cursor              Gemini CLI        Antigravity
+  CLAUDE.md     AGENTS.md     .github/*     .cursor/rules/*     .gemini/agents/*  AGENTS.md
+  .claude/*     .codex/*      .agents/*     .cursor/{agents,    .gemini/settings  .agents/hooks.json
+                                            skills,hooks.json}  .agents/skills/*  .agents/skills/*
                                      |
                                      v
               .base/{state,work,runs,evidence,history,knowledge}
@@ -70,9 +71,9 @@ paths must be normal repository-relative components; symlink/reparse-point trave
 An allowlisted `.base/native/` mirror composes existing target-specific instruction and JSON
 configuration into `CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`,
 `.cursor/rules/base.mdc`, `.claude/settings.json`, `.codex/hooks.json`, `.github/hooks/base.json`,
-and `.cursor/hooks.json`. Markdown is appended; JSON is recursively merged with native arrays
-before Base arrays and Base winning scalar/type conflicts. The committed overlay is input; the
-target file remains manifest-owned output.
+`.cursor/hooks.json`, `.gemini/settings.json`, and `.agents/hooks.json`. Markdown is appended; JSON
+is recursively merged with native arrays (deduplicated) before Base arrays and Base winning scalar/type
+conflicts. The committed overlay is input; the target file remains manifest-owned output.
 
 Non-hook CLI commands take a shared or exclusive advisory file lock at `.base/.lock`; config,
 pack, generated-surface, work, approval, and state mutations are exclusive. Reads/verifiers are
@@ -80,13 +81,15 @@ shared. Acquisition is bounded at 30 seconds, and `.base/.gitignore` excludes th
 Global bundled-pack refresh uses `$BASE_HOME/.lock`; adoption holds the project lock and a shared
 global-library lock. This prevents same-working-copy Base processes from losing config updates.
 
-Claude Code, Codex, Copilot, and Cursor receive native custom agents. Claude gets project skills
-under `.claude/skills`, Cursor gets project skills under `.cursor/skills`, and Codex and Copilot
-share open Agent Skills under `.agents/skills`. All four receive native lifecycle hooks for
-equivalent events. Codex `session-end` remains assisted, Codex project hooks require explicit
-trust, and Cursor tool hooks cover shell execution (`beforeShellExecution`/`afterShellExecution`).
-Copilot pipelines have separate CLI/cloud Agent Skill and VS Code prompt-file profiles. The current
-matrix and verified-as-of references are in `ADAPTERS.md`.
+Claude Code, Codex, Copilot, Cursor, and Gemini CLI receive native custom agents, while Antigravity
+receives advisory agent contracts in shared `AGENTS.md` to avoid global workspace plugin-name
+collisions. Claude gets project skills under `.claude/skills`, Cursor gets project skills under
+`.cursor/skills`, and Codex, Copilot, Gemini CLI, and Antigravity share open Agent Skills under
+`.agents/skills`. All six targets receive native lifecycle hooks for equivalent events. Codex and
+Antigravity `session-end` remain assisted, Codex project hooks require explicit trust, and Cursor
+tool hooks cover shell execution (`beforeShellExecution`/`afterShellExecution`). Copilot pipelines
+have separate CLI/cloud Agent Skill and VS Code prompt-file profiles. The current matrix and
+verified-as-of references are in `ADAPTERS.md`.
 
 ## 5. State and evidence
 
@@ -155,13 +158,13 @@ managed pack bytes, or manifest-listed generated output.
 `tests/spec.rs` tethers the visible verb set, documented flags, nested verb alternations, global
 `--json` promise, and prose count to the clap definition.
 
-## 8. v0.4 definition of done
+## 8. v0.5 definition of done
 
 1. Versioned packs (local, global library, and pinned remote Git repos via `base adopt --from --ref`)
    compose with deterministic precedence, SHA-256 verification, and safe upgrades.
 2. Rules, agents, skills plus resources, pipelines, policies, verifiers, and knowledge compile across
-   all four active targets (`claude`, `codex`, `copilot`, `cursor`) with honest fidelity, scope, and
-   prerequisite reporting.
+   all six active targets (`claude`, `codex`, `copilot`, `cursor`, `gemini`, `antigravity`) with honest
+   fidelity, scope, and prerequisite reporting.
 3. Current work, folder-backed verdicts, immutable approval artifacts, retained verifier evidence, and
    `base log --export` compliance audit packets provide verifiable cross-session delivery proof.
 4. `base ingest` audits single repositories and multi-repo `--fleet` trees zero-setup into HTML,

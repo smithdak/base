@@ -112,7 +112,11 @@ pub fn run(project_root: &Path, json: bool) -> Result<()> {
                 kind: "agent",
                 id: agent.meta.id.clone(),
                 target: target.to_string(),
-                fidelity: "native",
+                fidelity: if *target == Target::Antigravity {
+                    "advisory"
+                } else {
+                    "native"
+                },
                 profile: agent_profile(*target),
                 scope: agent_scope(*target),
                 output: agent_path(&agent.meta.id, *target),
@@ -190,6 +194,24 @@ pub fn run(project_root: &Path, json: bool) -> Result<()> {
                     scope: "cursor",
                     output: format!(".cursor/skills/{}/SKILL.md", pipeline.meta.id),
                 }),
+                Target::Gemini => surfaces.push(SurfaceRow {
+                    kind: "pipeline",
+                    id: pipeline.meta.id.clone(),
+                    target: target.to_string(),
+                    fidelity: "native",
+                    profile: "agent-skill",
+                    scope: "gemini-cli",
+                    output: format!(".agents/skills/{}/SKILL.md", pipeline.meta.id),
+                }),
+                Target::Antigravity => surfaces.push(SurfaceRow {
+                    kind: "pipeline",
+                    id: pipeline.meta.id.clone(),
+                    target: target.to_string(),
+                    fidelity: "native",
+                    profile: "agent-skill",
+                    scope: "antigravity",
+                    output: format!(".agents/skills/{}/SKILL.md", pipeline.meta.id),
+                }),
             }
         }
     }
@@ -214,6 +236,12 @@ pub fn run(project_root: &Path, json: bool) -> Result<()> {
                     Target::Cursor => {
                         "Cursor hooks cover shell execution via beforeShellExecution/afterShellExecution; non-shell tool matchers retain prose fallback"
                     }
+                    Target::Gemini => {
+                        "one or more match-tools entries are outside Base's verified Gemini CLI tool alias set"
+                    }
+                    Target::Antigravity => {
+                        "one or more match-tools entries are outside Base's verified Antigravity tool alias set"
+                    }
                 };
                 warnings.push(format!(
                     "policy `{}` has partial {} tool-event coverage: {reason}",
@@ -234,6 +262,11 @@ pub fn run(project_root: &Path, json: bool) -> Result<()> {
                     Target::Codex => "AGENTS.md (assisted contract)".to_owned(),
                     Target::Copilot => ".github/hooks/base.json".to_owned(),
                     Target::Cursor => ".cursor/hooks.json".to_owned(),
+                    Target::Gemini => ".gemini/settings.json".to_owned(),
+                    Target::Antigravity if fidelity != "assisted" => {
+                        ".agents/hooks.json".to_owned()
+                    }
+                    Target::Antigravity => "AGENTS.md (assisted contract)".to_owned(),
                 },
             });
         }
@@ -439,6 +472,16 @@ fn hook_profile(target: Target) -> (&'static str, &'static str, &'static str) {
             "cursor",
             "compatible Base on PATH and Cursor project hooks enabled; shell execution is hook-gated",
         ),
+        Target::Gemini => (
+            "gemini-project-hook",
+            "gemini-cli",
+            "compatible Base on PATH and Gemini CLI project hooks enabled",
+        ),
+        Target::Antigravity => (
+            "antigravity-project-hook",
+            "antigravity",
+            "compatible Base on PATH and Antigravity workspace hooks enabled",
+        ),
     }
 }
 
@@ -448,6 +491,8 @@ fn agent_profile(target: Target) -> &'static str {
         Target::Codex => "codex-subagent",
         Target::Copilot => "copilot-custom-agent",
         Target::Cursor => "cursor-subagent",
+        Target::Gemini => "gemini-subagent",
+        Target::Antigravity => "advisory-instructions",
     }
 }
 
@@ -457,13 +502,15 @@ fn agent_scope(target: Target) -> &'static str {
         Target::Codex => "codex",
         Target::Copilot => "copilot-ide-cli-cloud",
         Target::Cursor => "cursor",
+        Target::Gemini => "gemini-cli",
+        Target::Antigravity => "antigravity",
     }
 }
 
 fn skill_profile(target: Target) -> &'static str {
     match target {
         Target::Claude => "claude-skill",
-        Target::Codex | Target::Copilot => "agent-skill",
+        Target::Codex | Target::Copilot | Target::Gemini | Target::Antigravity => "agent-skill",
         Target::Cursor => "cursor-skill",
     }
 }
@@ -474,6 +521,8 @@ fn skill_scope(target: Target) -> &'static str {
         Target::Codex => "codex",
         Target::Copilot => "copilot-cli-cloud",
         Target::Cursor => "cursor",
+        Target::Gemini => "gemini-cli",
+        Target::Antigravity => "antigravity",
     }
 }
 
@@ -599,6 +648,16 @@ fn print_notes(config: &crate::config::Config) {
     if config.targets.contains(&Target::Cursor) {
         println!(
             "cursor: always-applied .cursor/rules/base.mdc, subagents, skills, and project hooks (sessionStart, beforeShellExecution, afterShellExecution, sessionEnd); non-shell tool gates retain prose fallback"
+        );
+    }
+    if config.targets.contains(&Target::Gemini) {
+        println!(
+            "gemini: shared AGENTS.md (via .gemini/settings.json context.fileName), subagents (.gemini/agents/), Agent Skills (.agents/skills/), and project hooks (SessionStart, BeforeTool, AfterTool, SessionEnd)"
+        );
+    }
+    if config.targets.contains(&Target::Antigravity) {
+        println!(
+            "antigravity: shared AGENTS.md (advisory agents), Agent Skills (.agents/skills/), and workspace hooks (.agents/hooks.json: SessionStart, PreToolUse, PostToolUse)"
         );
     }
 }

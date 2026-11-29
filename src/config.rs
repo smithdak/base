@@ -192,6 +192,8 @@ pub enum Target {
     Codex,
     Copilot,
     Cursor,
+    Gemini,
+    Antigravity,
 }
 
 impl fmt::Display for Target {
@@ -201,6 +203,8 @@ impl fmt::Display for Target {
             Self::Codex => "codex",
             Self::Copilot => "copilot",
             Self::Cursor => "cursor",
+            Self::Gemini => "gemini",
+            Self::Antigravity => "antigravity",
         })
     }
 }
@@ -214,6 +218,8 @@ impl FromStr for Target {
             "codex" => Ok(Self::Codex),
             "copilot" => Ok(Self::Copilot),
             "cursor" => Ok(Self::Cursor),
+            "gemini" => Ok(Self::Gemini),
+            "antigravity" => Ok(Self::Antigravity),
             _ => bail!("unknown target `{value}`"),
         }
     }
@@ -295,7 +301,10 @@ fn validate_branch_name(branch: &str) -> Result<()> {
         || branch
             .chars()
             .any(|character| character.is_control() || character.is_whitespace())
-        || branch.contains(['~', '^', ':', '?', '*', '[', '\\'])
+        || branch.contains([
+            '~', '^', ':', '?', '*', '[', '\\', ';', '&', '|', '$', '`', '\'', '"', '<', '>', '(',
+            ')', '!', '%', '{', '}', ',',
+        ])
         || branch.split('/').any(|component| {
             component.is_empty() || component.starts_with('.') || component.ends_with(".lock")
         });
@@ -312,7 +321,7 @@ fn default_version() -> u32 {
 }
 
 fn default_base_requirement() -> String {
-    ">=0.4.0, <0.5.0".to_owned()
+    ">=0.5.0, <0.6.0".to_owned()
 }
 
 fn default_targets() -> Vec<Target> {
@@ -321,6 +330,8 @@ fn default_targets() -> Vec<Target> {
         Target::Codex,
         Target::Copilot,
         Target::Cursor,
+        Target::Gemini,
+        Target::Antigravity,
     ]
 }
 
@@ -395,6 +406,12 @@ mod tests {
             "a~b",
             "a:b",
             "a\\b",
+            "a{b",
+            "a}b",
+            "a,b",
+            "a;b",
+            "a&b",
+            "a|b",
             "topic.lock",
             "topic/.hidden",
         ] {

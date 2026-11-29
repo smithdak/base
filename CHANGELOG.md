@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-28
+
+### Added
+
+- First-class **Gemini CLI (`gemini`)** and **Google Antigravity (`antigravity`)** adapters (`W-0030`, `W-0031`, `D-036`) sharing root `AGENTS.md` (wired via `.gemini/settings.json` `context.fileName: ["AGENTS.md", "GEMINI.md"]`) and open `.agents/skills/` alongside native `.gemini/agents/*.md`, `.gemini/settings.json` hooks (`SessionStart`, `BeforeTool`, `AfterTool`, `SessionEnd`), and direct Antigravity `.agents/hooks.json` workspace hooks (`SessionStart`, `PreToolUse`, `PostToolUse`).
+- Runtime `base __hook` protocol support for Gemini CLI tool/context payloads (`run_shell_command`, `write_file`, `replace`, `mcp_github_*`) and Antigravity camelCase `toolCall` payloads (`run_command`, `write_file`, `write_to_file`, `create_file`, `edit_file`, `replace_file_content`, `multi_replace_file_content`, wrapped `call_mcp_tool`, `injectSteps`, explicit `{"decision": "allow"}`/`deny`, `{}` on `PostToolUse`).
+- Native migration overlay allowlist entries for `.gemini/settings.json` and `.agents/hooks.json` with anti-disable guards and deduplicated array merges.
+- Multi-harness `base ingest` and `--fleet` detection/deduplication for Gemini CLI (`.gemini/`, `GEMINI.md`) and Antigravity (`.agents/hooks.json`, `.agents/rules/*.md`, `.agents/plugins/*/plugin.json`) with ancestor symlink protection.
+
+### Changed
+
+- Added `gemini` and `antigravity` to default `targets` (`[claude, codex, copilot, cursor, gemini, antigravity]`) and bumped repository `requires-base` contract to `>=0.5.0, <0.6.0`.
+
 ## [0.4.0] - 2026-11-28
 
 ### Added

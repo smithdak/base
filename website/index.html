@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Base — Governance &amp; Portability Control Plane for AI Coding Agents</title>
-  <meta name="description" content="Define rules, agents, pipelines, and lifecycle gates once in git and compile natively to Claude Code, Codex, GitHub Copilot, and Cursor." />
+  <meta name="description" content="Define rules, agents, pipelines, and lifecycle gates once in git and compile natively to Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity." />
   <style>
     :root {
       --bg: #070b14; --surface: #0f1626; --surface-2: #161f33; --border: #23304d;
@@ -61,7 +61,7 @@
     <div class="container nav">
       <div class="brand">
         <span>Base</span>
-        <span class="badge">v0.4.0 Open Core</span>
+        <span class="badge">v0.5.0 Open Core</span>
       </div>
       <nav class="nav-links">
         <a href="#scorecards">Live Reports</a>
@@ -78,7 +78,7 @@
       <h1>Define AI agent governance once. Compile everywhere. Prove it in CI.</h1>
       <p class="lead">
         Base compiles canonical rules, subagents, skills, gated pipelines, lifecycle hooks, and verifiers into
-        native configs for <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>GitHub Copilot</strong>, and <strong>Cursor</strong> — while retaining tamper-evident SHA-256 manifests over human approvals, work-item verdicts, and verifier receipts in Git.
+        native configs for <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>GitHub Copilot</strong>, <strong>Cursor</strong>, <strong>Gemini CLI</strong>, and <strong>Antigravity</strong> — while retaining tamper-evident SHA-256 manifests over human approvals, work-item verdicts, and verifier receipts in Git.
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="#install">Install Base CLI</a>
@@ -107,7 +107,7 @@
         <div class="card">
           <span class="score-pill score-ok">100 / 100 · Grade A</span>
           <h3>Repository Scorecard</h3>
-          <p>Generated live by <code>base ingest . --report</code> across all 4 compiled harnesses with zero sprawl or drift.</p>
+          <p>Generated live by <code>base ingest . --report</code> across all 6 compiled harnesses with zero sprawl or drift.</p>
           <a href="reports/base-scorecard.html">Open live HTML report →</a>
         </div>
         <div class="card">
@@ -126,15 +126,15 @@
     </section>
 
     <section id="harnesses">
-      <h2 class="section-title">Four First-Class Targets, Zero Vendor Lock-In</h2>
+      <h2 class="section-title">Six First-Class Targets, Zero Vendor Lock-In</h2>
       <p class="section-sub">Author portable canon under <code>.base/canon/</code> and run <code>base sync</code>. Generated files carry CRLF-tolerant SHA-256 manifests enforced in CI.</p>
       <div class="table-wrap"><table>
-        <thead><tr><th>Canon Kind</th><th>Claude Code</th><th>Codex</th><th>GitHub Copilot</th><th>Cursor</th></tr></thead>
+        <thead><tr><th>Canon Kind</th><th>Claude Code</th><th>Codex</th><th>GitHub Copilot</th><th>Cursor</th><th>Gemini CLI</th><th>Antigravity</th></tr></thead>
         <tbody>
-          <tr><td><strong>Rules</strong></td><td><code>CLAUDE.md</code></td><td><code>AGENTS.md</code></td><td><code>.github/copilot-instructions.md</code></td><td><code>.cursor/rules/base.mdc</code></td></tr>
-          <tr><td><strong>Agents</strong></td><td><code>.claude/agents/*.md</code></td><td><code>.codex/agents/*.toml</code></td><td><code>.github/agents/*.agent.md</code></td><td><code>.cursor/agents/*.md</code></td></tr>
-          <tr><td><strong>Skills &amp; Pipelines</strong></td><td><code>.claude/skills/*/SKILL.md</code></td><td><code>.agents/skills/*/SKILL.md</code></td><td><code>.agents/skills/</code> + <code>.github/prompts/</code></td><td><code>.cursor/skills/*/SKILL.md</code></td></tr>
-          <tr><td><strong>Policy Hooks</strong></td><td><code>.claude/settings.json</code></td><td><code>.codex/hooks.json</code></td><td><code>.github/hooks/base.json</code></td><td><code>.cursor/hooks.json</code></td></tr>
+          <tr><td><strong>Rules</strong></td><td><code>CLAUDE.md</code></td><td><code>AGENTS.md</code></td><td><code>.github/copilot-instructions.md</code></td><td><code>.cursor/rules/base.mdc</code></td><td><code>AGENTS.md</code> (via <code>.gemini/settings.json</code>)</td><td><code>AGENTS.md</code></td></tr>
+          <tr><td><strong>Agents</strong></td><td><code>.claude/agents/*.md</code></td><td><code>.codex/agents/*.toml</code></td><td><code>.github/agents/*.agent.md</code></td><td><code>.cursor/agents/*.md</code></td><td><code>.gemini/agents/*.md</code></td><td><code>AGENTS.md</code> (advisory)</td></tr>
+          <tr><td><strong>Skills &amp; Pipelines</strong></td><td><code>.claude/skills/*/SKILL.md</code></td><td><code>.agents/skills/*/SKILL.md</code></td><td><code>.agents/skills/</code> + <code>.github/prompts/</code></td><td><code>.cursor/skills/*/SKILL.md</code></td><td><code>.agents/skills/*/SKILL.md</code></td><td><code>.agents/skills/*/SKILL.md</code></td></tr>
+          <tr><td><strong>Policy Hooks</strong></td><td><code>.claude/settings.json</code></td><td><code>.codex/hooks.json</code></td><td><code>.github/hooks/base.json</code></td><td><code>.cursor/hooks.json</code></td><td><code>.gemini/settings.json</code></td><td><code>.agents/hooks.json</code></td></tr>
         </tbody>
       </table></div>
     </section>

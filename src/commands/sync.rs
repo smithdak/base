@@ -174,15 +174,21 @@ pub(super) fn synchronize(project_root: &Path, check: bool, force: bool) -> Resu
     Ok(report)
 }
 
-pub(super) const NATIVE_OVERLAYS: [(&str, Target, bool); 8] = [
-    ("CLAUDE.md", Target::Claude, false),
-    (".claude/settings.json", Target::Claude, true),
-    ("AGENTS.md", Target::Codex, false),
-    (".codex/hooks.json", Target::Codex, true),
-    (".github/copilot-instructions.md", Target::Copilot, false),
-    (".github/hooks/base.json", Target::Copilot, true),
-    (".cursor/rules/base.mdc", Target::Cursor, false),
-    (".cursor/hooks.json", Target::Cursor, true),
+pub(super) const NATIVE_OVERLAYS: [(&str, &[Target], bool); 10] = [
+    ("CLAUDE.md", &[Target::Claude], false),
+    (".claude/settings.json", &[Target::Claude], true),
+    (
+        "AGENTS.md",
+        &[Target::Codex, Target::Gemini, Target::Antigravity],
+        false,
+    ),
+    (".codex/hooks.json", &[Target::Codex], true),
+    (".github/copilot-instructions.md", &[Target::Copilot], false),
+    (".github/hooks/base.json", &[Target::Copilot], true),
+    (".cursor/rules/base.mdc", &[Target::Cursor], false),
+    (".cursor/hooks.json", &[Target::Cursor], true),
+    (".gemini/settings.json", &[Target::Gemini], true),
+    (".agents/hooks.json", &[Target::Antigravity], true),
 ];
 
 fn apply_native_overlays(
@@ -190,14 +196,19 @@ fn apply_native_overlays(
     config: &Config,
     rendered: &mut render::RenderedFiles,
 ) -> Result<()> {
-    for (relative, target, json) in NATIVE_OVERLAYS {
+    for (relative, targets, json) in NATIVE_OVERLAYS {
         let overlay_relative = format!(".base/native/{relative}");
         let overlay_path = output_path(project_root, &overlay_relative)?;
         if !overlay_path.is_file() {
             continue;
         }
-        if !config.targets.contains(&target) {
-            bail!("native overlay `{overlay_relative}` targets disabled harness `{target}`");
+        if !targets.iter().any(|target| config.targets.contains(target)) {
+            let expected = targets
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            bail!("native overlay `{overlay_relative}` targets disabled harness `{expected}`");
         }
         let overlay = fs::read(&overlay_path)
             .with_context(|| format!("cannot read native overlay {}", overlay_path.display()))?;
@@ -211,6 +222,42 @@ fn apply_native_overlays(
                 .get("disableAllHooks")
                 .and_then(Value::as_bool)
                 == Some(true)
+                || (relative == ".agents/hooks.json"
+                    && (overlay_value.get("enabled").and_then(Value::as_bool) == Some(false)
+                        || overlay_value.get("disabled").and_then(Value::as_bool) == Some(true)
+                        || overlay_value
+                            .get("disabled")
+                            .and_then(Value::as_array)
+                            .is_some_and(|items| {
+                                items.iter().filter_map(Value::as_str).any(|s| s == "base")
+                            })
+                        || overlay_value
+                            .get("base")
+                            .and_then(|value| value.get("enabled"))
+                            .and_then(Value::as_bool)
+                            == Some(false)
+                        || overlay_value
+                            .get("base")
+                            .and_then(|value| value.get("disabled"))
+                            .and_then(Value::as_bool)
+                            == Some(true)))
+                || (relative == ".gemini/settings.json"
+                    && (overlay_value
+                        .get("hooksConfig")
+                        .and_then(|value| value.get("enabled"))
+                        .and_then(Value::as_bool)
+                        == Some(false)
+                        || overlay_value
+                            .get("hooks")
+                            .and_then(|value| value.get("enabled"))
+                            .and_then(Value::as_bool)
+                            == Some(false)
+                        || overlay_value
+                            .get("tools")
+                            .and_then(|value| value.get("enableHooks"))
+                            .and_then(Value::as_bool)
+                            == Some(false)
+                        || gemini_overlay_disables_base_hooks(&overlay_value)))
             {
                 bail!("native JSON overlay `{overlay_relative}` cannot disable Base-owned hooks");
             }
@@ -258,14 +305,42 @@ fn merge_json_base_wins(base: &mut Value, overlay: Value) {
                 }
             }
         }
-        (Value::Array(base), Value::Array(mut overlay)) => {
-            overlay.append(base);
-            *base = overlay;
+        (Value::Array(base), Value::Array(overlay)) => {
+            let mut merged = Vec::with_capacity(overlay.len() + base.len());
+            for item in overlay {
+                if !merged.contains(&item) && !base.contains(&item) {
+                    merged.push(item);
+                }
+            }
+            for item in base.drain(..) {
+                if !merged.contains(&item) {
+                    merged.push(item);
+                }
+            }
+            *base = merged;
         }
         // Canonical Base values win scalar/type conflicts so a native overlay
         // cannot remove required hook or policy fields.
         _ => {}
     }
+}
+
+fn gemini_overlay_disables_base_hooks(overlay_value: &Value) -> bool {
+    [
+        overlay_value.pointer("/hooksConfig/disabled"),
+        overlay_value.pointer("/hooks/disabled"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_array)
+    .flatten()
+    .filter_map(Value::as_str)
+    .any(|entry| {
+        entry == "base"
+            || entry == "base-gates"
+            || entry.starts_with("base-policy-")
+            || entry.trim_start().starts_with("base __hook ")
+    })
 }
 
 fn preflight(

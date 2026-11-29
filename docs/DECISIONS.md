@@ -604,3 +604,10 @@ to. Newest entries at the bottom.
   gate flips posture to `attention-required`.
 - **Commits us to:** honest cryptographic posture verification with symlink/traversal guards,
   secret-minimized evidence metadata, and deterministic `root_digest` reproducibility.
+
+## D-036: Separate first-class Gemini CLI and Antigravity adapters sharing `AGENTS.md` and `.agents/skills/`
+
+- **Status:** accepted (2026-11-28)
+- **Context:** Engineering teams using Google's coding tools operate both **Gemini CLI** (`.gemini/settings.json` with `BeforeTool`/`AfterTool`/`SessionStart`/`SessionEnd`, `.gemini/agents/*.md`, `GEMINI.md` / `context.fileName`) and **Antigravity** (`.agents/hooks.json` named-hook camelCase `PreToolUse`/`PostToolUse`/`SessionStart` with explicit `{"decision":"allow"}`/`injectSteps`, `.agents/rules/*.md`, `.agents/plugins/*/plugin.json`). Merging both into one target would misrepresent distinct hook protocols and file contracts; emitting both `AGENTS.md` and `GEMINI.md` at repository root would cause Antigravity to double-load root instructions.
+- **Decision:** Model `gemini` and `antigravity` as two separate first-class targets enabled by default alongside `claude`, `codex`, `copilot`, and `cursor` (`requires-base = ">=0.5.0, <0.6.0"`). Share root `AGENTS.md` across `codex`, `gemini`, and `antigravity` by setting `"context": { "fileName": ["AGENTS.md", "GEMINI.md"] }` in `.gemini/settings.json`; share `.agents/skills/` across `codex`, `copilot`, `gemini`, and `antigravity`; emit `.gemini/agents/<id>.md` natively for Gemini CLI; and emit direct `.agents/hooks.json` workspace hooks for Antigravity while keeping Antigravity agent definitions as honest `advisory` guidance in `AGENTS.md` (avoiding global Antigravity plugin-name collisions) and keeping `session-end` `assisted` (`Stop` is turn-level). Extend `base __hook`, `.base/native/` overlays, `base check`, and `base ingest` / `--fleet` accordingly.
+- **Commits us to:** 6-target default portability with zero double-loading of root rules, single-underscore `mcp_<server>_<tool>` aliases for both Gemini CLI and Antigravity, and honest fidelity/ingestion support across both ecosystems.

@@ -35,6 +35,8 @@ Installed packs compose in declaration order; later packs override earlier IDs a
 ## Agents
 
 Native Codex custom agents are available under `.codex/agents/`.
+Native Gemini CLI subagents are available under `.gemini/agents/`.
+Antigravity loads `AGENTS.md`, `.agents/skills/`, and `.agents/hooks.json` directly without a workspace plugin wrapper; follow these agent role contracts below as advisory guidance.
 - **builder** — Implements approved plans and verifies the resulting behavior.
 - **delivery-analyst** — Maps the requested outcome to repository reality before a plan is approved.
 - **delivery-auditor** — Challenges a change against its acceptance checks, risks, and retained evidence.

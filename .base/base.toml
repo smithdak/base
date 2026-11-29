@@ -1,10 +1,12 @@
 version = 2
-requires-base = ">=0.4.0, <0.5.0"
+requires-base = ">=0.5.0, <0.6.0"
 targets = [
     "claude",
     "codex",
     "copilot",
     "cursor",
+    "gemini",
+    "antigravity",
 ]
 default_branch = "main"
 
@@ -45,17 +47,18 @@ description = "A reusable evidence-led software delivery operating model for rep
 "verifiers/delivery-foundation.md" = "29a8ac7c1076010b96361d1cd0b99646e8bdd8c4eb60e2628378199581f9d221"
 
 [generated]
-".agents/skills/automation/SKILL.md" = "d146740e820c13a57eb03ec578c19568b08cf199cc782c5cfe715ce9a34ab671"
-".agents/skills/build/SKILL.md" = "d464cb5a21a3ed2a61d80301403bc47ef7b0d5be2547e5869dfeb84188fe9f54"
+".agents/hooks.json" = "74d39a47ca448b2d936bad0a9d5b21b351b2f65f91519d8b1a88e0f30477a6f1"
+".agents/skills/automation/SKILL.md" = "a485900e497c81d9bcf6f19ec299eed7d91337fd3568588d791c361462635ba6"
+".agents/skills/build/SKILL.md" = "7177a04c1ae824fec73647c236e33781d911e80a432de074bdd18e2f1171a810"
 ".agents/skills/decision-record/SKILL.md" = "d98cf30012ae89466f023f987b72b7587b18e4f38d26db0ef1661d3b56cca6b4"
-".agents/skills/delivery/SKILL.md" = "a91b9cc2c60721e244e151071329f8cdff9b3142e04ba6316ad6891979e771f7"
+".agents/skills/delivery/SKILL.md" = "177c04357817e01b814a05c631d3e104b0470b08d3acef50afab095c4bdfb528"
 ".agents/skills/durable-handoff/SKILL.md" = "1e46c5da055cb4743b554795178c0fe29f5f9b47fecd0c771165cf38ad967a0b"
 ".agents/skills/evidence-review/SKILL.md" = "493306845118aff9d43dc8f406744795c397875895483012527362fdb4c9f3fc"
-".agents/skills/fix/SKILL.md" = "487cdd7d496dd5768b7350563126389be1dce17a32d97199bff7c803e2bb47f8"
-".agents/skills/migrate/SKILL.md" = "68abce6507b6f9f8d93f4a9a60bdb2e51a8945316754dfa7c90ba33c6e2546fc"
+".agents/skills/fix/SKILL.md" = "7faaa93d323e17c3b086588317c823731fc24d76a0f628af4817733e9041fd74"
+".agents/skills/migrate/SKILL.md" = "840046b43e54773558dee1fd5e2e2315abaa90bbc1d5604e97770d685b5d19a7"
 ".agents/skills/pickup/SKILL.md" = "b85256cb98d55b61f73570b907890ac275bcb02118b6c72dcb3f44221d3a9b1f"
-".agents/skills/research/SKILL.md" = "b0d0225680b289453dcecb47d6113513940157560d8c5ce9f2d2d328afa382b3"
-".agents/skills/writing/SKILL.md" = "fb17d5be6f91f55d9afbbf28a303b11a5fcfc8b34a41cacf9b2e9683820fd912"
+".agents/skills/research/SKILL.md" = "b1c7b796584a5a25da011f63848d5691721f99008db7e983c5eb4746e3a98ef7"
+".agents/skills/writing/SKILL.md" = "317f3dbf697028e8f9aaf1a12cb357751fd7d2bb0c527bf5b061a495d27cd854"
 ".claude/agents/builder.md" = "954319aefa053be529e7accd974af42a09b827e4a2de953c9065258de5d91fa4"
 ".claude/agents/delivery-analyst.md" = "0be486df7c99db39fbb66a114c9faddf70eafbf8f7e86ff71d62fa6aff550b7a"
 ".claude/agents/delivery-auditor.md" = "1da48b85115072eba1331b7fddbfdd66d295180a1686d74882b96f3510cf5928"
@@ -78,7 +81,7 @@ description = "A reusable evidence-led software delivery operating model for rep
 ".codex/agents/delivery-auditor.toml" = "ecb0e9ba5f6589c51ea4742afa931ad4310505e53451cc0cfdf1156613f8d962"
 ".codex/agents/delivery-implementer.toml" = "6a9d9dc54f29ec6de77ab89dd8b1a78cfc5d2e6b1e5883cf22d3859a91775435"
 ".codex/agents/reviewer.toml" = "b74f5ba7e9e7b614883ce0c02710e54ed9e03067240aeee9f5c787c0640e8460"
-".codex/hooks.json" = "338e9e3194f5977b8e02086cfc09ca3955df093809dee47844fc05bcfa97ddf4"
+".codex/hooks.json" = "113f752e428d19b86514299076567b4ebb995a7f1615bf60b3b6dad2b6b1581f"
 ".codex/rules/base.rules" = "e3b7dadb6e1475098fbd3644f02aaaff19899e780fe98a104dc09956b7c08e18"
 ".cursor/agents/builder.md" = "a2532497b193db050ea220ab3481703839560f06359f032e9df78fad8422aa6e"
 ".cursor/agents/delivery-analyst.md" = "baca03f9923a4374414ccf32549db660f07b720e2e5095ba744ee157810e608e"
@@ -98,13 +101,19 @@ description = "A reusable evidence-led software delivery operating model for rep
 ".cursor/skills/pickup/SKILL.md" = "b85256cb98d55b61f73570b907890ac275bcb02118b6c72dcb3f44221d3a9b1f"
 ".cursor/skills/research/SKILL.md" = "c17981ca6be4d426705e71aef7c1d356b41848501bbf5776f3c0b69c0755d861"
 ".cursor/skills/writing/SKILL.md" = "66411647c0de417194f1999f0319894a78054aa3e5952c77dd02dec096f8a109"
+".gemini/agents/builder.md" = "e79cf6fb20c9f92b22ee5befed2707dee9ee4216af448d66efd4ee674a58e059"
+".gemini/agents/delivery-analyst.md" = "b51e99384374abb46916e9f5566dac027c2be4aa613c2df2502b473cefdbfd00"
+".gemini/agents/delivery-auditor.md" = "6ae76c2d35eeea6e375e1a6de4e3fd169436d8a455cf00d9e070638269887f68"
+".gemini/agents/delivery-implementer.md" = "b6967b8e08da710f89cba6640ee7bc23c2f38d89f77d7a31aed361ebcc20940e"
+".gemini/agents/reviewer.md" = "757f17839eff96c4e899e328ff5ce7838deb00d1ba97759517593f8c1da7a4c9"
+".gemini/settings.json" = "ecdc5d872ec0cc53bb19adeea440b06a9bc2cad897bf84ac9fbc44fda6d4b019"
 ".github/agents/builder.agent.md" = "a2532497b193db050ea220ab3481703839560f06359f032e9df78fad8422aa6e"
 ".github/agents/delivery-analyst.agent.md" = "2d061fb18cdc6700a7b508424a9feb37b58d02dbac633c2271985fa97b8dce7a"
 ".github/agents/delivery-auditor.agent.md" = "8846ecf3fbdbee8666e164c8dc970ab34008d6168c6c78612a037beb87e43f9f"
 ".github/agents/delivery-implementer.agent.md" = "1abfa0d20720df2e474d65c2bde43513c735097a55721244491f36af596c0f13"
 ".github/agents/reviewer.agent.md" = "0109a982123c486507d98936e8a6d4f96204d961c2ddfb1b33abb3bc964928e4"
 ".github/copilot-instructions.md" = "9182802fd607bf450e06600b2379576fec3ad1cacc599b8f337f8875dc1f340a"
-".github/hooks/base.json" = "797959df10f0de4e3e24afc7179687e01294cbb04e141c712a7530396072eae7"
+".github/hooks/base.json" = "b10013ee58e0baf21d64a26d2b13c89079ee0f88a274552f0ec05df164f2632e"
 ".github/prompts/automation.prompt.md" = "51b35466813c7e971938c63eca26902cba9d4e6e0ca79624b3415585d0961bd2"
 ".github/prompts/build.prompt.md" = "3ba05c3a411c836f09e3d482a611ffc3bf543ed6b0f563714780dd4639c02ced"
 ".github/prompts/delivery.prompt.md" = "67daabbbf33424f3b945043284b7b8730eb742d2a02f2dadfb959cbde9aa8447"
@@ -112,5 +121,5 @@ description = "A reusable evidence-led software delivery operating model for rep
 ".github/prompts/migrate.prompt.md" = "abc32a6f4c50de0259edfd241e588c4ceaea3615b3c9a1695bba4762d529cc09"
 ".github/prompts/research.prompt.md" = "fdc322c460f39a6d4e7d2a3ed5a764f634cb699052c195b5a585805dbcee8d85"
 ".github/prompts/writing.prompt.md" = "510d409a0c507103da0d1fa0b9b2fa7d040a054719659de0be3fa9bf12d3e1d7"
-"AGENTS.md" = "116ff7042f1f6fdb7a7033fc7b374a7e855da7bb36b639b40cc83927a4b08345"
+"AGENTS.md" = "e438fad67992f6d39436f7bc639860b06599969f8d9c8af50cc49e7a997d8d3f"
 "CLAUDE.md" = "80e24eb733fca9474c7d85f857c0ae6c141c02e19e6362897b7efcd96755e9ad"
