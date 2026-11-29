@@ -191,7 +191,7 @@ and atomic config replacement. A multi-file pack upgrade is not a database trans
 or machine crash between pack replacement and config replacement is detected as drift on the next
 load and may require manual recovery from the backup.
 
-The rest of `.base/base.toml` declares active `targets`, `default_branch`, `[[gates]]`, and an
+The rest of `.base/base.toml` declares active `targets`, `default_branch`, `[[gates]]` (including optional `require-verifier = "<suite>"` on stage-approval gates), and an
 optional `[security]` section (`protected-paths`, `deny-read-paths`, `deny-commands`, and
 `[security.mcp.<server>]` access modes/globs enforced by `base __hook pre-tool` and testable via
 `base check --simulate`). The `[generated]` table is owned by `base sync` and maps every generated

@@ -122,6 +122,145 @@ pub(crate) fn generated_digest(content: &[u8]) -> String {
     digest(text.replace("\r\n", "\n").as_bytes())
 }
 
+/// Compute lowercase hex RFC 2104 HMAC-SHA256 for `message` under `key`.
+pub fn hmac_sha256_hex(key: &[u8], message: &[u8]) -> String {
+    const BLOCK_SIZE: usize = 64;
+    let mut k_prime = [0_u8; BLOCK_SIZE];
+    if key.len() > BLOCK_SIZE {
+        let hashed = Sha256::digest(key);
+        k_prime[..hashed.len()].copy_from_slice(&hashed);
+    } else {
+        k_prime[..key.len()].copy_from_slice(key);
+    }
+
+    let mut ipad = [0_u8; BLOCK_SIZE];
+    let mut opad = [0_u8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] = k_prime[i] ^ 0x36;
+        opad[i] = k_prime[i] ^ 0x5c;
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(message);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    let mac = outer.finalize();
+
+    let mut output = String::with_capacity(mac.len() * 2);
+    for byte in mac {
+        write!(&mut output, "{byte:02x}").expect("write to string");
+    }
+    output
+}
+
+/// Constant-time comparison for equal-length digests/tokens.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
+}
+
+pub const MIN_SIGNING_KEY_BYTES: usize = 16;
+
+/// Load a symmetric HMAC signing key from `--key-file` or `BASE_SIGNING_KEY`.
+pub fn load_signing_key(key_file: Option<&Path>) -> Result<Option<Vec<u8>>> {
+    if let Some(path) = key_file {
+        let meta = fs::symlink_metadata(path)
+            .with_context(|| format!("cannot stat signing key {}", path.display()))?;
+        if is_link_or_reparse_point(&meta) {
+            bail!(
+                "refusing to follow symlink or reparse point signing key {}",
+                path.display()
+            );
+        }
+        if !meta.is_file() {
+            bail!(
+                "signing key path `{}` is not a regular file",
+                path.display()
+            );
+        }
+        let mut bytes = fs::read(path)
+            .with_context(|| format!("cannot read signing key {}", path.display()))?;
+        while bytes.last().is_some_and(|b| matches!(b, b'\n' | b'\r')) {
+            bytes.pop();
+        }
+        if bytes.is_empty() || bytes.iter().all(|b| b.is_ascii_whitespace()) {
+            bail!("signing key file `{}` is empty", path.display());
+        }
+        if bytes.len() < MIN_SIGNING_KEY_BYTES {
+            bail!(
+                "signing key in `{}` must be at least {MIN_SIGNING_KEY_BYTES} bytes (got {} bytes)",
+                path.display(),
+                bytes.len()
+            );
+        }
+        return Ok(Some(bytes));
+    }
+
+    match std::env::var("BASE_SIGNING_KEY") {
+        Ok(value) => {
+            let trimmed = value.trim_end_matches(['\r', '\n']);
+            if trimmed.trim().is_empty() {
+                bail!("BASE_SIGNING_KEY is set but empty");
+            }
+            let bytes = trimmed.as_bytes().to_vec();
+            if bytes.len() < MIN_SIGNING_KEY_BYTES {
+                bail!(
+                    "BASE_SIGNING_KEY must be at least {MIN_SIGNING_KEY_BYTES} bytes (got {} bytes)",
+                    bytes.len()
+                );
+            }
+            Ok(Some(bytes))
+        }
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            bail!("BASE_SIGNING_KEY is not valid UTF-8; pass --key-file instead")
+        }
+    }
+}
+
+pub(crate) struct ApprovalSigningFields<'a> {
+    pub run: &'a str,
+    pub gate: &'a str,
+    pub verdict: &'a str,
+    pub by: &'a str,
+    pub at: &'a str,
+    pub note: Option<&'a str>,
+    pub request_sha256: &'a str,
+    pub required_verifier: Option<&'a str>,
+    pub evidence_path: Option<&'a str>,
+    pub evidence_sha256: Option<&'a str>,
+    pub git_head: Option<&'a str>,
+}
+
+/// Deterministic, newline-delimited canonical payload signed/verified by HMAC-SHA256.
+pub(crate) fn canonical_approval_signing_payload(fields: &ApprovalSigningFields<'_>) -> Vec<u8> {
+    format!(
+        "base-approval-v1\nrun={}\ngate={}\nverdict={}\nby={}\nat={}\nnote={}\nrequest-sha256={}\nrequired-verifier={}\nevidence-path={}\nevidence-sha256={}\ngit-head={}\n",
+        fields.run,
+        fields.gate,
+        fields.verdict,
+        fields.by,
+        fields.at,
+        fields.note.unwrap_or(""),
+        fields.request_sha256,
+        fields.required_verifier.unwrap_or(""),
+        fields.evidence_path.unwrap_or(""),
+        fields.evidence_sha256.unwrap_or(""),
+        fields.git_head.unwrap_or(""),
+    )
+    .into_bytes()
+}
+
 pub fn validate_relative_path(value: &str, kind: &str) -> Result<()> {
     let path = Path::new(value);
     if value.trim().is_empty()
@@ -544,6 +683,59 @@ mod tests {
                     .as_deref(),
                 Some(".env")
             );
+        }
+    }
+
+    #[test]
+    fn hmac_sha256_matches_rfc_4231_vectors_and_constant_time_eq() {
+        // RFC 4231 Test Case 1
+        assert_eq!(
+            hmac_sha256_hex(&[0x0b_u8; 20], b"Hi There"),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+        // RFC 4231 Test Case 2
+        assert_eq!(
+            hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        // RFC 4231 Test Case 3
+        assert_eq!(
+            hmac_sha256_hex(&[0xaa_u8; 20], &[0xdd_u8; 50]),
+            "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"
+        );
+        // RFC 4231 Test Case 6 (key > 64-byte block size)
+        assert_eq!(
+            hmac_sha256_hex(
+                &[0xaa_u8; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            ),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+
+        assert!(constant_time_eq(b"abcdef", b"abcdef"));
+        assert!(!constant_time_eq(b"abcdef", b"abcdeg"));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
+    }
+
+    #[test]
+    fn load_signing_key_reads_regular_file_and_rejects_short_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let short = dir.path().join("short.key");
+        fs::write(&short, "too-short\n").unwrap();
+        assert!(load_signing_key(Some(&short)).is_err());
+
+        let valid = dir.path().join("valid.key");
+        fs::write(&valid, "0123456789abcdef\n").unwrap();
+        assert_eq!(
+            load_signing_key(Some(&valid)).unwrap().as_deref(),
+            Some(b"0123456789abcdef".as_slice())
+        );
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.key");
+            std::os::unix::fs::symlink(&valid, &link).unwrap();
+            assert!(load_signing_key(Some(&link)).is_err());
         }
     }
 }

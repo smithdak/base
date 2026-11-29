@@ -238,6 +238,18 @@ pub struct ApproveArgs {
     /// Context for the record, e.g. the standing directive being cited.
     #[arg(long, value_name = "TEXT")]
     pub note: Option<String>,
+
+    /// Require a passing run report for this verifier suite under the run before approving.
+    #[arg(long = "require-verifier", value_name = "SUITE")]
+    pub require_verifier: Option<String>,
+
+    /// Sign the approval with RFC 2104 HMAC-SHA256 using `--key-file` or `BASE_SIGNING_KEY`.
+    #[arg(long)]
+    pub sign: bool,
+
+    /// Path to a regular file containing the HMAC signing key (defaults to BASE_SIGNING_KEY env var).
+    #[arg(long = "key-file", value_name = "PATH", requires = "sign")]
+    pub key_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -366,6 +378,12 @@ pub enum WorkCommand {
         /// Human verdict required when moving to done.
         #[arg(long)]
         verdict: Option<WorkVerdict>,
+        /// Run slug whose evidence backs this work-item transition.
+        #[arg(long, value_name = "RUN")]
+        run: Option<String>,
+        /// Require a passing run report for this verifier suite under `--run` before marking done with pass.
+        #[arg(long = "require-verifier", value_name = "SUITE", requires = "run")]
+        require_verifier: Option<String>,
     },
     /// Render the kanban work board.
     Board,
@@ -379,6 +397,18 @@ pub struct LogArgs {
     /// Export a tamper-evident compliance audit packet (.html, .json, or .md) with SHA-256 digests.
     #[arg(long, value_name = "PATH")]
     pub export: Option<PathBuf>,
+
+    /// Verify audit packet integrity, verifier-gate bindings, and signed approval HMACs, failing non-zero on error.
+    #[arg(long)]
+    pub verify: bool,
+
+    /// Path to a regular file containing the HMAC verification key (defaults to BASE_SIGNING_KEY env var).
+    #[arg(long = "key-file", value_name = "PATH")]
+    pub key_file: Option<PathBuf>,
+
+    /// Fail verification if any stage-approval artifact is unsigned or cannot be verified with a key.
+    #[arg(long = "require-signed")]
+    pub require_signed: bool,
 }
 
 #[derive(Debug, Args)]

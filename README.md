@@ -52,7 +52,7 @@ cargo install --path .
 irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex
 ```
 
-See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v0.7.0`)](https://github.com/smithdak/base/releases/tag/v0.7.0).
+See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v0.8.0`)](https://github.com/smithdak/base/releases/tag/v0.8.0).
 
 Then initialize any repository in one command:
 
@@ -121,8 +121,9 @@ base check && base sync
 base ingest ./your-repo --report scorecard.html
 base ingest ~/workspace --fleet --report fleet-scorecard.html
 
-# Export a tamper-evident SHA-256 compliance audit packet (HTML, JSON, or Markdown)
+# Export or fail-closed verify a SHA-256 compliance audit packet (+ optional HMAC signatures)
 base log --export audit-packet.html
+base log --verify --require-signed
 ```
 
 > [!IMPORTANT]
@@ -132,17 +133,22 @@ base log --export audit-packet.html
 
 ### Enforce in GitHub Actions
 
-Prevent configuration drift and enforce a minimum governance score on every pull request:
+Prevent configuration drift, enforce a minimum governance score, and run the compliance audit gate on every pull request or release:
 
 ```yaml
 - uses: smithdak/base@v0
   with:
     min-score: 80
+    doctor: true
+    verify-log: true
+    require-signed: true
+    signing-key: ${{ secrets.BASE_SIGNING_KEY }}
     report-path: base-scorecard.html
+    audit-packet-path: audit-packet.html
     comment-pr: true
 ```
 
-See [`action.yml`](action.yml) for all inputs (`version`, `base-bin`, `path`, `check-sync`, `scorecard`, `fleet`, `baseline`, `fail-on-regression`, `min-score`, `report-path`, `summary`, `comment-pr`, `token`) and outputs (`overall`, `grade`, `sprawl`, `portability`, `governance`, `report-path`).
+See [`action.yml`](action.yml) for all inputs (`version`, `base-bin`, `path`, `check-sync`, `scorecard`, `fleet`, `baseline`, `fail-on-regression`, `min-score`, `report-path`, `summary`, `comment-pr`, `doctor`, `verify-log`, `require-signed`, `signing-key`, `audit-packet-path`, `token`) and outputs (`overall`, `grade`, `sprawl`, `portability`, `governance`, `report-path`, `audit-posture`, `root-digest`).
 
 Upgrading a Base v0.1 project? Follow [docs/UPGRADING.md](docs/UPGRADING.md).
 
@@ -198,11 +204,11 @@ Fourteen verbs, one binary. Every command accepts `--json`.
 | `base adopt <pack> [--upgrade] [--from <source>] [--ref <ref>]` | vendor or upgrade a versioned pack (global library, path, or Git) |
 | `base ingest <path> [--run] [--report <path>] [--scaffold <dir>] [--baseline <file>] [--fail-on-regression] [--min-score <n>] [--fleet]` | audit a repo or org fleet, lift canon definitions, or diff fleet regressions |
 | `base pack <new\|check>` | scaffold or validate a library pack |
-| `base work <list\|new\|show\|move\|board>` | manage work items on a kanban board |
+| `base work <list\|new\|show\|move\|board>` | manage work items (`--run`, `--require-verifier` on `move`) and the kanban board |
 | `base state <show\|set\|clear\|context>` | manage current work and session context |
 | `base verify <suite> [--run]` | run verifier checks and retain evidence |
-| `base approve <run> <gate> [--deny] [--by] [--note]` | record an operator gate verdict |
-| `base log [<slug>] [--export <path>]` | inspect run history or export a SHA-256 compliance audit packet |
+| `base approve <run> <gate> [--deny] [--by] [--note] [--require-verifier] [--sign] [--key-file]` | record an evidence-bound, optionally signed operator gate verdict |
+| `base log [<slug>] [--export <path>] [--verify] [--key-file <path>] [--require-signed]` | inspect run history, export an audit packet, or verify digests & HMAC signatures |
 | `base doctor [--fix]` | diagnose installation and project health, optionally repairing global home or sync drift |
 
 `base sync --check` fails when any generated file is missing, stale, or hand-edited, so CI and
@@ -238,7 +244,7 @@ group; their only verdicts are `pass`, `fail`, and `inconclusive`.
 
 | Document | Answers |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v0.7 architecture contract? |
+| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v0.8 architecture contract? |
 | [docs/CANON.md](docs/CANON.md) | How do I author each kind of definition? |
 | [docs/ADAPTERS.md](docs/ADAPTERS.md) | What surface does each harness get, and where is fidelity reduced? |
 | [docs/UPGRADING.md](docs/UPGRADING.md) | How do I migrate a v0.1 project? |

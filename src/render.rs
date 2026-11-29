@@ -2182,6 +2182,7 @@ mod tests {
             kind: GateKind::StandingDenial,
             description: "Never delete production.".to_owned(),
             satisfied_by: None,
+            require_verifier: None,
         };
         assert_eq!(enforcement(&generic, Target::Claude), "advisory");
     }

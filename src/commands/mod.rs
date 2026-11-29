@@ -135,7 +135,13 @@ pub fn run(cli: Cli) -> Result<()> {
             let _lock = RepositoryLock::project(&root, mode)?;
             work::run(&root, args, cli.json)
         }
-        Command::Log(args) => {
+        Command::Log(mut args) => {
+            if cli.directory.is_some()
+                && let Some(export) = &args.export
+                && export.is_relative()
+            {
+                args.export = Some(start.join(export));
+            }
             let root = find_project_root(&start)?;
             let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
             log::run(&root, args, cli.json)
