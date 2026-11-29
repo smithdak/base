@@ -7,6 +7,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-29
+
+### Security & Integrity
+
+- **Signed, monotonic verifier receipts (`base verify --sign [--key-file]`, `D-042`):** Added repository-monotonic `sequence` numbers, `git_head`, `suite_sha256`, non-future `finished_at` validation, and canonical `base-verifier-v1` HMAC-SHA256 signatures to verifier receipts; `base log --verify --require-signed` now fails if any approval-bound verifier receipt is unsigned or tampered, and `BASE_SIGNING_KEY` is scrubbed from policy/verifier child processes.
+- **Stage-gate & control-plane hardening:** `base approve` rejects agent session environments unless `--sign` is provided; `pending_gate_reason` verifies `- request-sha256:` against `.request` bytes and fails closed on config/symlink errors; pre-tool hooks write-protect control-plane configs (`.base/base.toml`, `.base/packs/**`, `.base/native/**`, harness hook/settings files) and responded `.request` files while tightening `deny_unknown_fields` upgrade diagnostics.
+- **Fail-closed hook containment & adapter accuracy:** Wrapped `base __hook pre-tool` in panic/error containment emitting target-native deny JSON across targets, added `"onFailure": "block"` and `MultiEdit` matching to Claude Code hooks, fixed UTF-8 multibyte slicing panic in `strip_extended_prefix`, and downgraded Cursor `GateKind::StageApproval` fidelity to `partial-hook`.
+- **Bypass closures across shell, interpreters, Git, MCP, Windows ADS, & symlinks:** Prioritized enclosing `.base/base.toml`/`.base/` over nested `.git` in `find_project_root`, added interpreter inline-script heuristics (`python -c`, `node -e`, `perl -e`, `ruby -e`), `rsync`/`find` mutators, `git -c` alias/remote config and `send-pack` inspection, `plugin_*` and mutating-verb checks for `mcp.<server>.mode = "read-only"`, NTFS ADS/`:stream` and trailing-dot stripping, `.git`/`git~1` pack validation, `file://` URI and PowerShell/pwsh support, and symlink-safe reads in `state.rs` and `start --migrate-native`.
+
+### Fixed
+
+- **Default-branch auto-detection:** `base init --project` and `base start` now auto-detect `origin/HEAD`, single local branches (`master`, `trunk`, `develop`), or `init.defaultBranch` on fresh initialization; `base doctor` warns on mismatch.
+- **Adoption, sync & CI hardening:** Preserved `[[packs]].ref` during `base adopt --upgrade` and `--check-updates`, locked Git pack fetches to `BatchMode=yes` and safe protocols, made `init --force` preserve `.base/base.toml`, self-healed CRLF drift cleanly in `base sync`, added `.base/.gitattributes` (`* -text`), constrained `action.yml` `latest` to `v1.*` and `require-signed` to imply `verify-log`, pinned GitHub Actions to commit SHAs, and added release verification + build provenance attestations.
+
 ## [1.0.0] - 2026-11-29
 
 ### Added

@@ -107,6 +107,18 @@ pub fn run(start: &Path, args: StartArgs, json: bool) -> Result<()> {
     let global = ensure_global_library(&home, &args.pack, args.force)?;
 
     let scaffolded = init::scaffold(&root, "project", templates::project_files(), args.force)?;
+    if scaffolded
+        .created
+        .iter()
+        .any(|path| path == ".base/base.toml")
+        && let Some(detected_branch) = detect_default_branch(&root)
+    {
+        let mut initial_config = Config::load(&root)?;
+        if initial_config.default_branch != detected_branch {
+            initial_config.default_branch = detected_branch;
+            initial_config.save(&root)?;
+        }
+    }
     let project = ProjectStage {
         created: scaffolded.created.len(),
         replaced: scaffolded.replaced.len(),
@@ -544,11 +556,112 @@ fn detect_foreign_surfaces(root: &Path, targets: &[Target]) -> Result<Vec<String
 
 /// Move recognized harness surfaces byte-preserving into `.base/native/`.
 /// Existing overlays are never overwritten; the caller decides how to merge.
+pub(crate) fn detect_default_branch(root: &Path) -> Option<String> {
+    if let Some(remote_head) = git_symbolic_default_branch(root) {
+        return Some(remote_head);
+    }
+    if let Some(branches) = git_local_branches(root) {
+        if branches.len() == 1 {
+            return Some(branches.into_iter().next().unwrap());
+        }
+        if branches.is_empty() {
+            if let Some(head) = git_current_branch(root) {
+                return Some(head);
+            }
+        } else if let Some(head) = git_current_branch(root)
+            && matches!(head.as_str(), "main" | "master" | "trunk" | "develop")
+        {
+            return Some(head);
+        }
+    }
+    git_config_value(root, &["config", "--get", "init.defaultBranch"])
+}
+
+pub(crate) fn detect_repo_default_branch(root: &Path) -> Option<String> {
+    if let Some(remote_head) = git_symbolic_default_branch(root) {
+        return Some(remote_head);
+    }
+    if let Some(branches) = git_local_branches(root) {
+        if branches.len() == 1
+            && matches!(
+                branches[0].as_str(),
+                "main" | "master" | "trunk" | "develop"
+            )
+        {
+            return Some(branches.into_iter().next().unwrap());
+        }
+        if branches.is_empty()
+            && let Some(head) = git_current_branch(root)
+            && matches!(head.as_str(), "main" | "master" | "trunk" | "develop")
+        {
+            return Some(head);
+        }
+    }
+    git_config_value(root, &["config", "--local", "--get", "init.defaultBranch"])
+}
+
+fn is_valid_detected_branch_name(name: &str) -> bool {
+    name != "HEAD" && crate::config::validate_branch_name(name).is_ok()
+}
+
+fn git_config_value(root: &Path, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let val = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    is_valid_detected_branch_name(&val).then_some(val)
+}
+
+fn git_symbolic_default_branch(root: &Path) -> Option<String> {
+    let raw = git_config_value(
+        root,
+        &["symbolic-ref", "refs/remotes/origin/HEAD", "--short"],
+    )?;
+    let branch = raw.strip_prefix("origin/").unwrap_or(&raw).trim();
+    is_valid_detected_branch_name(branch).then(|| branch.to_owned())
+}
+
+fn git_current_branch(root: &Path) -> Option<String> {
+    git_config_value(root, &["symbolic-ref", "--short", "HEAD"])
+}
+
+fn git_local_branches(root: &Path) -> Option<Vec<String>> {
+    let out = std::process::Command::new("git")
+        .args(["for-each-ref", "--format=%(refname:short)", "refs/heads"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|line| is_valid_detected_branch_name(line))
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
 fn migrate_surfaces(root: &Path, found: &[String]) -> Result<Vec<String>> {
-    let mut moved = Vec::new();
+    use std::io::Write;
+    let canonical_root = std::fs::canonicalize(root)
+        .with_context(|| format!("cannot canonicalize {}", root.display()))?;
+    let mut staged = Vec::with_capacity(found.len());
     for relative in found {
         let source = root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
         let destination_relative = format!(".base/native/{relative}");
+        if let crate::integrity::RelativePathState::LinkOrReparse(at) =
+            crate::integrity::probe_relative_path(root, &destination_relative)?
+        {
+            bail!("refusing to migrate native surface through symlink/reparse point `{at}`");
+        }
         let destination =
             root.join(destination_relative.replace('/', std::path::MAIN_SEPARATOR_STR));
         if destination.exists() {
@@ -557,18 +670,63 @@ fn migrate_surfaces(root: &Path, found: &[String]) -> Result<Vec<String>> {
                 relative
             );
         }
-        if let Some(parent) = destination.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("cannot create {}", parent.display()))?;
-        }
-        std::fs::rename(&source, &destination).with_context(|| {
-            format!(
-                "cannot move {} to {}",
-                source.display(),
-                destination.display()
-            )
+        let meta = std::fs::symlink_metadata(&source)
+            .with_context(|| format!("cannot inspect {}", source.display()))?;
+        let bytes = if crate::integrity::is_link_or_reparse_point(&meta) {
+            let resolved = std::fs::canonicalize(&source).with_context(|| {
+                format!(
+                    "cannot resolve migrated symlink surface {}",
+                    source.display()
+                )
+            })?;
+            if !resolved.starts_with(&canonical_root) {
+                bail!(
+                    "refusing to migrate symlink surface {} pointing outside project root",
+                    source.display()
+                );
+            }
+            let target_meta = std::fs::metadata(&resolved)
+                .with_context(|| format!("cannot inspect symlink target {}", resolved.display()))?;
+            if !target_meta.is_file() {
+                bail!(
+                    "refusing to migrate non-regular symlink surface {}",
+                    source.display()
+                );
+            }
+            std::fs::read(&resolved).with_context(|| {
+                format!("cannot read migrated symlink target {}", resolved.display())
+            })?
+        } else if meta.is_file() {
+            std::fs::read(&source).with_context(|| format!("cannot read {}", source.display()))?
+        } else {
+            bail!(
+                "refusing to migrate non-regular surface {}",
+                source.display()
+            );
+        };
+        staged.push((relative.clone(), source, destination, bytes));
+    }
+
+    let mut moved = Vec::with_capacity(staged.len());
+    for (relative, source, destination, bytes) in staged {
+        let parent = destination
+            .parent()
+            .with_context(|| format!("invalid destination {}", destination.display()))?;
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+        let mut tmp = tempfile::NamedTempFile::new_in(parent)
+            .with_context(|| format!("cannot create staging file in {}", parent.display()))?;
+        tmp.write_all(&bytes)
+            .with_context(|| format!("cannot stage migrated {}", destination.display()))?;
+        tmp.as_file()
+            .sync_all()
+            .with_context(|| format!("cannot sync migrated {}", destination.display()))?;
+        tmp.persist_noclobber(&destination).map_err(|err| {
+            anyhow::anyhow!("cannot persist {}: {}", destination.display(), err.error)
         })?;
-        moved.push(relative.clone());
+        std::fs::remove_file(&source)
+            .with_context(|| format!("cannot remove migrated source {}", source.display()))?;
+        moved.push(relative);
     }
     Ok(moved)
 }

@@ -107,6 +107,7 @@ fn render_claude_settings(canon: &Canon, config: &Config) -> Result<Option<Strin
                         "--default-branch", config.default_branch
                     ],
                     "timeout": 10,
+                    "onFailure": "block",
                     "statusMessage": "Checking base gates"
                 }]
             })
@@ -117,7 +118,7 @@ fn render_claude_settings(canon: &Canon, config: &Config) -> Result<Option<Strin
         }
         if m.writes {
             pre_tool.push(entry(
-                ["Edit", "Write", "NotebookEdit", "apply_patch"]
+                ["Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch"]
                     .into_iter()
                     .map(str::to_owned)
                     .collect(),
@@ -131,22 +132,26 @@ fn render_claude_settings(canon: &Canon, config: &Config) -> Result<Option<Strin
                     .collect(),
             ));
         }
-        if !m.mcp_patterns.is_empty() {
-            pre_tool.push(entry(m.mcp_patterns));
+        for pat in m.mcp_patterns {
+            pre_tool.push(entry(vec![pat]));
         }
     }
 
     for policy in repo_policies(canon) {
+        let mut hook_cmd = json!({
+            "type": "command",
+            "command": "base",
+            "args": ["__hook", "policy", policy.meta.id, "--target", "claude"],
+            // Give the wrapper time to turn an inner timeout into the
+            // policy's declared fail-open/fail-closed result.
+            "timeout": policy.meta.timeout_seconds.saturating_add(2),
+            "statusMessage": format!("Running base policy {}", policy.meta.id)
+        });
+        if policy.meta.fail_closed {
+            hook_cmd["onFailure"] = json!("block");
+        }
         let mut group = json!({
-            "hooks": [{
-                "type": "command",
-                "command": "base",
-                "args": ["__hook", "policy", policy.meta.id, "--target", "claude"],
-                // Give the wrapper time to turn an inner timeout into the
-                // policy's declared fail-open/fail-closed result.
-                "timeout": policy.meta.timeout_seconds.saturating_add(2),
-                "statusMessage": format!("Running base policy {}", policy.meta.id)
-            }]
+            "hooks": [hook_cmd]
         });
         if !policy.meta.match_tools.is_empty() {
             group["matcher"] = json!(target_glob_matcher(
@@ -937,8 +942,8 @@ fn render_antigravity_hooks(canon: &Canon, config: &Config) -> Result<Option<Str
                     .collect(),
             ));
         }
-        if !m.mcp_patterns.is_empty() {
-            pre_tool.push(entry(m.mcp_patterns));
+        for pat in m.mcp_patterns {
+            pre_tool.push(entry(vec![pat]));
         }
     }
 
@@ -1669,16 +1674,16 @@ pub fn enforcement(gate: &Gate, target: Target) -> &'static str {
         (GateKind::StandingDenial, _) => "advisory",
         (
             GateKind::StageApproval,
-            Target::Claude
-            | Target::Codex
-            | Target::Copilot
-            | Target::Cursor
-            | Target::Gemini
-            | Target::Antigravity,
+            Target::Claude | Target::Codex | Target::Copilot | Target::Gemini | Target::Antigravity,
         ) if gate.satisfied_by.is_some() => {
             // Pending verdicts are mechanically blocked. Routing a denial to
             // an aborted outcome is still a behavioral pipeline contract.
             "hybrid-hook"
+        }
+        (GateKind::StageApproval, Target::Cursor) if gate.satisfied_by.is_some() => {
+            // Cursor hooks intercept beforeShellExecution; non-shell file edits
+            // and MCP calls rely on rules fallback until Cursor adds pre-edit hooks.
+            "partial-hook"
         }
         (
             GateKind::StageApproval,
@@ -1813,11 +1818,17 @@ fn pre_tool_matchers(config: &Config) -> PreToolMatchers {
     } else {
         if denial || artifact_gates {
             mcp_patterns.push("mcp__github__*".to_owned());
+            mcp_patterns.push("mcp__plugin_*_github__*".to_owned());
         }
         for server in sec.mcp.keys() {
-            let pattern = format!("mcp__{server}__*");
-            if !mcp_patterns.contains(&pattern) {
-                mcp_patterns.push(pattern);
+            let mut candidates = vec![format!("mcp__{server}__*")];
+            if !server.starts_with("plugin_") {
+                candidates.push(format!("mcp__plugin_*_{server}__*"));
+            }
+            for pattern in candidates {
+                if !mcp_patterns.contains(&pattern) {
+                    mcp_patterns.push(pattern);
+                }
             }
         }
     }
@@ -2166,7 +2177,7 @@ mod tests {
         assert_eq!(enforcement(stage, Target::Claude), "hybrid-hook");
         assert_eq!(enforcement(stage, Target::Codex), "hybrid-hook");
         assert_eq!(enforcement(stage, Target::Copilot), "hybrid-hook");
-        assert_eq!(enforcement(stage, Target::Cursor), "hybrid-hook");
+        assert_eq!(enforcement(stage, Target::Cursor), "partial-hook");
         let prose_only = Gate {
             satisfied_by: None,
             ..stage.clone()

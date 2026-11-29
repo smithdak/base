@@ -67,8 +67,17 @@ impl Config {
         }
         let source = crate::integrity::read_to_string_no_link(&path)
             .with_context(|| format!("cannot read {}; run `base init`", path.display()))?;
-        let config: Self = toml::from_str(&source)
-            .with_context(|| format!("invalid TOML in {}", path.display()))?;
+        let config: Self = toml::from_str(&source).map_err(|err| {
+            let msg = err.to_string();
+            if msg.contains("unknown field") {
+                anyhow::anyhow!(
+                    "invalid TOML in {}: {err} (this `.base/base.toml` may require a newer `base` release; check `requires-base` and upgrade `base`)",
+                    path.display()
+                )
+            } else {
+                anyhow::anyhow!("invalid TOML in {}: {err}", path.display())
+            }
+        })?;
         config.validate()?;
         Ok(config)
     }
@@ -331,7 +340,7 @@ pub fn validate_id(id: &str, kind: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_branch_name(branch: &str) -> Result<()> {
+pub(crate) fn validate_branch_name(branch: &str) -> Result<()> {
     let invalid = branch.is_empty()
         || branch != branch.trim()
         || branch == "@"

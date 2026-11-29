@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::path::Path;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -14,11 +14,17 @@ use sha2::{Digest, Sha256};
 
 use crate::canon::{Layer, VerifierCheck};
 use crate::cli::VerifyArgs;
+use crate::integrity::{
+    VerifierCheckSigningFields, VerifierSigningFields, canonical_verifier_signing_payload,
+    constant_time_eq, hmac_sha256_hex, is_sha256, load_signing_key,
+};
 use crate::process::{wait_group_timeout, wait_until};
 
+use super::approve::git_head_sha;
 use super::{load_project, print_json, validate_run_slug};
 
 const MAX_CAPTURE_BYTES: usize = 1024 * 1024;
+const FUTURE_CLOCK_SKEW_MINUTES: i64 = 5;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -37,6 +43,16 @@ struct VerifyReport {
     finished_at: String,
     checks: Vec<CheckReport>,
     evidence_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sequence: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    git_head: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suite_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature_alg: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,12 +89,27 @@ pub fn run(project_root: &Path, args: VerifyArgs, json: bool) -> Result<()> {
         );
     }
 
+    let signing_key = if args.sign {
+        Some(load_signing_key(args.key_file.as_deref())?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "--sign requires `--key-file <PATH>` or the `BASE_SIGNING_KEY` environment variable"
+            )
+        })?)
+    } else {
+        None
+    };
+
     let started = Utc::now();
-    let evidence = args
+    let evidence_target = args
         .run
         .as_deref()
-        .map(|slug| reserve_evidence(project_root, slug, &args.suite, started))
+        .map(|slug| prepare_evidence_target(project_root, slug, &args.suite))
         .transpose()?;
+    let suite_sha256 = serde_json::to_vec(&verifier.meta)
+        .ok()
+        .map(|bytes| crate::integrity::digest(&bytes));
+    let git_head = git_head_sha(project_root);
+
     let mut checks = Vec::new();
     for check in &verifier.meta.checks {
         checks.push(run_check(project_root, check));
@@ -94,26 +125,97 @@ pub fn run(project_root: &Path, args: VerifyArgs, json: bool) -> Result<()> {
         Verdict::Pass
     };
     let finished = Utc::now();
-    let report = VerifyReport {
-        suite: args.suite,
+    let started_at = started.to_rfc3339_opts(SecondsFormat::Millis, true);
+    let finished_at = finished.to_rfc3339_opts(SecondsFormat::Millis, true);
+
+    let mut report = VerifyReport {
+        suite: args.suite.clone(),
         description: verifier.meta.description.clone(),
         verdict,
-        started_at: started.to_rfc3339_opts(SecondsFormat::Millis, true),
-        finished_at: finished.to_rfc3339_opts(SecondsFormat::Millis, true),
+        started_at: started_at.clone(),
+        finished_at: finished_at.clone(),
         checks,
-        evidence_path: evidence.as_ref().map(|item| item.relative.clone()),
+        evidence_path: None,
+        sequence: None,
+        git_head: git_head.clone(),
+        suite_sha256: suite_sha256.clone(),
+        signature_alg: None,
+        signature: None,
     };
 
-    if let Some(mut evidence) = evidence {
-        let source = serde_json::to_vec_pretty(&report)?;
-        evidence
-            .file
-            .write_all(&source)
-            .with_context(|| format!("cannot write {}", evidence.path.display()))?;
-        evidence
-            .file
-            .sync_all()
-            .with_context(|| format!("cannot sync {}", evidence.path.display()))?;
+    if let Some(target) = evidence_target {
+        let mut sequence = next_evidence_sequence(&target.directory)?;
+        for suffix in 1..=1000 {
+            let file_name = if suffix == 1 {
+                format!(
+                    "{}-{}-s{}-p{}.json",
+                    args.suite,
+                    finished.format("%Y%m%dT%H%M%S%.3fZ"),
+                    sequence,
+                    std::process::id()
+                )
+            } else {
+                format!(
+                    "{}-{}-s{}-p{}-{suffix}.json",
+                    args.suite,
+                    finished.format("%Y%m%dT%H%M%S%.3fZ"),
+                    sequence,
+                    std::process::id()
+                )
+            };
+            let dest_path = target.directory.join(&file_name);
+            let rel_path = dest_path
+                .strip_prefix(project_root)
+                .expect("verification evidence is below project")
+                .to_string_lossy()
+                .replace('\\', "/");
+
+            report.evidence_path = Some(rel_path.clone());
+            report.sequence = Some(sequence);
+            if let Some(key) = signing_key.as_deref() {
+                let sig = sign_verify_report(
+                    key,
+                    &report,
+                    Some(rel_path.as_str()),
+                    Some(sequence),
+                    git_head.as_deref(),
+                    suite_sha256.as_deref(),
+                );
+                report.signature_alg = Some("hmac-sha256".to_owned());
+                report.signature = Some(sig);
+            }
+
+            let source = serde_json::to_vec_pretty(&report)?;
+            let mut tmp =
+                tempfile::NamedTempFile::new_in(&target.directory).with_context(|| {
+                    format!(
+                        "cannot create temp evidence in {}",
+                        target.directory.display()
+                    )
+                })?;
+            std::io::Write::write_all(&mut tmp, &source).with_context(|| {
+                format!("cannot write temp evidence for {}", dest_path.display())
+            })?;
+            tmp.as_file().sync_all().with_context(|| {
+                format!("cannot sync temp evidence for {}", dest_path.display())
+            })?;
+            match tmp.persist_noclobber(&dest_path) {
+                Ok(_) => break,
+                Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => {
+                    sequence = next_evidence_sequence(&target.directory)?.max(sequence + 1);
+                    if suffix == 1000 {
+                        bail!(
+                            "could not reserve a unique verifier evidence path under {}",
+                            target.directory.display()
+                        );
+                    }
+                }
+                Err(err) => {
+                    return Err(err.error)
+                        .with_context(|| format!("cannot publish {}", dest_path.display()));
+                }
+            }
+        }
     }
 
     if json {
@@ -159,6 +261,7 @@ fn run_check(project_root: &Path, check: &VerifierCheck) -> CheckReport {
     command
         .args(&check.run[1..])
         .current_dir(&cwd_path)
+        .env_remove("BASE_SIGNING_KEY")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -337,18 +440,12 @@ fn read_stream(mut reader: impl Read, retain: bool) -> io::Result<StreamCapture>
     })
 }
 
-struct EvidenceFile {
-    file: File,
-    path: std::path::PathBuf,
-    relative: String,
+struct EvidenceTarget {
+    directory: PathBuf,
 }
 
-fn reserve_evidence(
-    project_root: &Path,
-    slug: &str,
-    suite: &str,
-    at: chrono::DateTime<Utc>,
-) -> Result<EvidenceFile> {
+fn prepare_evidence_target(project_root: &Path, slug: &str, suite: &str) -> Result<EvidenceTarget> {
+    let _ = suite;
     validate_run_slug(slug)?;
     match crate::integrity::probe_relative_path(project_root, &format!(".base/runs/{slug}"))? {
         crate::integrity::RelativePathState::RegularDir => {}
@@ -377,46 +474,212 @@ fn reserve_evidence(
             }
         }
     }
-    let run = project_root.join(".base/runs").join(slug);
-    let stem = format!(
-        "{}-{}-p{}",
-        suite,
-        at.format("%Y%m%dT%H%M%S%.3fZ"),
-        std::process::id()
-    );
-    let directory = run.join("evidence/verifications");
+    let directory = project_root
+        .join(".base/runs")
+        .join(slug)
+        .join("evidence/verifications");
     fs::create_dir_all(&directory)
         .with_context(|| format!("cannot create {}", directory.display()))?;
-    for suffix in 1..=1000 {
-        let name = if suffix == 1 {
-            format!("{stem}.json")
-        } else {
-            format!("{stem}-{suffix}.json")
+    Ok(EvidenceTarget { directory })
+}
+
+fn next_evidence_sequence(directory: &Path) -> Result<u64> {
+    let mut max_seq = 0_u64;
+    let Ok(entries) = fs::read_dir(directory) else {
+        return Ok(1);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
         };
-        let path = directory.join(name);
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => {
-                let relative = path
-                    .strip_prefix(project_root)
-                    .expect("verification evidence is below project")
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                return Ok(EvidenceFile {
-                    file,
-                    path,
-                    relative,
-                });
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                return Err(error).with_context(|| format!("cannot reserve {}", path.display()));
-            }
+        if crate::integrity::is_link_or_reparse_point(&meta) || !meta.is_file() {
+            continue;
+        }
+        if let Ok(bytes) = fs::read(&path)
+            && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            && let Some(seq) = val.get("sequence").and_then(serde_json::Value::as_u64)
+            && seq < u64::MAX
+        {
+            max_seq = max_seq.max(seq);
         }
     }
-    bail!(
-        "could not reserve a unique verifier evidence path under {}",
-        directory.display()
-    )
+    Ok(max_seq.saturating_add(1))
+}
+
+fn sign_verify_report(
+    key: &[u8],
+    report: &VerifyReport,
+    evidence_path: Option<&str>,
+    sequence: Option<u64>,
+    git_head: Option<&str>,
+    suite_sha256: Option<&str>,
+) -> String {
+    let check_fields: Vec<VerifierCheckSigningFields<'_>> = report
+        .checks
+        .iter()
+        .map(|check| {
+            let verdict = match check.verdict {
+                Verdict::Pass => "pass",
+                Verdict::Fail => "fail",
+                Verdict::Inconclusive => "inconclusive",
+            };
+            VerifierCheckSigningFields {
+                id: &check.id,
+                verdict,
+                exit_code: check.exit_code,
+                stdout_sha256: &check.stdout_sha256,
+                stderr_sha256: &check.stderr_sha256,
+                output_truncated: check.output_truncated,
+            }
+        })
+        .collect();
+    let verdict = match report.verdict {
+        Verdict::Pass => "pass",
+        Verdict::Fail => "fail",
+        Verdict::Inconclusive => "inconclusive",
+    };
+    let payload = canonical_verifier_signing_payload(&VerifierSigningFields {
+        suite: &report.suite,
+        verdict,
+        started_at: &report.started_at,
+        finished_at: &report.finished_at,
+        evidence_path,
+        sequence,
+        git_head,
+        suite_sha256,
+        checks: &check_fields,
+    });
+    hmac_sha256_hex(key, &payload)
+}
+
+pub(crate) fn parse_verifier_finished_at(finished_at: &str) -> Result<i64> {
+    let dt = chrono::DateTime::parse_from_rfc3339(finished_at)
+        .ok()
+        .ok_or_else(|| {
+            anyhow::anyhow!("missing or invalid finished_at timestamp `{finished_at}`")
+        })?;
+    let max_allowed = Utc::now() + chrono::Duration::minutes(FUTURE_CLOCK_SKEW_MINUTES);
+    if dt.with_timezone(&Utc) > max_allowed {
+        bail!(
+            "finished_at timestamp `{finished_at}` is unreasonably in the future (> {FUTURE_CLOCK_SKEW_MINUTES}m clock skew)"
+        );
+    }
+    dt.timestamp_nanos_opt().ok_or_else(|| {
+        anyhow::anyhow!("finished_at timestamp `{finished_at}` is outside representable range")
+    })
+}
+
+pub(crate) fn verify_evidence_signature_value(
+    value: &serde_json::Value,
+    expected_evidence_path: &str,
+    signing_key: Option<&[u8]>,
+    require_signed: bool,
+) -> std::result::Result<&'static str, String> {
+    let sig = value.get("signature").and_then(serde_json::Value::as_str);
+    let alg = value
+        .get("signature_alg")
+        .and_then(serde_json::Value::as_str);
+    if sig.is_none() && alg.is_none() {
+        return if require_signed {
+            Err("verifier receipt is unsigned (--require-signed is active)".to_owned())
+        } else {
+            Ok("unsigned")
+        };
+    }
+    if alg != Some("hmac-sha256") || !sig.is_some_and(is_sha256) {
+        return Err("verifier receipt has malformed signature metadata".to_owned());
+    }
+    let evidence_path = value
+        .get("evidence_path")
+        .and_then(serde_json::Value::as_str);
+    if evidence_path != Some(expected_evidence_path) {
+        return Err(format!(
+            "signed verifier receipt evidence_path `{}` does not match `{expected_evidence_path}` (possible cross-run replay)",
+            evidence_path.unwrap_or("<missing>")
+        ));
+    }
+    let Some(key) = signing_key else {
+        return Err(
+            "signed verifier receipt could not be verified without `--key-file` or `BASE_SIGNING_KEY`"
+                .to_owned(),
+        );
+    };
+
+    let suite = value
+        .get("suite")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let verdict = value
+        .get("verdict")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let started_at = value
+        .get("started_at")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let finished_at = value
+        .get("finished_at")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let sequence = value.get("sequence").and_then(serde_json::Value::as_u64);
+    let git_head = value.get("git_head").and_then(serde_json::Value::as_str);
+    let suite_sha256 = value
+        .get("suite_sha256")
+        .and_then(serde_json::Value::as_str);
+    let checks_raw = value
+        .get("checks")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "signed verifier receipt is missing checks array".to_owned())?;
+    let mut checks_buf = Vec::with_capacity(checks_raw.len());
+    for c in checks_raw {
+        checks_buf.push(VerifierCheckSigningFields {
+            id: c
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(""),
+            verdict: c
+                .get("verdict")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(""),
+            exit_code: c
+                .get("exit_code")
+                .and_then(serde_json::Value::as_i64)
+                .and_then(|v| i32::try_from(v).ok()),
+            stdout_sha256: c
+                .get("stdout_sha256")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(""),
+            stderr_sha256: c
+                .get("stderr_sha256")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(""),
+            output_truncated: c
+                .get("output_truncated")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        });
+    }
+    let payload = canonical_verifier_signing_payload(&VerifierSigningFields {
+        suite,
+        verdict,
+        started_at,
+        finished_at,
+        evidence_path,
+        sequence,
+        git_head,
+        suite_sha256,
+        checks: &checks_buf,
+    });
+    let expected = hmac_sha256_hex(key, &payload);
+    if constant_time_eq(sig.expect("checked").as_bytes(), expected.as_bytes()) {
+        Ok("verified")
+    } else {
+        Err("verifier receipt HMAC-SHA256 signature verification failed".to_owned())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -425,10 +688,52 @@ pub(crate) struct VerifierEvidenceMatch {
     pub sha256: String,
 }
 
-pub(crate) fn latest_passing_verifier_evidence(
+pub(crate) fn git_repo_is_shallow(project_root: &Path) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["rev-parse", "--is-shallow-repository"])
+        .output()
+        .ok()
+        .is_some_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "true")
+}
+
+pub(crate) fn git_head_reachable(project_root: &Path, git_head: &str) -> bool {
+    if !(7..=64).contains(&git_head.len()) || !git_head.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["cat-file", "-e", &format!("{git_head}^{{commit}}")])
+        .output()
+        .ok()
+        .is_some_and(|o| o.status.success())
+}
+
+pub(crate) fn latest_passing_verifier_evidence_with_key_file(
     project_root: &Path,
     run_slug: &str,
     suite: &str,
+    key_file: Option<&Path>,
+) -> Result<VerifierEvidenceMatch> {
+    let signing_key = load_signing_key(key_file)?;
+    let require_signed = signing_key.is_some();
+    latest_passing_verifier_evidence_checked(
+        project_root,
+        run_slug,
+        suite,
+        signing_key.as_deref(),
+        require_signed,
+    )
+}
+
+pub(crate) fn latest_passing_verifier_evidence_checked(
+    project_root: &Path,
+    run_slug: &str,
+    suite: &str,
+    signing_key: Option<&[u8]>,
+    require_signed: bool,
 ) -> Result<VerifierEvidenceMatch> {
     validate_run_slug(run_slug)?;
     crate::config::validate_id(suite, "verifier suite")?;
@@ -461,6 +766,7 @@ pub(crate) fn latest_passing_verifier_evidence(
     entries.sort_by_key(|e| e.file_name());
 
     struct Candidate {
+        sequence: u64,
         ts_nanos: i64,
         finished_at: String,
         rel: String,
@@ -495,6 +801,7 @@ pub(crate) fn latest_passing_verifier_evidence(
             Err(err) => {
                 if file_name.starts_with(&file_prefix) {
                     candidates.push(Candidate {
+                        sequence: u64::MAX,
                         ts_nanos: i64::MAX,
                         finished_at: String::new(),
                         rel,
@@ -516,6 +823,7 @@ pub(crate) fn latest_passing_verifier_evidence(
             _ => {
                 if file_name.starts_with(&file_prefix) {
                     candidates.push(Candidate {
+                        sequence: u64::MAX,
                         ts_nanos: i64::MAX,
                         finished_at: String::new(),
                         rel,
@@ -541,37 +849,49 @@ pub(crate) fn latest_passing_verifier_evidence(
             .and_then(serde_json::Value::as_str)
             .unwrap_or("")
             .to_owned();
+        let sequence = value
+            .get("sequence")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
         let checks = value.get("checks").and_then(serde_json::Value::as_array);
-        let parsed_ts = chrono::DateTime::parse_from_rfc3339(&finished_at)
-            .ok()
-            .and_then(|dt| dt.timestamp_nanos_opt());
-        let (checks_passed, checks_total, ts_nanos, malformed_reason) = match (checks, parsed_ts) {
-            (Some(list), Some(ts)) => (
-                list.iter()
-                    .filter(|c| {
-                        c.get("verdict").and_then(serde_json::Value::as_str) == Some("pass")
-                    })
-                    .count(),
-                list.len(),
-                ts,
-                None,
-            ),
-            (None, _) => (
-                0,
-                0,
-                i64::MAX,
-                Some("missing checks array in verifier report".to_owned()),
-            ),
-            (Some(_), None) => (
-                0,
-                0,
-                i64::MAX,
-                Some(format!(
-                    "missing or invalid finished_at timestamp `{finished_at}`"
-                )),
-            ),
+        let parsed_ts = parse_verifier_finished_at(&finished_at);
+        let sig_check = verify_evidence_signature_value(&value, &rel, signing_key, require_signed);
+        let git_head_err = if let Some(head) =
+            value.get("git_head").and_then(serde_json::Value::as_str)
+            && project_root.join(".git").exists()
+            && !git_repo_is_shallow(project_root)
+            && !git_head_reachable(project_root, head)
+        {
+            Some(format!(
+                "verifier evidence `{rel}` references unreachable git_head `{head}` (possible cross-repository replay)"
+            ))
+        } else {
+            None
         };
+        let (checks_passed, checks_total, ts_nanos, malformed_reason) =
+            match (checks, parsed_ts, sig_check, git_head_err) {
+                (_, _, _, Some(head_err)) => (0, 0, i64::MAX, Some(head_err)),
+                (Some(list), Ok(ts), Ok(_), None) => (
+                    list.iter()
+                        .filter(|c| {
+                            c.get("verdict").and_then(serde_json::Value::as_str) == Some("pass")
+                        })
+                        .count(),
+                    list.len(),
+                    ts,
+                    None,
+                ),
+                (None, _, _, None) => (
+                    0,
+                    0,
+                    i64::MAX,
+                    Some("missing checks array in verifier report".to_owned()),
+                ),
+                (Some(_), Err(err), _, None) => (0, 0, i64::MAX, Some(err.to_string())),
+                (Some(_), Ok(_), Err(sig_err), None) => (0, 0, i64::MAX, Some(sig_err)),
+            };
         candidates.push(Candidate {
+            sequence,
             ts_nanos,
             finished_at,
             rel,
@@ -590,8 +910,9 @@ pub(crate) fn latest_passing_verifier_evidence(
     }
 
     candidates.sort_by(|a, b| {
-        b.ts_nanos
-            .cmp(&a.ts_nanos)
+        b.sequence
+            .cmp(&a.sequence)
+            .then_with(|| b.ts_nanos.cmp(&a.ts_nanos))
             .then_with(|| b.finished_at.cmp(&a.finished_at))
             .then_with(|| b.rel.cmp(&a.rel))
     });

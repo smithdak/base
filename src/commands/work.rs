@@ -46,6 +46,14 @@ struct WorkBoard {
     done: Vec<WorkItem>,
 }
 
+struct MoveItemOpts {
+    status: WorkStatus,
+    verdict: Option<WorkVerdict>,
+    run: Option<String>,
+    require_verifier: Option<String>,
+    key_file: Option<PathBuf>,
+}
+
 pub fn run(project_root: &Path, args: WorkArgs, json: bool) -> Result<()> {
     match args.command {
         WorkCommand::List { status } => list(project_root, status, json),
@@ -61,13 +69,17 @@ pub fn run(project_root: &Path, args: WorkArgs, json: bool) -> Result<()> {
             verdict,
             run,
             require_verifier,
+            key_file,
         } => move_item(
             project_root,
             &id,
-            status,
-            verdict,
-            run,
-            require_verifier,
+            MoveItemOpts {
+                status,
+                verdict,
+                run,
+                require_verifier,
+                key_file,
+            },
             json,
         ),
         WorkCommand::Board => board(project_root, json),
@@ -244,15 +256,14 @@ fn show(project_root: &Path, id: &str, json: bool) -> Result<()> {
     }
 }
 
-fn move_item(
-    project_root: &Path,
-    id: &str,
-    status: WorkStatus,
-    verdict: Option<WorkVerdict>,
-    run: Option<String>,
-    require_verifier: Option<String>,
-    json: bool,
-) -> Result<()> {
+fn move_item(project_root: &Path, id: &str, opts: MoveItemOpts, json: bool) -> Result<()> {
+    let MoveItemOpts {
+        status,
+        verdict,
+        run,
+        require_verifier,
+        key_file,
+    } = opts;
     if let Some(run_slug) = &run {
         super::validate_run_slug(run_slug)?;
         match crate::integrity::probe_relative_path(
@@ -305,7 +316,12 @@ fn move_item(
             let run_slug = run
                 .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("--require-verifier requires `--run <RUN>`"))?;
-            super::verify::latest_passing_verifier_evidence(project_root, run_slug, suite)?;
+            super::verify::latest_passing_verifier_evidence_with_key_file(
+                project_root,
+                run_slug,
+                suite,
+                key_file.as_deref(),
+            )?;
         }
         item.meta.verdict = verdict;
     } else if verdict.is_some() {

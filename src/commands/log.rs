@@ -107,6 +107,10 @@ struct ApprovalAuditRecord {
     signature_status: String,
     path: String,
     sha256: String,
+    #[serde(skip)]
+    non_canonical_lines: bool,
+    #[serde(skip)]
+    empty_note: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -129,6 +133,11 @@ struct VerifierAuditRecord {
     finished_at: String,
     checks_total: usize,
     checks_passed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sequence: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    git_head: Option<String>,
+    signature_status: String,
     path: String,
     sha256: String,
 }
@@ -186,7 +195,7 @@ fn run_audit(project_root: &Path, args: &LogArgs, history: Vec<Value>, json: boo
         args.slug.as_deref(),
         history,
         signing_key.as_deref(),
-        args.require_signed,
+        args.require_signed || args.key_file.is_some(),
     )?;
 
     if let Some(export_path) = &args.export {
@@ -328,6 +337,8 @@ fn build_audit_packet(
         project_root,
         &run_dirs,
         &config.gates,
+        signing_key,
+        require_signed,
         &mut manifest_map,
         &mut posture_notes,
     )?;
@@ -336,12 +347,15 @@ fn build_audit_packet(
     let verifiers = artifacts.verifiers;
 
     verify_approvals(
+        project_root,
         &config.gates,
         &mut approvals,
         &verifiers,
         &artifacts.request_digests,
-        signing_key,
-        require_signed,
+        ApprovalVerifyOpts {
+            signing_key,
+            require_signed,
+        },
         &mut posture_notes,
     );
 
@@ -833,6 +847,8 @@ fn collect_run_artifacts(
     project_root: &Path,
     run_dirs: &[(String, PathBuf)],
     gates: &[Gate],
+    signing_key: Option<&[u8]>,
+    require_signed: bool,
     manifest: &mut BTreeMap<String, String>,
     posture_notes: &mut Vec<String>,
 ) -> Result<RunArtifactsCollection> {
@@ -994,6 +1010,51 @@ fn collect_run_artifacts(
                         } else {
                             verdict.to_owned()
                         };
+                        let finished_at = value
+                            .get("finished_at")
+                            .and_then(Value::as_str)
+                            .unwrap_or("-")
+                            .to_owned();
+                        if let Err(ts_err) = super::verify::parse_verifier_finished_at(&finished_at)
+                        {
+                            posture_notes.push(format!(
+                                "verifier evidence `{rel}` timestamp failed verification: {ts_err}"
+                            ));
+                        }
+                        let signature_status = match super::verify::verify_evidence_signature_value(
+                            &value,
+                            &rel,
+                            signing_key,
+                            require_signed,
+                        ) {
+                            Ok(status) => status.to_owned(),
+                            Err(sig_err) => {
+                                posture_notes.push(format!(
+                                    "verifier evidence `{rel}` signature issue: {sig_err}"
+                                ));
+                                if sig_err.contains("without `--key-file`") {
+                                    "unverified-no-key".to_owned()
+                                } else if sig_err.contains("unsigned") {
+                                    "unsigned".to_owned()
+                                } else {
+                                    "invalid".to_owned()
+                                }
+                            }
+                        };
+                        let sequence = value.get("sequence").and_then(Value::as_u64);
+                        let git_head = value
+                            .get("git_head")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                        if let Some(ref ev_head) = git_head
+                            && project_root.join(".git").exists()
+                            && !super::verify::git_repo_is_shallow(project_root)
+                            && !super::verify::git_head_reachable(project_root, ev_head)
+                        {
+                            posture_notes.push(format!(
+                                "verifier evidence `{rel}` references unreachable git_head `{ev_head}` (possible cross-repository replay)"
+                            ));
+                        }
                         verifiers.push(VerifierAuditRecord {
                             run: run_name.clone(),
                             suite: suite.to_owned(),
@@ -1003,13 +1064,12 @@ fn collect_run_artifacts(
                                 .and_then(Value::as_str)
                                 .unwrap_or("-")
                                 .to_owned(),
-                            finished_at: value
-                                .get("finished_at")
-                                .and_then(Value::as_str)
-                                .unwrap_or("-")
-                                .to_owned(),
+                            finished_at,
                             checks_total: checks.len(),
                             checks_passed,
+                            sequence,
+                            git_head,
+                            signature_status,
                             path: rel,
                             sha256: sha,
                         });
@@ -1033,20 +1093,36 @@ fn collect_run_artifacts(
     })
 }
 
+struct ApprovalVerifyOpts<'a> {
+    signing_key: Option<&'a [u8]>,
+    require_signed: bool,
+}
+
 fn verify_approvals(
+    project_root: &Path,
     gates: &[Gate],
     approvals: &mut [ApprovalAuditRecord],
     verifiers: &[VerifierAuditRecord],
     request_digests: &BTreeMap<String, String>,
-    signing_key: Option<&[u8]>,
-    require_signed: bool,
+    opts: ApprovalVerifyOpts<'_>,
     posture_notes: &mut Vec<String>,
 ) {
+    let ApprovalVerifyOpts {
+        signing_key,
+        require_signed,
+    } = opts;
     let gate_map: BTreeMap<&str, &Gate> = gates.iter().map(|g| (g.id.as_str(), g)).collect();
     let verifier_by_key: BTreeMap<(&str, &str), &VerifierAuditRecord> = verifiers
         .iter()
         .map(|v| ((v.run.as_str(), v.path.as_str()), v))
         .collect();
+    let is_shallow_git = std::process::Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["rev-parse", "--is-shallow-repository"])
+        .output()
+        .ok()
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "true");
 
     for approval in approvals.iter_mut() {
         let mut binding_issues = 0usize;
@@ -1126,6 +1202,13 @@ fn verify_approvals(
                         approval.path, verifier.verdict
                     ));
                 }
+                if require_signed && verifier.signature_status != "verified" {
+                    binding_issues += 1;
+                    posture_notes.push(format!(
+                        "approval `{}` cites verifier evidence `{ev_path}` with signature posture `{}` (--require-signed is active)",
+                        approval.path, verifier.signature_status
+                    ));
+                }
                 if let Some(rec_sha) = &approval.evidence_sha256
                     && !constant_time_eq(rec_sha.as_bytes(), verifier.sha256.as_bytes())
                 {
@@ -1148,6 +1231,17 @@ fn verify_approvals(
                     posture_notes.push(format!(
                         "approval `{}` requires verifier `{req_suite}` but evidence `{ev_path}` is for `{}`",
                         approval.path, verifier.suite
+                    ));
+                }
+                if let Some(ev_head) = &verifier.git_head
+                    && !is_shallow_git
+                    && project_root.join(".git").exists()
+                    && !super::verify::git_head_reachable(project_root, ev_head)
+                {
+                    binding_issues += 1;
+                    posture_notes.push(format!(
+                        "approval `{}` verifier evidence `{ev_path}` references unreachable git_head `{ev_head}` (possible cross-repository replay)",
+                        approval.path
                     ));
                 }
             } else {
@@ -1184,33 +1278,32 @@ fn verify_approvals(
                 .filter(|v| v.run == approval.run && &v.suite == cfg_suite)
                 .collect();
             for report in &matching_reports {
-                if chrono::DateTime::parse_from_rfc3339(&report.finished_at)
-                    .ok()
-                    .and_then(|dt| dt.timestamp_nanos_opt())
-                    .is_none()
-                {
+                if super::verify::parse_verifier_finished_at(&report.finished_at).is_err() {
                     binding_issues += 1;
-                    posture_notes.push(format!(
-                        "verifier report `{}` has missing or invalid finished_at timestamp `{}`",
-                        report.path, report.finished_at
-                    ));
                 }
             }
             let latest_for_suite = matching_reports.into_iter().max_by(|a, b| {
-                let a_ts = chrono::DateTime::parse_from_rfc3339(&a.finished_at)
-                    .ok()
-                    .and_then(|dt| dt.timestamp_nanos_opt())
-                    .unwrap_or(i64::MAX);
-                let b_ts = chrono::DateTime::parse_from_rfc3339(&b.finished_at)
-                    .ok()
-                    .and_then(|dt| dt.timestamp_nanos_opt())
-                    .unwrap_or(i64::MAX);
-                a_ts.cmp(&b_ts)
+                let a_ts =
+                    super::verify::parse_verifier_finished_at(&a.finished_at).unwrap_or(i64::MAX);
+                let b_ts =
+                    super::verify::parse_verifier_finished_at(&b.finished_at).unwrap_or(i64::MAX);
+                a.sequence
+                    .unwrap_or(0)
+                    .cmp(&b.sequence.unwrap_or(0))
+                    .then_with(|| a_ts.cmp(&b_ts))
                     .then_with(|| a.finished_at.cmp(&b.finished_at))
                     .then_with(|| a.path.cmp(&b.path))
             });
             match latest_for_suite {
-                Some(latest) if latest.verdict.eq_ignore_ascii_case("pass") => {}
+                Some(latest) if latest.verdict.eq_ignore_ascii_case("pass") => {
+                    if require_signed && latest.signature_status != "verified" {
+                        binding_issues += 1;
+                        posture_notes.push(format!(
+                            "gate `{}` requires signed verifier `{cfg_suite}` evidence, but `{}` is `{}` (--require-signed is active)",
+                            gate.id, latest.path, latest.signature_status
+                        ));
+                    }
+                }
                 Some(latest) => {
                     binding_issues += 1;
                     posture_notes.push(format!(
@@ -1228,6 +1321,33 @@ fn verify_approvals(
             }
         }
 
+        if let Some(head) = &approval.git_head
+            && !is_shallow_git
+            && project_root.join(".git").exists()
+            && !super::verify::git_head_reachable(project_root, head)
+        {
+            binding_issues += 1;
+            posture_notes.push(format!(
+                "approval `{}` references unreachable git-head `{head}` (possible cross-repository replay)",
+                approval.path
+            ));
+        }
+
+        if approval.non_canonical_lines {
+            binding_issues += 1;
+            posture_notes.push(format!(
+                "approval `{}` contains non-canonical lines",
+                approval.path
+            ));
+        }
+        if approval.empty_note {
+            binding_issues += 1;
+            posture_notes.push(format!(
+                "approval `{}` has an empty `- note:` field",
+                approval.path
+            ));
+        }
+
         approval.binding_status = if binding_issues > 0 {
             "mismatch".to_owned()
         } else if approval.request_sha256.is_some() {
@@ -1241,11 +1361,13 @@ fn verify_approvals(
             let valid_format = approval.signature_alg.as_deref() == Some("hmac-sha256")
                 && approval.signature.as_deref().is_some_and(is_sha256)
                 && approval.request_sha256.as_deref().is_some_and(is_sha256)
-                && !approval.verdict.eq_ignore_ascii_case("malformed");
+                && !approval.verdict.eq_ignore_ascii_case("malformed")
+                && !approval.non_canonical_lines
+                && !approval.empty_note;
             if !valid_format {
                 approval.signature_status = "invalid".to_owned();
                 posture_notes.push(format!(
-                    "approval `{}` has malformed signature metadata",
+                    "approval `{}` has invalid or non-canonical signed metadata",
                     approval.path
                 ));
             } else if let Some(key) = signing_key {
@@ -1316,6 +1438,9 @@ fn parse_approval_record(
     let mut signature = None;
     let mut seen_keys: BTreeSet<&'static str> = BTreeSet::new();
     let mut duplicate_keys = false;
+    let mut non_canonical_lines = false;
+    let mut empty_note = false;
+    let mut saw_header = false;
 
     for line in text.lines() {
         let trimmed = line.trim();
@@ -1342,7 +1467,11 @@ fn parse_approval_record(
             at = rest.trim().to_owned();
         } else if let Some(rest) = trimmed.strip_prefix("- note:") {
             assign_unique("note", &mut seen_keys, &mut duplicate_keys);
-            note = Some(rest.trim().to_owned());
+            let val = rest.trim();
+            if val.is_empty() {
+                empty_note = true;
+            }
+            note = Some(val.to_owned());
         } else if let Some(rest) = trimmed.strip_prefix("- request-sha256:") {
             assign_unique("request-sha256", &mut seen_keys, &mut duplicate_keys);
             request_sha256 = Some(rest.trim().to_owned());
@@ -1364,6 +1493,11 @@ fn parse_approval_record(
         } else if let Some(rest) = trimmed.strip_prefix("- signature:") {
             assign_unique("signature", &mut seen_keys, &mut duplicate_keys);
             signature = Some(rest.trim().to_owned());
+        } else if trimmed.is_empty() {
+        } else if !saw_header && trimmed.starts_with("# Gate decision:") {
+            saw_header = true;
+        } else {
+            non_canonical_lines = true;
         }
     }
     if gate.is_empty() {
@@ -1410,6 +1544,8 @@ fn parse_approval_record(
         signature_status: "unsigned".to_owned(),
         path: path.to_owned(),
         sha256: sha256.to_owned(),
+        non_canonical_lines,
+        empty_note,
     }
 }
 

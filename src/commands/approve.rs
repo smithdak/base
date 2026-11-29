@@ -1,5 +1,5 @@
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
+use std::io;
 use std::path::Path;
 use std::process::Command;
 
@@ -14,8 +14,25 @@ use crate::integrity::{
     hmac_sha256_hex, load_signing_key, probe_relative_path, read_safe_relative_file,
 };
 
-use super::verify::latest_passing_verifier_evidence;
+use super::verify::latest_passing_verifier_evidence_checked;
 use super::{print_json, validate_run_slug};
+
+const AGENT_SESSION_ENV_MARKERS: [&str; 8] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CODEX_THREAD_ID",
+    "CURSOR_AGENT",
+    "GEMINI_CLI",
+    "ANTIGRAVITY_AGENT",
+    "GITHUB_COPILOT_CLI",
+    "BASE_AGENT_SESSION",
+];
+
+fn in_agent_session() -> Option<&'static str> {
+    AGENT_SESSION_ENV_MARKERS.into_iter().find(|var| {
+        std::env::var_os(var).is_some_and(|val| !val.is_empty() && val != "0" && val != "false")
+    })
+}
 
 #[derive(Debug, Serialize)]
 struct ApprovalReport {
@@ -44,6 +61,21 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
     if let Some(suite) = &args.require_verifier {
         validate_id(suite, "verifier suite")?;
     }
+    let signing_key = if args.sign {
+        Some(load_signing_key(args.key_file.as_deref())?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "--sign requires `--key-file <PATH>` or the `BASE_SIGNING_KEY` environment variable"
+            )
+        })?)
+    } else {
+        if let Some(marker) = in_agent_session() {
+            bail!(
+                "`base approve` refused inside agent session (`{marker}` is set); run from a human terminal or authenticate with `--sign`"
+            );
+        }
+        None
+    };
+
     let config = Config::load(project_root)?;
     let Some(gate) = config.gate(&args.gate) else {
         bail!(
@@ -104,6 +136,12 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
         bail!("approval path `{at}` traverses a symlink or reparse point");
     }
     let artifact = run_folder.join(&relative);
+    if fs::symlink_metadata(&artifact).is_ok() {
+        bail!(
+            "approval record already exists at .base/runs/{}/{relative}; verdicts are immutable — a changed decision belongs in a new run",
+            args.run
+        );
+    }
 
     let verdict = if args.deny { "denied" } else { "approved" };
     let by = args
@@ -122,21 +160,13 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
     let evidence_match = if !args.deny
         && let Some(suite) = effective_verifier.as_deref()
     {
-        Some(latest_passing_verifier_evidence(
+        Some(latest_passing_verifier_evidence_checked(
             project_root,
             &args.run,
             suite,
+            signing_key.as_deref(),
+            signing_key.is_some(),
         )?)
-    } else {
-        None
-    };
-
-    let signing_key = if args.sign {
-        Some(load_signing_key(args.key_file.as_deref())?.ok_or_else(|| {
-            anyhow::anyhow!(
-                "--sign requires `--key-file <PATH>` or the `BASE_SIGNING_KEY` environment variable"
-            )
-        })?)
     } else {
         None
     };
@@ -188,30 +218,24 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
         record.push_str(&format!("- signature: {sig}\n"));
     }
 
-    if let Some(parent) = artifact.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("cannot create {}", parent.display()))?;
-    }
-    let mut file = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&artifact)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+    let parent = artifact.parent().expect("approval artifact has parent");
+    fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("cannot reserve temporary file under {}", parent.display()))?;
+    std::io::Write::write_all(&mut tmp, record.as_bytes())
+        .with_context(|| format!("cannot write {}", artifact.display()))?;
+    tmp.as_file()
+        .sync_all()
+        .with_context(|| format!("cannot sync {}", artifact.display()))?;
+    if let Err(err) = tmp.persist_noclobber(&artifact) {
+        if err.error.kind() == io::ErrorKind::AlreadyExists {
             bail!(
                 "approval record already exists at .base/runs/{}/{relative}; verdicts are immutable — a changed decision belongs in a new run",
                 args.run
             );
         }
-        Err(error) => {
-            return Err(error).with_context(|| format!("cannot reserve {}", artifact.display()));
-        }
-    };
-    file.write_all(record.as_bytes())
-        .with_context(|| format!("cannot write {}", artifact.display()))?;
-    file.sync_all()
-        .with_context(|| format!("cannot sync {}", artifact.display()))?;
+        return Err(err.error).with_context(|| format!("cannot write {}", artifact.display()));
+    }
 
     let report = ApprovalReport {
         path: format!(".base/runs/{}/{relative}", args.run),
@@ -238,7 +262,7 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn git_head_sha(project_root: &Path) -> Option<String> {
+pub(super) fn git_head_sha(project_root: &Path) -> Option<String> {
     Command::new("git")
         .arg("-C")
         .arg(project_root)

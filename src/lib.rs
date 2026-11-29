@@ -20,7 +20,17 @@ pub fn find_project_root(start: &Path) -> Result<PathBuf> {
         .with_context(|| format!("cannot resolve {}", start.display()))?;
 
     for directory in start.ancestors() {
-        if directory.join(".base/base.toml").is_file() || directory.join(".git").exists() {
+        if directory.join(".base/base.toml").is_file() {
+            return Ok(directory.to_path_buf());
+        }
+    }
+    for directory in start.ancestors() {
+        if directory.join(".base").is_dir() {
+            return Ok(directory.to_path_buf());
+        }
+    }
+    for directory in start.ancestors() {
+        if directory.join(".git").exists() {
             return Ok(directory.to_path_buf());
         }
     }

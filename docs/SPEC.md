@@ -118,14 +118,17 @@ CLI-level winner. Stage-approval gates may declare `require-verifier = "<suite>"
 `<suite>` under `.base/runs/<slug>/evidence/verifications/` passed all checks (stale prior passes
 after a newer failure are rejected; `--deny` remains allowed without passing verification). Approvers
 may also pass `--sign [--key-file <PATH>]` (or set `BASE_SIGNING_KEY`) to attach a pure-Rust RFC 2104
-HMAC-SHA256 signature over the canonical bound payload, which `base log --verify [--key-file] [--require-signed]`
-recomputes in constant time alongside request/evidence digest bindings, cross-gate path matching, and
+HMAC-SHA256 signature over the canonical bound payload (and on `base verify --run --sign` to sign
+verifier receipts with `base-verifier-v1` + monotonic sequence numbers), which `base log --verify [--key-file] [--require-signed]`
+recomputes in constant time alongside request/evidence digest bindings, monotonic evidence ordering,
+non-future receipt timestamps, cross-gate path matching, and
 `.base/history.jsonl` validity. HMAC-SHA256 uses a shared symmetric secret between signer and CI
 verifier: it detects post-signing tampering and proves secret possession, whereas asymmetric multi-party
 non-repudiation stays outside this symmetric primitive. Hooks deny ordinary agent writes to
-configured response paths and deny covered mutation while a request lacks a response. Approval resumes
+control-plane files, responded `.request` files, and
+configured response paths, and deny covered mutation while a request lacks a response. Approval resumes
 mechanically; denial is terminal for that plan, but routing it to `record aborted` remains
-behavioral, so fidelity is `hybrid-hook`. While `by` stays operator-entered, `base work move <id> done --verdict pass --run <slug> --require-verifier <suite>` likewise gates work closure on latest passing proof.
+behavioral, so fidelity is `hybrid-hook`. While `by` stays operator-entered, `base work move <id> done --verdict pass --run <slug> --require-verifier <suite> [--key-file <PATH>]` likewise gates work closure on latest passing proof.
 
 The built-in standing denial guards common direct default-branch writes through native pre-tool
 hooks, with Codex rules as defense in depth. It recognizes ordinary/forced refspecs, `HEAD`/`@` on
@@ -159,7 +162,7 @@ managed pack bytes, or manifest-listed generated output.
 | `base work <list\|new\|show\|move\|board>` | manage folder-backed work items, verifier-gated closures, and the kanban board |
 | `base log [<slug>] [--export] [--verify] [--key-file] [--require-signed]` | inspect run history, export a SHA-256 compliance audit packet, or fail-closed verify bindings and HMAC signatures |
 | `base approve [--deny] [--by] [--note] [--require-verifier] [--sign] [--key-file]` | write an evidence-bound, optionally HMAC-SHA256 signed operator stage-gate verdict |
-| `base verify <suite> [--run]` | execute typed verifier checks and optionally retain evidence |
+| `base verify <suite> [--run] [--sign] [--key-file]` | execute typed verifier checks, optionally retain evidence, and sign receipts with HMAC-SHA256 |
 | `base state <show\|set\|clear\|context>` | manage current work and emit portable session context |
 | `base doctor [--fix]` | diagnose Base installation, project health, sync drift, and hook readiness |
 | `base completions <shell>` | generate shell completion scripts for bash, elvish, fish, powershell, or zsh |

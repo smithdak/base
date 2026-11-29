@@ -189,6 +189,7 @@ pub fn project_files() -> BTreeMap<String, String> {
     );
     files.insert(".base/history.jsonl".to_owned(), String::new());
     files.insert(".base/.gitignore".to_owned(), ".lock\n".to_owned());
+    files.insert(".base/.gitattributes".to_owned(), "* -text\n".to_owned());
     files.insert(".base/work/.gitkeep".to_owned(), String::new());
     files.insert(".base/runs/.gitkeep".to_owned(), String::new());
     files.insert(".base/knowledge/.gitkeep".to_owned(), String::new());

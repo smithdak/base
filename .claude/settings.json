@@ -14,6 +14,7 @@
               "main"
             ],
             "command": "base",
+            "onFailure": "block",
             "statusMessage": "Checking base gates",
             "timeout": 10,
             "type": "command"
@@ -33,12 +34,13 @@
               "main"
             ],
             "command": "base",
+            "onFailure": "block",
             "statusMessage": "Checking base gates",
             "timeout": 10,
             "type": "command"
           }
         ],
-        "matcher": "^(?:Edit|Write|NotebookEdit)$"
+        "matcher": "^(?:Edit|MultiEdit|Write|NotebookEdit)$"
       },
       {
         "hooks": [
@@ -52,6 +54,7 @@
               "main"
             ],
             "command": "base",
+            "onFailure": "block",
             "statusMessage": "Checking base gates",
             "timeout": 10,
             "type": "command"
@@ -71,6 +74,7 @@
               "main"
             ],
             "command": "base",
+            "onFailure": "block",
             "statusMessage": "Checking base gates",
             "timeout": 10,
             "type": "command"

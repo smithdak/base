@@ -74,7 +74,7 @@ Native Cursor subagents are available under `.cursor/agents/`.
 
 ## Gates
 
-- **plan-approval** (`hybrid-hook`): Do not execute until the user explicitly approves the written plan.
+- **plan-approval** (`partial-hook`): Do not execute until the user explicitly approves the written plan.
 - **never-push-default-branch** (`native-hook`): Never push directly to the repository default branch.
 - The repository default branch is `main`.
 

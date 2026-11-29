@@ -196,6 +196,10 @@ fn synchronize_impl(
 
         if let Some(existing) = &existing {
             let existing_hash = generated_digest(existing);
+            if existing_hash == *expected_hash {
+                report.unchanged.push(relative.clone());
+                continue;
+            }
             match old_hash {
                 Some(recorded) if &existing_hash != recorded && !force => bail!(
                     "generated file {} was hand-modified; use `base sync --force` to replace it",
@@ -207,18 +211,34 @@ fn synchronize_impl(
                 ),
                 _ => {}
             }
-            if existing_hash == *expected_hash {
-                report.unchanged.push(relative.clone());
-                continue;
-            }
         }
 
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .with_context(|| format!("cannot create {}", parent.display()))?;
         }
-        fs::write(&path, expected_content)
+        let parent = path.parent().unwrap_or(project_root);
+        let mut temporary = tempfile::NamedTempFile::new_in(parent).with_context(|| {
+            format!(
+                "cannot create temporary generated file under {}",
+                parent.display()
+            )
+        })?;
+        std::io::Write::write_all(&mut temporary, expected_content)
             .with_context(|| format!("cannot write generated file {}", path.display()))?;
+        temporary
+            .as_file()
+            .sync_all()
+            .with_context(|| format!("cannot sync generated file {}", path.display()))?;
+        temporary
+            .persist(&path)
+            .map_err(|error| error.error)
+            .with_context(|| {
+                format!(
+                    "cannot atomically replace generated file {}",
+                    path.display()
+                )
+            })?;
         report.written.push(relative.clone());
     }
 
@@ -454,10 +474,14 @@ fn preflight(
             &fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?,
         );
         match old_manifest.get(relative) {
-            Some(recorded) if &existing_hash != recorded && !force => bail!(
-                "generated file {} was hand-modified; use `base sync --force` to replace it",
-                path.display()
-            ),
+            Some(recorded)
+                if &existing_hash != recorded && &existing_hash != expected_hash && !force =>
+            {
+                bail!(
+                    "generated file {} was hand-modified; use `base sync --force` to replace it",
+                    path.display()
+                );
+            }
             None if &existing_hash != expected_hash && !force => bail!(
                 "refusing to overwrite unowned file {}; move it or use `base sync --force`",
                 path.display()

@@ -518,6 +518,21 @@ fn check_git_branch(root: &Path, default_branch: &str) -> DoctorCheck {
         };
     }
     let branch = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if let Some(detected) = super::start::detect_repo_default_branch(root)
+        && detected != default_branch
+    {
+        return DoctorCheck {
+            id: "git-branch",
+            category: "project",
+            status: DoctorStatus::Warn,
+            summary: format!(
+                "configured default_branch `{default_branch}` differs from repository default branch `{detected}` (current branch: `{branch}`)"
+            ),
+            hint: Some(format!(
+                "set `default_branch = \"{detected}\"` in `.base/base.toml` and run `base sync`"
+            )),
+        };
+    }
     if branch == default_branch {
         DoctorCheck {
             id: "git-branch",

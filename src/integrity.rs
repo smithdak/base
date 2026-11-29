@@ -170,26 +170,59 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 pub const MIN_SIGNING_KEY_BYTES: usize = 16;
+const MAX_SIGNING_KEY_BYTES: usize = 64 * 1024;
 
 /// Load a symmetric HMAC signing key from `--key-file` or `BASE_SIGNING_KEY`.
 pub fn load_signing_key(key_file: Option<&Path>) -> Result<Option<Vec<u8>>> {
     if let Some(path) = key_file {
-        let meta = fs::symlink_metadata(path)
+        let link_meta = fs::symlink_metadata(path)
             .with_context(|| format!("cannot stat signing key {}", path.display()))?;
-        if is_link_or_reparse_point(&meta) {
+        if is_link_or_reparse_point(&link_meta) {
             bail!(
                 "refusing to follow symlink or reparse point signing key {}",
                 path.display()
             );
         }
-        if !meta.is_file() {
+        if !link_meta.is_file() {
             bail!(
                 "signing key path `{}` is not a regular file",
                 path.display()
             );
         }
-        let mut bytes = fs::read(path)
-            .with_context(|| format!("cannot read signing key {}", path.display()))?;
+        let mut file = fs::File::open(path)
+            .with_context(|| format!("cannot open signing key {}", path.display()))?;
+        let file_meta = file
+            .metadata()
+            .with_context(|| format!("cannot inspect opened signing key {}", path.display()))?;
+        if !file_meta.is_file() {
+            bail!(
+                "signing key path `{}` is not a regular file",
+                path.display()
+            );
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if link_meta.dev() != file_meta.dev() || link_meta.ino() != file_meta.ino() {
+                bail!(
+                    "signing key path `{}` changed concurrently during open",
+                    path.display()
+                );
+            }
+        }
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(&mut file, (MAX_SIGNING_KEY_BYTES + 1) as u64),
+            &mut bytes,
+        )
+        .with_context(|| format!("cannot read signing key {}", path.display()))?;
+        if bytes.len() > MAX_SIGNING_KEY_BYTES {
+            bail!(
+                "signing key `{}` exceeds maximum {} bytes",
+                path.display(),
+                MAX_SIGNING_KEY_BYTES
+            );
+        }
         while bytes.last().is_some_and(|b| matches!(b, b'\n' | b'\r')) {
             bytes.pop();
         }
@@ -259,6 +292,60 @@ pub(crate) fn canonical_approval_signing_payload(fields: &ApprovalSigningFields<
         fields.git_head.unwrap_or(""),
     )
     .into_bytes()
+}
+
+pub(crate) struct VerifierCheckSigningFields<'a> {
+    pub id: &'a str,
+    pub verdict: &'a str,
+    pub exit_code: Option<i32>,
+    pub stdout_sha256: &'a str,
+    pub stderr_sha256: &'a str,
+    pub output_truncated: bool,
+}
+
+pub(crate) struct VerifierSigningFields<'a> {
+    pub suite: &'a str,
+    pub verdict: &'a str,
+    pub started_at: &'a str,
+    pub finished_at: &'a str,
+    pub evidence_path: Option<&'a str>,
+    pub sequence: Option<u64>,
+    pub git_head: Option<&'a str>,
+    pub suite_sha256: Option<&'a str>,
+    pub checks: &'a [VerifierCheckSigningFields<'a>],
+}
+
+/// Deterministic canonical payload for signing verifier evidence receipts (`base-verifier-v1`).
+pub(crate) fn canonical_verifier_signing_payload(fields: &VerifierSigningFields<'_>) -> Vec<u8> {
+    let mut out = format!(
+        "base-verifier-v1\nsuite={}\nverdict={}\nstarted-at={}\nfinished-at={}\nevidence-path={}\nsequence={}\ngit-head={}\nsuite-sha256={}\ncheck-count={}\n",
+        fields.suite,
+        fields.verdict,
+        fields.started_at,
+        fields.finished_at,
+        fields.evidence_path.unwrap_or(""),
+        fields.sequence.map(|n| n.to_string()).unwrap_or_default(),
+        fields.git_head.unwrap_or(""),
+        fields.suite_sha256.unwrap_or(""),
+        fields.checks.len(),
+    );
+    for check in fields.checks {
+        let exit = check
+            .exit_code
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "none".to_owned());
+        let _ = writeln!(
+            out,
+            "check={}|{}|{}|{}|{}|{}",
+            check.id,
+            check.verdict,
+            exit,
+            check.stdout_sha256,
+            check.stderr_sha256,
+            check.output_truncated
+        );
+    }
+    out.into_bytes()
 }
 
 pub fn validate_relative_path(value: &str, kind: &str) -> Result<()> {
@@ -350,20 +437,45 @@ pub fn tool_glob_match(pattern: &str, candidate: &str) -> bool {
     wildcard_match(pattern, candidate, true)
 }
 
+fn strip_ads_suffix(part: &str) -> &str {
+    // Strip NTFS Alternate Data Stream suffixes (`file:stream` / `file::$DATA`).
+    match part.find(':') {
+        Some(idx) if idx > 0 => &part[..idx],
+        _ => part,
+    }
+}
+
+fn clean_candidate_segment(part: &str, trim_win_dots: bool) -> &str {
+    if part == ".." || part == "." {
+        return part;
+    }
+    let no_ads = strip_ads_suffix(part);
+    if trim_win_dots && cfg!(windows) {
+        no_ads.trim_end_matches(['.', ' '])
+    } else {
+        no_ads
+    }
+}
+
 /// Linear-time path-segment glob matcher (`*` within a segment, `**` across 0+ segments, `?` one non-`/` char).
 pub fn glob_match(pattern: &str, candidate: &str) -> bool {
-    let normalize_segments = |raw: &str, trim_win_dots: bool| -> Vec<String> {
+    let normalize_segments = |raw: &str, is_candidate: bool| -> Vec<String> {
         let unified = raw.trim().replace('\\', "/");
         unified
             .split('/')
-            .filter_map(|part| {
+            .enumerate()
+            .filter_map(|(idx, part)| {
                 if part.is_empty() || part == "." {
                     return None;
                 }
-                let cleaned = if trim_win_dots && cfg!(windows) && part != ".." {
-                    part.trim_end_matches(['.', ' '])
-                } else {
+                let preserve_drive = idx == 0
+                    && part.len() == 2
+                    && part.as_bytes()[0].is_ascii_alphabetic()
+                    && part.as_bytes()[1] == b':';
+                let cleaned = if !is_candidate || preserve_drive {
                     part
+                } else {
+                    clean_candidate_segment(part, true)
                 };
                 if cleaned.is_empty() {
                     None
@@ -404,7 +516,11 @@ pub fn glob_match(pattern: &str, candidate: &str) -> bool {
 }
 
 fn strip_extended_prefix(path: &str) -> String {
-    if path.len() >= 8 && path[..8].eq_ignore_ascii_case("//?/UNC/") {
+    if path
+        .as_bytes()
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"//?/UNC/"))
+    {
         return format!("//{}", &path[8..]);
     }
     path.strip_prefix("//?/")
@@ -437,6 +553,7 @@ fn lexical_clean_abs(path: &str) -> String {
 
     let mut stack: Vec<&str> = Vec::new();
     for part in rest.split('/') {
+        let part = clean_candidate_segment(part, true);
         match part {
             "" | "." => {}
             ".." => {
@@ -552,6 +669,7 @@ pub fn normalize_repo_path_from_cwd(
     }
     let mut stack = Vec::new();
     for part in slash_raw.split('/') {
+        let part = clean_candidate_segment(part, true);
         match part {
             "" | "." => {}
             ".." => {
@@ -737,5 +855,91 @@ mod tests {
             std::os::unix::fs::symlink(&valid, &link).unwrap();
             assert!(load_signing_key(Some(&link)).is_err());
         }
+    }
+
+    #[test]
+    fn strip_extended_prefix_handles_multibyte_paths_without_panicking() {
+        assert_eq!(strip_extended_prefix("/tmp/éé/foo"), "/tmp/éé/foo");
+        assert_eq!(strip_extended_prefix("//?/C:/éé/foo"), "C:/éé/foo");
+        assert_eq!(
+            strip_extended_prefix("//?/unc/server/share/é"),
+            "//server/share/é"
+        );
+    }
+
+    #[test]
+    fn glob_and_normalization_strip_windows_ads_streams() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(glob_match(".env", ".env::$DATA"));
+        assert!(glob_match(".env", ".env:secret"));
+        assert_eq!(
+            normalize_repo_path_from_cwd(".env::$DATA", Some(root.path()), Some(root.path()))
+                .as_deref(),
+            Some(".env")
+        );
+        assert_eq!(
+            normalize_repo_path_from_cwd("./sub/../.env.", Some(root.path()), Some(root.path()))
+                .as_deref(),
+            Some(if cfg!(windows) { ".env" } else { ".env." })
+        );
+    }
+
+    #[test]
+    fn golden_hmac_vectors_pin_approval_and_verifier_signing_payloads() {
+        let key = b"0123456789abcdef";
+        let app_payload = canonical_approval_signing_payload(&ApprovalSigningFields {
+            run: "2026-11-29-release",
+            gate: "plan-approval",
+            verdict: "approved",
+            by: "alice",
+            at: "2026-11-29T12:00:00Z",
+            note: Some("looks good"),
+            request_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            required_verifier: Some("ci"),
+            evidence_path: Some("evidence/verifications/ci-20261129T120000.000Z-p1.json"),
+            evidence_sha256: Some(
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            ),
+            git_head: Some("1111111111111111111111111111111111111111"),
+        });
+        assert_eq!(
+            hmac_sha256_hex(key, &app_payload),
+            hmac_sha256_hex(
+                key,
+                b"base-approval-v1\nrun=2026-11-29-release\ngate=plan-approval\nverdict=approved\nby=alice\nat=2026-11-29T12:00:00Z\nnote=looks good\nrequest-sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nrequired-verifier=ci\nevidence-path=evidence/verifications/ci-20261129T120000.000Z-p1.json\nevidence-sha256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ngit-head=1111111111111111111111111111111111111111\n"
+            )
+        );
+        // Pinned digest ensures any silent format change fails unit tests immediately.
+        assert_eq!(
+            hmac_sha256_hex(key, &app_payload),
+            "f751e8d246545ecf450b93dc40466456cd04eda9efa9a2a33d9b96364639a133"
+        );
+
+        let check = VerifierCheckSigningFields {
+            id: "unit",
+            verdict: "pass",
+            exit_code: Some(0),
+            stdout_sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            stderr_sha256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            output_truncated: false,
+        };
+        let ver_payload = canonical_verifier_signing_payload(&VerifierSigningFields {
+            suite: "ci",
+            verdict: "pass",
+            started_at: "2026-11-29T11:59:00.000Z",
+            finished_at: "2026-11-29T12:00:00.000Z",
+            evidence_path: Some("evidence/verifications/ci-20261129T120000.000Z-s1.json"),
+            sequence: Some(1),
+            git_head: Some("1111111111111111111111111111111111111111"),
+            suite_sha256: Some("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"),
+            checks: &[check],
+        });
+        assert_eq!(
+            hmac_sha256_hex(key, &ver_payload),
+            hmac_sha256_hex(
+                key,
+                b"base-verifier-v1\nsuite=ci\nverdict=pass\nstarted-at=2026-11-29T11:59:00.000Z\nfinished-at=2026-11-29T12:00:00.000Z\nevidence-path=evidence/verifications/ci-20261129T120000.000Z-s1.json\nsequence=1\ngit-head=1111111111111111111111111111111111111111\nsuite-sha256=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\ncheck-count=1\ncheck=unit|pass|0|cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|false\n"
+            )
+        );
     }
 }

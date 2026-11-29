@@ -274,6 +274,14 @@ pub struct VerifyArgs {
     /// Record the report under this existing run folder.
     #[arg(long, value_name = "RUN")]
     pub run: Option<String>,
+
+    /// Sign the retained evidence receipt with RFC 2104 HMAC-SHA256 using `--key-file` or `BASE_SIGNING_KEY`.
+    #[arg(long, requires = "run")]
+    pub sign: bool,
+
+    /// Path to a regular file containing the HMAC signing key (defaults to BASE_SIGNING_KEY env var).
+    #[arg(long = "key-file", value_name = "PATH", requires = "sign")]
+    pub key_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -402,6 +410,9 @@ pub enum WorkCommand {
         /// Require a passing run report for this verifier suite under `--run` before marking done with pass.
         #[arg(long = "require-verifier", value_name = "SUITE", requires = "run")]
         require_verifier: Option<String>,
+        /// Optional path to an HMAC signing key file when verifying signed `--require-verifier` receipts.
+        #[arg(long = "key-file", value_name = "PATH", requires = "require_verifier")]
+        key_file: Option<PathBuf>,
     },
     /// Render the kanban work board.
     Board,
