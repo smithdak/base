@@ -61,7 +61,7 @@
     <div class="container nav">
       <div class="brand">
         <span>Base</span>
-        <span class="badge">v0.8.0 Open Core</span>
+        <span class="badge">v0.9.0 Open Core</span>
       </div>
       <nav class="nav-links">
         <a href="#scorecards">Live Reports</a>
@@ -144,12 +144,14 @@
       <p class="section-sub">Vendor immutable, SHA-256-pinned operating models directly from Git tags without running a package registry server.</p>
       <div class="grid2">
         <div class="card">
-          <h3>Official Reference Packs (<code>v1.1.0</code>)</h3>
-          <p>CI-validated packs for AppSec threat modeling, SOC 2 CC8.1 change control, and pull-request gatekeeping at <a href="https://github.com/smithdak/base-packs">smithdak/base-packs</a>.</p>
+          <h3>Official Reference Packs (<code>v1.2.0</code>)</h3>
+          <p>CI-validated packs for AppSec threat modeling, SOC 2 CC8.1 change control, PR gatekeeping, incident response, and release engineering at <a href="https://github.com/smithdak/base-packs">smithdak/base-packs</a>.</p>
           <div class="mono">base start
-base adopt security-review --from https://github.com/smithdak/base-packs.git --ref v1.1.0
-base adopt soc2-delivery   --from https://github.com/smithdak/base-packs.git --ref v1.1.0
-base adopt pr-governance   --from https://github.com/smithdak/base-packs.git --ref v1.1.0</div>
+base adopt security-review     --from https://github.com/smithdak/base-packs.git --ref v1.2.0
+base adopt soc2-delivery       --from https://github.com/smithdak/base-packs.git --ref v1.2.0
+base adopt pr-governance       --from https://github.com/smithdak/base-packs.git --ref v1.2.0
+base adopt incident-response   --from https://github.com/smithdak/base-packs.git --ref v1.2.0
+base adopt release-engineering --from https://github.com/smithdak/base-packs.git --ref v1.2.0</div>
         </div>
         <div class="card">
           <h3>Enforce in Pull Requests</h3>

@@ -60,6 +60,8 @@ pub fn build_record(root: &Path) -> Result<PackRecord> {
         id: manifest.id,
         version: manifest.version,
         description: manifest.description,
+        source: None,
+        git_ref: None,
         files,
     })
 }

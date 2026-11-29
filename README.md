@@ -52,7 +52,7 @@ cargo install --path .
 irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex
 ```
 
-See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v0.8.0`)](https://github.com/smithdak/base/releases/tag/v0.8.0).
+See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v0.9.0`)](https://github.com/smithdak/base/releases/tag/v0.9.0).
 
 Then initialize any repository in one command:
 
@@ -111,11 +111,14 @@ Adopt versioned reference packs directly from [smithdak/base-packs](https://gith
 or audit any existing repository without initializing Base first:
 
 ```console
-# Adopt official AppSec, SOC2 & PR governance packs from a pinned Git tag
-base adopt security-review --from https://github.com/smithdak/base-packs.git --ref v1.1.0
-base adopt soc2-delivery --from https://github.com/smithdak/base-packs.git --ref v1.1.0
-base adopt pr-governance --from https://github.com/smithdak/base-packs.git --ref v1.1.0
-base check && base sync
+# Adopt official AppSec, SOC2, PR, Incident, or Release packs from a pinned Git tag
+base adopt security-review     --from https://github.com/smithdak/base-packs.git --ref v1.2.0
+base adopt soc2-delivery       --from https://github.com/smithdak/base-packs.git --ref v1.2.0
+base adopt pr-governance       --from https://github.com/smithdak/base-packs.git --ref v1.2.0
+base adopt incident-response   --from https://github.com/smithdak/base-packs.git --ref v1.2.0
+base adopt release-engineering --from https://github.com/smithdak/base-packs.git --ref v1.2.0
+base adopt --check-updates
+base check && base sync --diff && base sync
 
 # Audit a single repository OR an entire folder of repos into an HTML scorecard
 base ingest ./your-repo --report scorecard.html
@@ -192,16 +195,16 @@ sessions, run folders with retained evidence, and an append-only history ledger.
 
 ## Commands
 
-Fourteen verbs, one binary. Every command accepts `--json`.
+Fifteen verbs, one binary. Every command accepts `--json`.
 
 | Command | Job |
 |---|---|
 | `base start [--pack] [--no-pack] [--migrate-native] [--migrate] [--force]` | onboard a repo (and optionally migrate definitions + security rules) |
 | `base init [--global\|--project] [--packs-only] [--force]` | scaffold the global library or a project |
 | `base canon <new\|list> [--pack <id>]` | scaffold a definition; list what composes today |
-| `base sync [--check] [--force]` | compile canon to active harness surfaces |
+| `base sync [--check] [--force] [--diff]` | compile canon to active harness surfaces or preview unified diffs |
 | `base check [--simulate] [--expect]` | validate composition, report adapter/security fidelity, or simulate a pre-tool call |
-| `base adopt <pack> [--upgrade] [--from <source>] [--ref <ref>]` | vendor or upgrade a versioned pack (global library, path, or Git) |
+| `base adopt [<pack>] [--upgrade] [--from <source>] [--ref <ref>] [--check-updates]` | vendor, check upstream updates, or upgrade a versioned pack |
 | `base ingest <path> [--run] [--report <path>] [--scaffold <dir>] [--baseline <file>] [--fail-on-regression] [--min-score <n>] [--fleet]` | audit a repo or org fleet, lift canon definitions, or diff fleet regressions |
 | `base pack <new\|check>` | scaffold or validate a library pack |
 | `base work <list\|new\|show\|move\|board>` | manage work items (`--run`, `--require-verifier` on `move`) and the kanban board |
@@ -210,6 +213,7 @@ Fourteen verbs, one binary. Every command accepts `--json`.
 | `base approve <run> <gate> [--deny] [--by] [--note] [--require-verifier] [--sign] [--key-file]` | record an evidence-bound, optionally signed operator gate verdict |
 | `base log [<slug>] [--export <path>] [--verify] [--key-file <path>] [--require-signed]` | inspect run history, export an audit packet, or verify digests & HMAC signatures |
 | `base doctor [--fix]` | diagnose installation and project health, optionally repairing global home or sync drift |
+| `base completions <shell>` | generate shell completion scripts (`bash`, `elvish`, `fish`, `powershell`, `zsh`) |
 
 `base sync --check` fails when any generated file is missing, stale, or hand-edited, so CI and
 pre-push checks can catch drift. Verifier suites run commands with timeouts in an isolated process
@@ -244,7 +248,7 @@ group; their only verdicts are `pass`, `fail`, and `inconclusive`.
 
 | Document | Answers |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v0.8 architecture contract? |
+| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v0.9 architecture contract? |
 | [docs/CANON.md](docs/CANON.md) | How do I author each kind of definition? |
 | [docs/ADAPTERS.md](docs/ADAPTERS.md) | What surface does each harness get, and where is fidelity reduced? |
 | [docs/UPGRADING.md](docs/UPGRADING.md) | How do I migrate a v0.1 project? |
@@ -258,7 +262,7 @@ This repository runs on its own operating model: `CLAUDE.md`, `AGENTS.md`, `.cla
 `.github/`, `.cursor/`, `.gemini/`, and `.agents/` are **generated by `base sync`** — never edit them by hand.
 
 ```text
-src/                    Rust CLI: fourteen commands (hand-edited)
+src/                    Rust CLI: fifteen commands (hand-edited)
 tests/                  spec tether + CLI integration tests
 docs/                   spec, canon contract, adapters, decisions
 assets/packs/           bundled software-delivery pack installed by base init

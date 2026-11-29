@@ -2,6 +2,7 @@ mod adopt;
 mod approve;
 mod canon;
 mod check;
+mod completions;
 mod doctor;
 mod hook;
 mod ingest;
@@ -28,6 +29,9 @@ pub fn run(cli: Cli) -> Result<()> {
     if let Command::Hook(args) = cli.command {
         return hook::run(args);
     }
+    if let Command::Completions(args) = cli.command {
+        return completions::run(args, cli.json);
+    }
 
     let start = selected_directory(cli.directory.as_deref())?;
     match cli.command {
@@ -35,7 +39,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Start(args) => start::run(&start, args, cli.json),
         Command::Sync(args) => {
             let root = find_project_root(&start)?;
-            let mode = if args.check {
+            let mode = if args.check || args.diff {
                 LockMode::Shared
             } else {
                 LockMode::Exclusive
@@ -48,9 +52,25 @@ pub fn run(cli: Cli) -> Result<()> {
             let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
             check::run(&root, args, cli.json)
         }
-        Command::Adopt(args) => {
+        Command::Adopt(mut args) => {
+            if cli.directory.is_some()
+                && let Some(from) = &args.from
+                && !from.contains("://")
+                && !from.starts_with("git@")
+                && Path::new(from).is_relative()
+            {
+                let candidate = start.join(from);
+                if candidate.exists() {
+                    args.from = Some(candidate.to_string_lossy().into_owned());
+                }
+            }
             let root = find_project_root(&start)?;
-            let _lock = RepositoryLock::project(&root, LockMode::Exclusive)?;
+            let mode = if args.check_updates {
+                LockMode::Shared
+            } else {
+                LockMode::Exclusive
+            };
+            let _lock = RepositoryLock::project(&root, mode)?;
             adopt::run(&root, args, cli.json)
         }
         Command::Ingest(mut args) => {
@@ -179,6 +199,7 @@ pub fn run(cli: Cli) -> Result<()> {
             }
             _ => doctor::run(None, args, cli.json),
         },
+        Command::Completions(_) => unreachable!("completions handled before project discovery"),
         Command::Hook(_) => unreachable!("hook handled before project discovery"),
     }
 }

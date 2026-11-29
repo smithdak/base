@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,22 +15,43 @@ use crate::render;
 use super::{load_project, print_json};
 
 #[derive(Debug, Serialize)]
+pub(super) struct SyncFileDiff {
+    pub path: String,
+    pub status: &'static str,
+    pub binary: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unified: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
 pub(super) struct SyncReport {
     pub mode: &'static str,
     pub written: Vec<String>,
     pub unchanged: Vec<String>,
     pub removed: Vec<String>,
     pub drift: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub diffs: Vec<SyncFileDiff>,
 }
 
 pub fn run(project_root: &Path, args: SyncArgs, json: bool) -> Result<()> {
     if args.check && args.force {
         bail!("--check and --force cannot be used together");
     }
-    let report = synchronize(project_root, args.check, args.force)?;
+    if args.diff && args.force {
+        bail!("--diff and --force cannot be used together");
+    }
+    let preview_only = args.check || args.diff;
+    let mut report = synchronize_impl(project_root, preview_only, args.force, args.diff)?;
+    if args.diff && !args.check {
+        report.mode = "diff";
+    }
+
     if args.check && !report.drift.is_empty() {
         if json {
             print_json(&report)?;
+        } else if args.diff {
+            print_diffs(&report);
         }
         bail!(
             "generated output is out of sync: {}",
@@ -39,6 +61,22 @@ pub fn run(project_root: &Path, args: SyncArgs, json: bool) -> Result<()> {
 
     if json {
         print_json(&report)
+    } else if args.diff {
+        if report.diffs.is_empty() && report.drift.is_empty() {
+            println!(
+                "no changes ({} generated files up to date)",
+                report.unchanged.len()
+            );
+        } else {
+            print_diffs(&report);
+            if report.diffs.is_empty() && !report.drift.is_empty() {
+                println!(
+                    "manifest drift without file content changes: {}",
+                    report.drift.join(", ")
+                );
+            }
+        }
+        Ok(())
     } else if args.check {
         println!(
             "sync check passed ({} generated files)",
@@ -57,9 +95,28 @@ pub fn run(project_root: &Path, args: SyncArgs, json: bool) -> Result<()> {
     }
 }
 
+fn print_diffs(report: &SyncReport) {
+    for diff in &report.diffs {
+        if let Some(text) = &diff.unified {
+            print!("{text}");
+        } else {
+            println!("{} {} (binary or manifest-only)", diff.status, diff.path);
+        }
+    }
+}
+
 /// Compile canon and apply it to generated surfaces without printing.
 /// Write mode stamps the new manifest; check mode only reports drift.
 pub(super) fn synchronize(project_root: &Path, check: bool, force: bool) -> Result<SyncReport> {
+    synchronize_impl(project_root, check, force, false)
+}
+
+fn synchronize_impl(
+    project_root: &Path,
+    check: bool,
+    force: bool,
+    include_diff: bool,
+) -> Result<SyncReport> {
     let (mut config, canon) = load_project(project_root)?;
     let mut rendered = render::render(&canon, &config)?;
     apply_native_overlays(project_root, &config, &mut rendered)?;
@@ -74,6 +131,7 @@ pub(super) fn synchronize(project_root: &Path, check: bool, force: bool) -> Resu
         unchanged: Vec::new(),
         removed: Vec::new(),
         drift: Vec::new(),
+        diffs: Vec::new(),
     };
 
     if !check {
@@ -88,7 +146,13 @@ pub(super) fn synchronize(project_root: &Path, check: bool, force: bool) -> Resu
 
     for (relative, expected_content) in &rendered {
         let path = output_path(project_root, relative)?;
-        let existing = fs::read(&path).ok();
+        let existing = match fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => {
+                return Err(err).with_context(|| format!("cannot read {}", path.display()));
+            }
+        };
         let old_hash = config.generated.get(relative);
         let expected_hash = new_manifest
             .get(relative)
@@ -96,9 +160,29 @@ pub(super) fn synchronize(project_root: &Path, check: bool, force: bool) -> Resu
 
         if check {
             match existing {
-                None => report.drift.push(format!("missing {relative}")),
+                None => {
+                    report.drift.push(format!("missing {relative}"));
+                    if include_diff {
+                        let (binary, unified) = unified_diff(relative, b"", expected_content);
+                        report.diffs.push(SyncFileDiff {
+                            path: relative.clone(),
+                            status: "add",
+                            binary,
+                            unified: (!unified.is_empty()).then_some(unified),
+                        });
+                    }
+                }
                 Some(content) if generated_digest(&content) != *expected_hash => {
                     report.drift.push(format!("content differs {relative}"));
+                    if include_diff {
+                        let (binary, unified) = unified_diff(relative, &content, expected_content);
+                        report.diffs.push(SyncFileDiff {
+                            path: relative.clone(),
+                            status: "modify",
+                            binary,
+                            unified: (!unified.is_empty()).then_some(unified),
+                        });
+                    }
                 }
                 Some(_) if old_hash != Some(expected_hash) => {
                     report
@@ -142,13 +226,24 @@ pub(super) fn synchronize(project_root: &Path, check: bool, force: bool) -> Resu
         if rendered.contains_key(relative) {
             continue;
         }
+        let path = output_path(project_root, relative)?;
         if check {
             report
                 .drift
                 .push(format!("stale manifest entry {relative}"));
+            if include_diff && path.exists() {
+                let existing =
+                    fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
+                let (binary, unified) = unified_diff(relative, &existing, b"");
+                report.diffs.push(SyncFileDiff {
+                    path: relative.clone(),
+                    status: "remove",
+                    binary,
+                    unified: (!unified.is_empty()).then_some(unified),
+                });
+            }
             continue;
         }
-        let path = output_path(project_root, relative)?;
         if path.exists() {
             let existing_hash = generated_digest(
                 &fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?,
@@ -432,6 +527,229 @@ fn remove_empty_parents(mut directory: Option<&Path>, project_root: &Path) -> Re
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum DiffOp<'a> {
+    Equal(&'a str),
+    Delete(&'a str),
+    Insert(&'a str),
+}
+
+fn split_normalized_lines(text: &str) -> Vec<String> {
+    let normalized = text.replace("\r\n", "\n");
+    normalized.lines().map(str::to_owned).collect()
+}
+
+fn unified_diff(path: &str, old_bytes: &[u8], new_bytes: &[u8]) -> (bool, String) {
+    let (Ok(old_str), Ok(new_str)) = (
+        std::str::from_utf8(old_bytes),
+        std::str::from_utf8(new_bytes),
+    ) else {
+        return (
+            true,
+            format!(
+                "--- a/{path}\n+++ b/{path}\nBinary files differ ({} -> {} bytes)\n",
+                old_bytes.len(),
+                new_bytes.len()
+            ),
+        );
+    };
+
+    let old_lines = split_normalized_lines(old_str);
+    let new_lines = split_normalized_lines(new_str);
+    if old_lines == new_lines {
+        let old_norm = old_str.replace("\r\n", "\n");
+        let new_norm = new_str.replace("\r\n", "\n");
+        if old_norm == new_norm {
+            return (false, String::new());
+        }
+        let mut out = String::new();
+        let _ = writeln!(out, "--- a/{path}");
+        let _ = writeln!(out, "+++ b/{path}");
+        if let Some(last) = old_lines.last() {
+            let line_no = old_lines.len();
+            let _ = writeln!(out, "@@ -{line_no},1 +{line_no},1 @@");
+            let _ = writeln!(out, "-{last}");
+            if !old_norm.ends_with('\n') {
+                let _ = writeln!(out, "\\ No newline at end of file");
+            }
+            let _ = writeln!(out, "+{last}");
+            if !new_norm.ends_with('\n') {
+                let _ = writeln!(out, "\\ No newline at end of file");
+            }
+        } else {
+            let _ = writeln!(out, "@@ -0,0 +1,1 @@");
+            if !old_norm.ends_with('\n') {
+                let _ = writeln!(out, "\\ No newline at end of file");
+            }
+            let _ = writeln!(out, "+");
+            if !new_norm.ends_with('\n') {
+                let _ = writeln!(out, "\\ No newline at end of file");
+            }
+        }
+        return (false, out);
+    }
+
+    let mut prefix = 0usize;
+    while prefix < old_lines.len()
+        && prefix < new_lines.len()
+        && old_lines[prefix] == new_lines[prefix]
+    {
+        prefix += 1;
+    }
+
+    let mut suffix = 0usize;
+    while suffix + prefix < old_lines.len()
+        && suffix + prefix < new_lines.len()
+        && old_lines[old_lines.len() - 1 - suffix] == new_lines[new_lines.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let old_mid = &old_lines[prefix..old_lines.len() - suffix];
+    let new_mid = &new_lines[prefix..new_lines.len() - suffix];
+
+    let mut ops: Vec<DiffOp<'_>> = Vec::with_capacity(old_lines.len() + new_mid.len());
+    for line in &old_lines[..prefix] {
+        ops.push(DiffOp::Equal(line));
+    }
+
+    let cells = (old_mid.len() + 1).saturating_mul(new_mid.len() + 1);
+    if !old_mid.is_empty() && !new_mid.is_empty() && cells <= 2_000_000 {
+        let m = old_mid.len();
+        let n = new_mid.len();
+        let mut dp = vec![0_u32; (m + 1) * (n + 1)];
+        let stride = n + 1;
+        for i in (0..m).rev() {
+            for j in (0..n).rev() {
+                dp[i * stride + j] = if old_mid[i] == new_mid[j] {
+                    dp[(i + 1) * stride + (j + 1)] + 1
+                } else {
+                    dp[(i + 1) * stride + j].max(dp[i * stride + (j + 1)])
+                };
+            }
+        }
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < m && j < n {
+            if old_mid[i] == new_mid[j] {
+                ops.push(DiffOp::Equal(&old_mid[i]));
+                i += 1;
+                j += 1;
+            } else if dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)] {
+                ops.push(DiffOp::Delete(&old_mid[i]));
+                i += 1;
+            } else {
+                ops.push(DiffOp::Insert(&new_mid[j]));
+                j += 1;
+            }
+        }
+        while i < m {
+            ops.push(DiffOp::Delete(&old_mid[i]));
+            i += 1;
+        }
+        while j < n {
+            ops.push(DiffOp::Insert(&new_mid[j]));
+            j += 1;
+        }
+    } else {
+        for line in old_mid {
+            ops.push(DiffOp::Delete(line));
+        }
+        for line in new_mid {
+            ops.push(DiffOp::Insert(line));
+        }
+    }
+
+    for line in &old_lines[old_lines.len() - suffix..] {
+        ops.push(DiffOp::Equal(line));
+    }
+
+    const CONTEXT: usize = 3;
+    let change_indices: Vec<usize> = ops
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, op)| (!matches!(op, DiffOp::Equal(_))).then_some(idx))
+        .collect();
+    if change_indices.is_empty() {
+        return (false, String::new());
+    }
+
+    let mut out = String::new();
+    let _ = writeln!(out, "--- a/{path}");
+    let _ = writeln!(out, "+++ b/{path}");
+
+    let mut hunks: Vec<(usize, usize)> = Vec::new();
+    let mut start = change_indices[0].saturating_sub(CONTEXT);
+    let mut end = (change_indices[0] + CONTEXT + 1).min(ops.len());
+    for idx in change_indices.into_iter().skip(1) {
+        let next_start = idx.saturating_sub(CONTEXT);
+        let next_end = (idx + CONTEXT + 1).min(ops.len());
+        if next_start <= end {
+            end = next_end;
+        } else {
+            hunks.push((start, end));
+            start = next_start;
+            end = next_end;
+        }
+    }
+    hunks.push((start, end));
+
+    for (h_start, h_end) in hunks {
+        let mut old_before = 0usize;
+        let mut new_before = 0usize;
+        for op in &ops[..h_start] {
+            match op {
+                DiffOp::Equal(_) => {
+                    old_before += 1;
+                    new_before += 1;
+                }
+                DiffOp::Delete(_) => old_before += 1,
+                DiffOp::Insert(_) => new_before += 1,
+            }
+        }
+        let mut old_count = 0usize;
+        let mut new_count = 0usize;
+        for op in &ops[h_start..h_end] {
+            match op {
+                DiffOp::Equal(_) => {
+                    old_count += 1;
+                    new_count += 1;
+                }
+                DiffOp::Delete(_) => old_count += 1,
+                DiffOp::Insert(_) => new_count += 1,
+            }
+        }
+        let old_hdr_start = if old_count == 0 {
+            old_before
+        } else {
+            old_before + 1
+        };
+        let new_hdr_start = if new_count == 0 {
+            new_before
+        } else {
+            new_before + 1
+        };
+        let _ = writeln!(
+            out,
+            "@@ -{old_hdr_start},{old_count} +{new_hdr_start},{new_count} @@"
+        );
+        for op in &ops[h_start..h_end] {
+            match op {
+                DiffOp::Equal(line) => {
+                    let _ = writeln!(out, " {line}");
+                }
+                DiffOp::Delete(line) => {
+                    let _ = writeln!(out, "-{line}");
+                }
+                DiffOp::Insert(line) => {
+                    let _ = writeln!(out, "+{line}");
+                }
+            }
+        }
+    }
+
+    (false, out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,6 +777,40 @@ mod tests {
             generated_digest(&[0xff, b'\n']),
             generated_digest(&[0xff, b'\r', b'\n'])
         );
+    }
+
+    #[test]
+    fn unified_diff_handles_text_crlf_and_binary_inputs() {
+        let (bin, empty_eq) = unified_diff("CLAUDE.md", b"a\r\nb\r\n", b"a\nb\n");
+        assert!(!bin);
+        assert!(empty_eq.is_empty());
+
+        let (bin, mod_diff) = unified_diff(
+            "CLAUDE.md",
+            b"line1\nline2\nline3\n",
+            b"line1\nchanged\nline3\n",
+        );
+        assert!(!bin);
+        assert!(mod_diff.contains("--- a/CLAUDE.md"));
+        assert!(mod_diff.contains("-line2"));
+        assert!(mod_diff.contains("+changed"));
+
+        let (bin, add_diff) = unified_diff("NEW.md", b"", b"hello\n");
+        assert!(!bin);
+        assert!(add_diff.contains("@@ -0,0 +1,1 @@"));
+        assert!(add_diff.contains("+hello"));
+
+        let (bin, bin_diff) = unified_diff("bin.dat", &[0xff, 0x00], &[0xff, 0x01, 0x02]);
+        assert!(bin);
+        assert!(bin_diff.contains("Binary files differ (2 -> 3 bytes)"));
+
+        let (bin, nl_diff) = unified_diff("CLAUDE.md", b"hello\n", b"hello");
+        assert!(!bin);
+        assert!(nl_diff.contains("\\ No newline at end of file"));
+
+        let (bin, empty_nl_diff) = unified_diff("CLAUDE.md", b"", b"\n");
+        assert!(!bin);
+        assert!(empty_nl_diff.contains("@@ -0,0 +1,1 @@"));
     }
 
     #[cfg(unix)]
