@@ -48,11 +48,15 @@ cargo install --path .
 ```
 
 ```powershell
+# Windows (Scoop)
+scoop bucket add smithdak https://github.com/smithdak/homebrew-tap
+scoop install smithdak/base
+
 # Windows (PowerShell): SHA-256-verified installer into %USERPROFILE%\.local\bin
 irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex
 ```
 
-See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v0.9.0`)](https://github.com/smithdak/base/releases/tag/v0.9.0).
+See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v1.0.0`)](https://github.com/smithdak/base/releases/tag/v1.0.0). Generate shell completions anytime with `base completions <bash|zsh|fish|powershell|elvish>`.
 
 Then initialize any repository in one command:
 
@@ -139,7 +143,7 @@ base log --verify --require-signed
 Prevent configuration drift, enforce a minimum governance score, and run the compliance audit gate on every pull request or release:
 
 ```yaml
-- uses: smithdak/base@v0
+- uses: smithdak/base@v1
   with:
     min-score: 80
     doctor: true
@@ -153,7 +157,7 @@ Prevent configuration drift, enforce a minimum governance score, and run the com
 
 See [`action.yml`](action.yml) for all inputs (`version`, `base-bin`, `path`, `check-sync`, `scorecard`, `fleet`, `baseline`, `fail-on-regression`, `min-score`, `report-path`, `summary`, `comment-pr`, `doctor`, `verify-log`, `require-signed`, `signing-key`, `audit-packet-path`, `token`) and outputs (`overall`, `grade`, `sprawl`, `portability`, `governance`, `report-path`, `audit-posture`, `root-digest`).
 
-Upgrading a Base v0.1 project? Follow [docs/UPGRADING.md](docs/UPGRADING.md).
+Upgrading from `v0.x` to `v1.0` (or migrating `v0.1` to `v0.2`)? Follow [docs/UPGRADING.md](docs/UPGRADING.md).
 
 ## How it works
 
@@ -248,10 +252,10 @@ group; their only verdicts are `pass`, `fail`, and `inconclusive`.
 
 | Document | Answers |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v0.9 architecture contract? |
+| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v1.0 architecture contract? |
 | [docs/CANON.md](docs/CANON.md) | How do I author each kind of definition? |
 | [docs/ADAPTERS.md](docs/ADAPTERS.md) | What surface does each harness get, and where is fidelity reduced? |
-| [docs/UPGRADING.md](docs/UPGRADING.md) | How do I migrate a v0.1 project? |
+| [docs/UPGRADING.md](docs/UPGRADING.md) | How do I upgrade from v0.x to v1.0 (or migrate v0.1 to v0.2)? |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Why is Base built this way? |
 
 Start at the [documentation index](docs/README.md) for a guided path.

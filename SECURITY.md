@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| `0.2.x` | Yes |
-| `0.1.x` | No |
+| `1.x` | Yes |
+| `< 1.0` | No (upgrade to `1.x`; `v0.9.0` is the final `0.x` tag) |
 
 ## Reporting a Vulnerability
 
@@ -17,11 +17,14 @@ harness or operating system.
 ## Security Model & Boundaries
 
 - **Repository hooks are workflow guardrails, not authorization.** Client-side hooks generated for
-  Claude Code, Codex, and GitHub Copilot can be bypassed by shell aliases, wrappers, disabled or
-  untrusted hooks, or host timeouts (which may fail open). Server-side branch protection on your Git
-  host remains the authoritative security boundary.
-- **Stage-approval records (`base approve`) are plain files in git.** They are not cryptographically
-  signed or protected against a same-account process writing files directly.
+  Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity can be bypassed by shell
+  aliases, wrappers, disabled or untrusted hooks, or host timeouts (which may fail open).
+  Server-side branch protection on your Git host remains the authoritative security boundary.
+- **Stage-approval records (`base approve`) support content binding and optional HMAC-SHA256 signing.**
+  Since `v0.8.0`, approval files bind `request-sha256`, `evidence-sha256`, and `git-head`, and
+  `base approve --sign` adds pure-Rust RFC 2104 HMAC-SHA256 signatures verified fail-closed by
+  `base log --verify --require-signed`. Because HMAC-SHA256 uses a symmetric shared secret, any
+  operator or CI runner possessing that secret can produce valid MACs (`D-039`).
 - **Treat third-party packs as code.** Packs under `.base/packs/` and `~/.base/canon/packs/` can
   define lifecycle policy commands and verifier suites executed on your machine. Review pack
   manifests, policies, and verifiers before adopting or upgrading them.

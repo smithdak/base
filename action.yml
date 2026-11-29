@@ -7,7 +7,7 @@ branding:
 
 inputs:
   version:
-    description: "Base release tag (e.g. v0.7.0), 'latest', or 'local' to reuse an existing binary."
+    description: "Base release tag (e.g. v1.0.0), 'latest', or 'local' to reuse an existing binary."
     required: false
     default: "latest"
   base-bin:
@@ -133,7 +133,11 @@ runs:
             echo "::error::version=local requested but no base binary found" >&2
             exit 1
           fi
-          echo "$(dirname "$BASE_BIN")" >> "$GITHUB_PATH"
+          LOCAL_DIR="$(dirname "$BASE_BIN")"
+          if command -v cygpath >/dev/null 2>&1; then
+            LOCAL_DIR="$(cygpath -w "$LOCAL_DIR")"
+          fi
+          echo "$LOCAL_DIR" >> "$GITHUB_PATH"
           "$BASE_BIN" --version
           echo "base_bin=$BASE_BIN" >> "$GITHUB_OUTPUT"
           exit 0
@@ -149,6 +153,10 @@ runs:
         fi
         if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
           echo "::error::Could not resolve Base release tag from GitHub Releases API" >&2
+          exit 1
+        fi
+        if [[ ! "$TAG" =~ ^v?[0-9A-Za-z._+-]+$ ]] || [[ "$TAG" == *".."* ]] || [[ "$TAG" == -* ]] || [[ "$TAG" == .* ]]; then
+          echo "::error::Invalid release version tag '$TAG': expected a tag such as v1.0.0" >&2
           exit 1
         fi
         case "$TAG" in
@@ -196,14 +204,21 @@ runs:
             if ($2 == asset) { print tolower($1); exit }
           }
         ' "${INSTALL_DIR}/SHA256SUMS.txt")"
-        if [ -z "$EXPECTED" ]; then
-          echo "::error::Checksum entry not found for ${ASSET} in SHA256SUMS.txt" >&2
+        if [[ ! "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::Checksum entry not found or malformed for ${ASSET} in SHA256SUMS.txt" >&2
           exit 1
         fi
         if command -v sha256sum >/dev/null 2>&1; then
           ACTUAL="$(sha256sum "${INSTALL_DIR}/${ASSET}" | awk '{print tolower($1)}')"
-        else
+        elif command -v shasum >/dev/null 2>&1; then
           ACTUAL="$(shasum -a 256 "${INSTALL_DIR}/${ASSET}" | awk '{print tolower($1)}')"
+        else
+          echo "::error::Neither sha256sum nor shasum is installed" >&2
+          exit 1
+        fi
+        if [[ ! "$ACTUAL" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::Failed to compute valid SHA-256 digest for ${ASSET}" >&2
+          exit 1
         fi
         if [ "$EXPECTED" != "$ACTUAL" ]; then
           echo "::error::SHA-256 verification failed for ${ASSET}: expected ${EXPECTED}, got ${ACTUAL}" >&2
@@ -288,6 +303,9 @@ runs:
             /*|[A-Za-z]:*) ;;
             *) RESOLVED_AUDIT="$(pwd)/${RESOLVED_AUDIT}" ;;
           esac
+          if command -v cygpath >/dev/null 2>&1; then
+            RESOLVED_AUDIT="$(cygpath -w "$RESOLVED_AUDIT")"
+          fi
           ARGS+=(--export "$RESOLVED_AUDIT")
         fi
 

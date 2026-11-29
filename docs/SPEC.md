@@ -4,8 +4,8 @@
 policies, verifiers, knowledge, and state—and compile it to Claude Code, Codex, GitHub Copilot,
 Cursor, Gemini CLI, and Antigravity without making Base an agent orchestrator.
 
-Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.9
-contract.
+Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v1.0
+General Availability contract.
 
 ## 1. Principles
 
@@ -167,7 +167,24 @@ managed pack bytes, or manifest-listed generated output.
 `tests/spec.rs` tethers the visible verb set, documented flags, nested verb alternations, global
 `--json` promise, and prose count to the clap definition.
 
-## 8. v0.9 definition of done
+## 8. v1.0 Stability & SemVer Compatibility Contract
+
+Every `1.x` release (`requires-base = ">=1.0.0, <2.0.0"`) freezes these contracts for additive-only
+evolution (breaking changes require `2.0.0`):
+
+- **Repository schema (`version = 2`):** Older `0.2`–`0.9` `.base/base.toml` configs (with optional
+  `requires-base`, `[security]`, `[[gates]].require-verifier`, and `[[packs]].source`/`ref`) remain
+  valid inputs across all `1.x` releases; new fields stay strictly optional with safe defaults.
+- **Canonical definitions & adapters:** All eight canon kinds, frontmatter schemas, `.base/native/`
+  overlays, and six-target compilation surfaces (`claude`, `codex`, `copilot`, `cursor`, `gemini`,
+  `antigravity`) preserve backward compatibility across `1.x`.
+- **Hook protocol `1` & HMAC-SHA256 v1 signatures:** `base __hook capabilities` protocol `1`
+  (`pre-tool`, `policy`), fail-closed guardrail semantics, and the `signature-alg: hmac-sha256` v1
+  approval signing payload remain stable across `1.x`.
+- **CLI & `--json` surface:** All fifteen documented verbs, subcommand alternations, and their
+  top-level `--json` keys remain backward-compatible across `1.x`.
+
+Shipped capabilities guaranteed in `v1.0.0`:
 
 1. Versioned packs (local, global library, and pinned remote Git repos via `base adopt --from --ref`,
    plus recorded provenance and non-mutating `base adopt --check-updates`) compose with
@@ -188,8 +205,8 @@ managed pack bytes, or manifest-listed generated output.
 6. Evidence-gated stage approvals (`require-verifier`), verifier-gated work closures (`base work move --run --require-verifier`), content-bound & HMAC-SHA256 signed approval artifacts (`base approve --sign`), `base log --verify [--require-signed]`, and `action.yml` release-gate outputs provide verifiable cross-session delivery proof.
 7. Generated UTF-8 drift is invariant to Git CRLF checkout conversion; non-UTF-8 resources remain
    byte-exact.
-8. Format, clippy, cross-platform tests (Linux, macOS, Windows), generated drift checks, and the
-   spec tether pass in Base CI.
+8. Format, clippy, cross-platform tests (Linux, macOS, Windows), generated drift checks, v1.0 contract
+   compatibility tests, and the spec tether pass in Base CI.
 
 ## 9. Non-goals
 
@@ -202,7 +219,7 @@ marketplace/registry protocol · interpreting arbitrary workflow expressions.
 1. Pack publication remains a Git/filesystem concern; signed central registries remain deferred until
    enterprise teams demonstrate a bottleneck.
 2. Remote harness-image bootstrap stays outside Base; teams install a `requires-base`-compatible
-   binary (via Homebrew, `install.sh` / `install.ps1`, `cargo-binstall`, or GitHub Releases) where
-   hooks execute.
-3. Adapter surfaces are volatile. Each mapping carries an as-of date (`2026-11-28`) and must be
+   binary (via Homebrew, Scoop, WinGet, `install.sh` / `install.ps1`, `cargo-binstall`, or GitHub
+   Releases) where hooks execute.
+3. Adapter surfaces are volatile. Each mapping carries an as-of date (`2026-11-29`) and must be
    re-verified before changing a target contract.

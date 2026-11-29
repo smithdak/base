@@ -1,6 +1,6 @@
 [package]
 name = "base-cli"
-version = "0.9.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.93"
 description = "Repository operating-model core for Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity"
@@ -19,6 +19,7 @@ include = [
     "rust-toolchain.toml",
     "README.md",
     "LICENSE",
+    "CHANGELOG.md",
     "docs/**",
     "assets/**",
 ]

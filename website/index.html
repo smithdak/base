@@ -61,7 +61,7 @@
     <div class="container nav">
       <div class="brand">
         <span>Base</span>
-        <span class="badge">v0.9.0 Open Core</span>
+        <span class="badge">v1.0.0 GA</span>
       </div>
       <nav class="nav-links">
         <a href="#scorecards">Live Reports</a>
@@ -90,8 +90,9 @@
         <div class="tabs">
           <button type="button" class="tab active" data-cmd="curl -fsSL https://raw.githubusercontent.com/smithdak/base/main/scripts/install.sh | sh">macOS / Linux</button>
           <button type="button" class="tab" data-cmd="irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex">Windows (PowerShell)</button>
+          <button type="button" class="tab" data-cmd="scoop bucket add smithdak https://github.com/smithdak/homebrew-tap && scoop install smithdak/base">Scoop (Windows)</button>
           <button type="button" class="tab" data-cmd="brew install smithdak/tap/base">Homebrew</button>
-          <button type="button" class="tab" data-cmd="uses: smithdak/base@v0">GitHub Action</button>
+          <button type="button" class="tab" data-cmd="uses: smithdak/base@v1">GitHub Action</button>
         </div>
         <div class="cmd-row">
           <code id="install-cmd" class="cmd-code">curl -fsSL https://raw.githubusercontent.com/smithdak/base/main/scripts/install.sh | sh</code>
@@ -156,7 +157,7 @@ base adopt release-engineering --from https://github.com/smithdak/base-packs.git
         <div class="card">
           <h3>Enforce in Pull Requests</h3>
           <p>Block harness sync drift and governance regressions automatically with sticky PR Scorecard comments.</p>
-          <div class="mono">- uses: smithdak/base@v0
+          <div class="mono">- uses: smithdak/base@v1
   with:
     min-score: 80
     report-path: base-scorecard.html

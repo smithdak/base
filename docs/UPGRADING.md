@@ -1,7 +1,28 @@
-# Upgrading a Base v0.1 project to v0.2
+# Upgrading Base
+
+## Upgrading from Base v0.x to v1.0
+
+Upgrading an existing repository from `v0.2`–`v0.9` to **`v1.0.0`** keeps schema `version = 2` intact and requires **no directory rewrites**. Because Base's own PreToolUse / Copilot hooks check `requires-base` dynamically at runtime, widen the range before installing `1.0.0` so hooks never reject commands mid-upgrade:
+
+1. **Widen the bridge range while your current `0.x` binary is installed.** Edit `.base/base.toml`:
+   ```toml
+   requires-base = ">=0.9.0, <2.0.0" # replace 0.9.0 with your current minimum 0.x version
+   ```
+   Run `base sync` so hook configs accept both `0.x` and `1.0.0`.
+2. **Install Base `1.0.0`** via Homebrew (`brew upgrade smithdak/tap/base`), Scoop (`scoop update base`), `install.sh` / `install.ps1`, or `cargo-binstall`, and confirm `base --version` prints `base 1.0.0`.
+3. **Lock to the `1.x` contract.** Update `.base/base.toml` to:
+   ```toml
+   requires-base = ">=1.0.0, <2.0.0"
+   ```
+   Run `base sync && base check && base doctor` and commit the synced files.
+4. **Update CI workflows** from `uses: smithdak/base@v0` to `uses: smithdak/base@v1` (the `v0` tag remains pinned at `v0.9.0` for repositories still on `0.x`).
+
+---
+
+## Upgrading a Base v0.1 project to v0.2
 
 This procedure migrates an existing v0.1 repository to the v0.2 contract. It is for repositories
-already running Base; new projects should follow the [Quickstart](../README.md#quickstart) instead.
+already running Base; new projects should follow the [Quick start](../README.md#quick-start) instead.
 
 > **Do this on a branch, with one operator.** Do not ask the v0.1 binary to migrate itself — the
 > order below is load-bearing, and a concurrent second operator can lose config updates.
