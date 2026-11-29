@@ -342,6 +342,24 @@ fn strip_root_prefix<'a>(candidate: &'a str, root: &str) -> Option<&'a str> {
     }
 }
 
+fn canonicalize_abs_with_existing_ancestor(clean_abs: &str) -> Option<String> {
+    let mut cur = Path::new(clean_abs);
+    let mut suffix_rev: Vec<&std::ffi::OsStr> = Vec::new();
+    loop {
+        if let Ok(canon) = cur.canonicalize() {
+            let mut full = canon;
+            for part in suffix_rev.into_iter().rev() {
+                full.push(part);
+            }
+            let raw = strip_extended_prefix(&full.to_string_lossy().replace('\\', "/"));
+            return Some(lexical_clean_abs(&raw));
+        }
+        let name = cur.file_name()?;
+        suffix_rev.push(name);
+        cur = cur.parent()?;
+    }
+}
+
 /// Normalize a raw path from tool inputs into a clean repo-relative POSIX path,
 /// resolving relative paths against `cwd` (or `project_root`) before bounds checking.
 pub fn normalize_repo_path_from_cwd(
@@ -368,10 +386,22 @@ pub fn normalize_repo_path_from_cwd(
         if let Some(rel) = strip_root_prefix(&clean_cand, &clean_root) {
             return Some(rel.to_owned());
         }
-        if let Ok(canon_root) = root.canonicalize() {
+        let canon_root_opt = root.canonicalize().ok().map(|canon_root| {
             let canon_str = strip_extended_prefix(&canon_root.to_string_lossy().replace('\\', "/"));
-            let clean_canon = lexical_clean_abs(&canon_str);
-            if let Some(rel) = strip_root_prefix(&clean_cand, &clean_canon) {
+            lexical_clean_abs(&canon_str)
+        });
+        if let Some(clean_canon) = canon_root_opt.as_deref()
+            && let Some(rel) = strip_root_prefix(&clean_cand, clean_canon)
+        {
+            return Some(rel.to_owned());
+        }
+        if let Some(canon_cand) = canonicalize_abs_with_existing_ancestor(&clean_cand) {
+            if let Some(rel) = strip_root_prefix(&canon_cand, &clean_root) {
+                return Some(rel.to_owned());
+            }
+            if let Some(clean_canon) = canon_root_opt.as_deref()
+                && let Some(rel) = strip_root_prefix(&canon_cand, clean_canon)
+            {
                 return Some(rel.to_owned());
             }
         }
@@ -497,6 +527,23 @@ mod tests {
         assert_eq!(strip_extended_prefix("//./D:/repo/.env"), "D:/repo/.env");
         if cfg!(windows) {
             assert!(glob_match(".env", ".env."));
+        }
+        let canon_root = root.path().canonicalize().unwrap();
+        assert_eq!(
+            normalize_repo_path_from_cwd("./sub/../.env", Some(&canon_root), Some(root.path()))
+                .as_deref(),
+            Some(".env")
+        );
+        #[cfg(unix)]
+        {
+            let link_parent = tempfile::tempdir().unwrap();
+            let link_dir = link_parent.path().join("alias-root");
+            std::os::unix::fs::symlink(&canon_root, &link_dir).unwrap();
+            assert_eq!(
+                normalize_repo_path_from_cwd("./sub/../.env", Some(&canon_root), Some(&link_dir))
+                    .as_deref(),
+                Some(".env")
+            );
         }
     }
 }
