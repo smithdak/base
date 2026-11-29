@@ -7,6 +7,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-29
+
+### Added
+
+- **`v1.0.0` General Availability Contract Freeze (`W-0043`, `D-041`):** Freezes `.base/base.toml` schema `version = 2` (default `requires-base = ">=1.0.0, <2.0.0"`), canonical frontmatter schemas, hook protocol `1` (`pre-tool`, `policy`), the HMAC-SHA256 v1 signing payload, and all 15 CLI verbs + `--json` top-level keys under SemVer `1.x` compatibility guarantees, verified by new `v1_0_*` regression contract tests in `tests/cli.rs`.
+- **Multi-channel Windows, macOS & Linux packaging (`W-0044`, `D-041`):** Adds Scoop (`bucket/base.json`) and WinGet 1.6 manifests (`winget/smithdak.Base*.yaml`) alongside Homebrew (`Formula/base.rb`) in `smithdak/homebrew-tap`, ships `CHANGELOG.md` in `Cargo.toml` crate tarballs, and adds strict tag validation plus `BASE_VERSION` / `BASE_INSTALL_DIR` environment-variable parity to `scripts/install.ps1` and `scripts/install.sh`.
+- **GitHub Action `@v1` Marketplace Readiness (`W-0044`, `D-041`):** Updates [`action.yml`](action.yml), docs, website, and `smithdak/base-packs` CI examples to `smithdak/base@v1` with floating `v1` tag pointing to `v1.0.0` (while preserving `v0` at `v0.9.0`).
+
+### Changed
+
+- Updated [`docs/SPEC.md`](docs/SPEC.md) (`v1.0` General Availability & SemVer Compatibility Contract), [`docs/UPGRADING.md`](docs/UPGRADING.md) (`v0.x -> v1.0` bridge upgrade guide), [`docs/README.md`](docs/README.md), [`docs/DECISIONS.md`](docs/DECISIONS.md) (`D-041`), [`README.md`](README.md), and [`website/index.html`](website/index.html) (`v1.0.0 GA`).
+
 ## [0.9.0] - 2026-11-29
 
 ### Added

@@ -1,5 +1,5 @@
 version = 2
-requires-base = ">=0.9.0, <0.10.0"
+requires-base = ">=1.0.0, <2.0.0"
 targets = [
     "claude",
     "codex",
@@ -104,7 +104,7 @@ description = "A reusable evidence-led software delivery operating model for rep
 ".codex/agents/delivery-auditor.toml" = "ecb0e9ba5f6589c51ea4742afa931ad4310505e53451cc0cfdf1156613f8d962"
 ".codex/agents/delivery-implementer.toml" = "6a9d9dc54f29ec6de77ab89dd8b1a78cfc5d2e6b1e5883cf22d3859a91775435"
 ".codex/agents/reviewer.toml" = "b74f5ba7e9e7b614883ce0c02710e54ed9e03067240aeee9f5c787c0640e8460"
-".codex/hooks.json" = "2cada1fc7ea464aacf905b84349582e2a0bf7d83a033b5bfc72abf85a5a17aa7"
+".codex/hooks.json" = "04ee55bef36168d266ecc502dd09c2f175f1ff77fe6698c447fd112dad725a15"
 ".codex/rules/base.rules" = "f30301708d7e0fd4c3d9bdc8be2541a1fd2b49244ca13c1d0f736844a203dc83"
 ".cursor/agents/builder.md" = "a2532497b193db050ea220ab3481703839560f06359f032e9df78fad8422aa6e"
 ".cursor/agents/delivery-analyst.md" = "baca03f9923a4374414ccf32549db660f07b720e2e5095ba744ee157810e608e"
@@ -136,7 +136,7 @@ description = "A reusable evidence-led software delivery operating model for rep
 ".github/agents/delivery-implementer.agent.md" = "1abfa0d20720df2e474d65c2bde43513c735097a55721244491f36af596c0f13"
 ".github/agents/reviewer.agent.md" = "0109a982123c486507d98936e8a6d4f96204d961c2ddfb1b33abb3bc964928e4"
 ".github/copilot-instructions.md" = "1b76662ee1140c3ed7bfde52ad2fd088d5a09ac1aa4c883638ad9db8c9bca170"
-".github/hooks/base.json" = "07dcc6da05183b81c54a21444c7d22d5ea2028cd2271ff74f9e778c109fbccd4"
+".github/hooks/base.json" = "4460b9f826b0ff12c9c74f38f44294d264271cc232d45b93287949e40608d934"
 ".github/prompts/automation.prompt.md" = "51b35466813c7e971938c63eca26902cba9d4e6e0ca79624b3415585d0961bd2"
 ".github/prompts/build.prompt.md" = "3ba05c3a411c836f09e3d482a611ffc3bf543ed6b0f563714780dd4639c02ced"
 ".github/prompts/delivery.prompt.md" = "67daabbbf33424f3b945043284b7b8730eb742d2a02f2dadfb959cbde9aa8447"

@@ -1,10 +1,22 @@
 param(
     [string]$Version = "",
-    [string]$InstallDir = "$env:USERPROFILE\.local\bin"
+    [string]$InstallDir = ""
 )
 
 $ErrorActionPreference = "Stop"
 $Repo = "smithdak/base"
+
+if ([string]::IsNullOrWhiteSpace($Version) -and -not [string]::IsNullOrWhiteSpace($env:BASE_VERSION)) {
+    $Version = $env:BASE_VERSION.Trim()
+}
+
+if ([string]::IsNullOrWhiteSpace($InstallDir)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:BASE_INSTALL_DIR)) {
+        $InstallDir = $env:BASE_INSTALL_DIR.Trim()
+    } else {
+        $InstallDir = "$env:USERPROFILE\.local\bin"
+    }
+}
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
     $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{
@@ -16,6 +28,11 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
     throw "Could not determine latest release tag from GitHub."
+}
+
+$Version = $Version.Trim()
+if ($Version -notmatch '^v?[0-9A-Za-z._+-]+$' -or $Version.Contains("..")) {
+    throw "Invalid BASE_VERSION / -Version '$Version': expected a release tag such as v1.0.0."
 }
 
 if (-not $Version.StartsWith("v")) {

@@ -16,6 +16,13 @@ if [ -z "$VERSION" ]; then
 fi
 
 case "$VERSION" in
+  ""|-*|.*|*..*|*[!0-9A-Za-z._+-]*)
+    echo "error: invalid BASE_VERSION '$VERSION': expected a release tag such as v1.0.0" >&2
+    exit 1
+    ;;
+esac
+
+case "$VERSION" in
   v*) ;;
   *) VERSION="v${VERSION}" ;;
 esac
@@ -56,8 +63,11 @@ EXPECTED="$(awk -v asset="$ASSET" '
   }
 ' "${TMP_DIR}/SHA256SUMS.txt")"
 
-if [ -z "$EXPECTED" ]; then
-  echo "error: checksum entry not found for ${ASSET} in SHA256SUMS.txt" >&2
+case "$EXPECTED" in
+  *[!0-9a-f]*) EXPECTED="" ;;
+esac
+if [ "${#EXPECTED}" -ne 64 ]; then
+  echo "error: invalid or missing SHA-256 checksum entry for ${ASSET} in SHA256SUMS.txt" >&2
   exit 1
 fi
 
@@ -67,6 +77,14 @@ elif command -v shasum >/dev/null 2>&1; then
   ACTUAL="$(shasum -a 256 "${TMP_DIR}/${ASSET}" | awk '{print tolower($1)}')"
 else
   echo "error: neither sha256sum nor shasum is installed" >&2
+  exit 1
+fi
+
+case "$ACTUAL" in
+  *[!0-9a-f]*) ACTUAL="" ;;
+esac
+if [ "${#ACTUAL}" -ne 64 ]; then
+  echo "error: failed to compute valid SHA-256 digest for ${ASSET}" >&2
   exit 1
 fi
 

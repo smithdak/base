@@ -5,10 +5,10 @@ documents go deeper. Each answers one question:
 
 | Document | Answers | Type |
 |---|---|---|
-| [SPEC.md](SPEC.md) | What is the shipped v0.9 architecture contract? | intent |
+| [SPEC.md](SPEC.md) | What is the shipped v1.0 architecture contract? | intent |
 | [CANON.md](CANON.md) | How do I author each canon kind, pack, and native overlay? | reference |
 | [ADAPTERS.md](ADAPTERS.md) | What surface and fidelity does each harness get? | reference |
-| [UPGRADING.md](UPGRADING.md) | How do I migrate a Base v0.1 project to v0.2? | how-to |
+| [UPGRADING.md](UPGRADING.md) | How do I upgrade from v0.x to v1.0 (or migrate v0.1 to v0.2)? | how-to |
 | [DECISIONS.md](DECISIONS.md) | Why is Base built this way? | decision log |
 
 **Intent docs** (SPEC, DECISIONS) sit upstream of the code — diverging from them is a recorded

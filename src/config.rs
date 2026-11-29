@@ -505,7 +505,7 @@ fn default_version() -> u32 {
 }
 
 fn default_base_requirement() -> String {
-    ">=0.9.0, <0.10.0".to_owned()
+    ">=1.0.0, <2.0.0".to_owned()
 }
 
 fn default_targets() -> Vec<Target> {

@@ -5041,3 +5041,387 @@ fn sync_diff_and_completions_work_without_mutating_state() {
             .contains("completions")
     );
 }
+
+#[test]
+fn v1_0_schema_backward_compatibility_contract() {
+    use base_cli::config::{Config, McpAccessMode, Target};
+
+    // v1.0 GA default Config freezes schema version 2 and SemVer 1.x range.
+    let default_cfg = Config::default();
+    assert_eq!(default_cfg.version, 2);
+    assert_eq!(
+        default_cfg.requires_base.as_deref(),
+        Some(">=1.0.0, <2.0.0")
+    );
+
+    // 1. Minimal v0.2 schema (no requires-base, [security], or [[packs]])
+    let v02: Config = toml::from_str(
+        r#"
+version = 2
+targets = ["claude", "codex"]
+default_branch = "main"
+"#,
+    )
+    .expect("v0.2 minimal schema must remain readable in v1.x");
+    assert_eq!(v02.version, 2);
+    assert_eq!(v02.requires_base, None);
+    assert_eq!(v02.targets, vec![Target::Claude, Target::Codex]);
+    assert!(v02.packs.is_empty());
+    v02.validate()
+        .expect("v0.2 minimal schema with omitted requires-base validates in v1.x");
+
+    // 2. v0.6 schema with [security] rules and MCP server posture
+    let v06: Config = toml::from_str(
+        r#"
+version = 2
+requires-base = ">=0.6.0, <0.7.0"
+
+[security]
+protected-paths = [".base/work/**"]
+deny-read-paths = [".env"]
+deny-commands = [["rm", "-rf", "/"]]
+
+[security.mcp.prod-db]
+mode = "read-only"
+"#,
+    )
+    .expect("v0.6 [security] schema must remain readable in v1.x");
+    assert_eq!(v06.security.protected_paths, vec![".base/work/**"]);
+    assert_eq!(v06.security.deny_read_paths, vec![".env"]);
+    assert_eq!(
+        v06.security.mcp.get("prod-db").map(|rule| rule.mode),
+        Some(McpAccessMode::ReadOnly)
+    );
+    assert!(
+        v06.validate().is_err(),
+        "narrow 0.6.x requires-base range must still reject v1.0 runtime"
+    );
+
+    // 3. v0.8 schema with require-verifier stage gate
+    let v08: Config = toml::from_str(
+        r#"
+version = 2
+requires-base = ">=0.8.0, <0.9.0"
+
+[[gates]]
+id = "release-approval"
+kind = "stage-approval"
+description = "Require CI verifier pass before approval"
+satisfied-by = "approvals/release.md"
+require-verifier = "ci"
+"#,
+    )
+    .expect("v0.8 require-verifier gate schema must remain readable in v1.x");
+    assert_eq!(v08.gates.len(), 1);
+    assert_eq!(v08.gates[0].require_verifier.as_deref(), Some("ci"));
+    assert!(
+        v08.validate().is_err(),
+        "narrow 0.8.x requires-base range must still reject v1.0 runtime"
+    );
+
+    // 4. v0.9 schema with PackRecord source/ref provenance + [generated]
+    let v09: Config = toml::from_str(
+        r#"
+version = 2
+requires-base = ">=0.9.0, <0.10.0"
+
+[[packs]]
+id = "security-review"
+version = "1.2.0"
+description = "Security review pack"
+source = "https://github.com/smithdak/base-packs.git"
+ref = "v1.2.0"
+
+[packs.files]
+"pack.md" = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[generated]
+"CLAUDE.md" = "0000000000000000000000000000000000000000000000000000000000000000"
+"#,
+    )
+    .expect("v0.9 pack provenance schema must remain readable in v1.x");
+    assert_eq!(v09.packs.len(), 1);
+    assert_eq!(
+        v09.packs[0].source.as_deref(),
+        Some("https://github.com/smithdak/base-packs.git")
+    );
+    assert_eq!(v09.packs[0].git_ref.as_deref(), Some("v1.2.0"));
+    assert_eq!(v09.generated.len(), 1);
+    assert!(
+        v09.validate().is_err(),
+        "narrow 0.9.x requires-base range must still reject v1.0 runtime"
+    );
+
+    // 5. Bridge range (>=0.9.0, <2.0.0) from docs/UPGRADING.md validates with full features
+    let bridge: Config = toml::from_str(
+        r#"
+version = 2
+requires-base = ">=0.9.0, <2.0.0"
+
+[[gates]]
+id = "release-approval"
+kind = "stage-approval"
+description = "Require CI verifier pass before approval"
+satisfied-by = "approvals/release.md"
+require-verifier = "ci"
+
+[security]
+protected-paths = [".base/work/**"]
+deny-read-paths = [".env"]
+deny-commands = [["rm", "-rf", "/"]]
+
+[security.mcp.prod-db]
+mode = "read-only"
+
+[[packs]]
+id = "security-review"
+version = "1.2.0"
+description = "Security review pack"
+source = "https://github.com/smithdak/base-packs.git"
+ref = "v1.2.0"
+
+[packs.files]
+"pack.md" = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[generated]
+"CLAUDE.md" = "0000000000000000000000000000000000000000000000000000000000000000"
+"#,
+    )
+    .expect("v0.x -> v1.0 bridge schema must deserialize cleanly");
+    bridge
+        .validate()
+        .expect("bridge requires-base range and full schema validate under v1.0");
+
+    // Fail-closed schema version guard rejects v1 and v3 configs on load.
+    let home = TempDir::new().unwrap();
+    for bad_version in [1_u32, 3_u32] {
+        let repo = TempDir::new().unwrap();
+        fs::create_dir_all(repo.path().join(".base")).unwrap();
+        fs::write(
+            repo.path().join(".base/base.toml"),
+            format!("version = {bad_version}\n"),
+        )
+        .unwrap();
+        let out = base(repo.path(), home.path(), &["check"]);
+        assert!(
+            !out.status.success(),
+            "schema version = {bad_version} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn v1_0_hook_protocol_1_contract() {
+    let home = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+
+    let cap = success(
+        outside.path(),
+        home.path(),
+        &[
+            "__hook",
+            "capabilities",
+            "--require",
+            ">=1.0.0, <2.0.0",
+            "--require-feature",
+            "pre-tool",
+            "--require-feature",
+            "policy",
+        ],
+    );
+    let body: serde_json::Value = serde_json::from_slice(&cap.stdout).unwrap();
+    assert_eq!(body["protocol"], 1);
+    assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+    let features = body["features"].as_array().unwrap();
+    assert!(features.iter().any(|item| item == "pre-tool"));
+    assert!(features.iter().any(|item| item == "policy"));
+
+    let future_req = base(
+        outside.path(),
+        home.path(),
+        &["__hook", "capabilities", "--require", ">=2.0.0"],
+    );
+    assert!(!future_req.status.success());
+
+    let unknown_feature = base(
+        outside.path(),
+        home.path(),
+        &[
+            "__hook",
+            "capabilities",
+            "--require-feature",
+            "unsupported-v99-feature",
+        ],
+    );
+    assert!(!unknown_feature.status.success());
+}
+
+#[test]
+fn v1_0_json_output_contract_across_core_verbs() {
+    let home = TempDir::new().unwrap();
+
+    // 1. `init --project --json` on a fresh repo
+    let init_repo = TempDir::new().unwrap();
+    let init_out = success(
+        init_repo.path(),
+        home.path(),
+        &["--json", "init", "--project"],
+    );
+    let init_json: serde_json::Value = serde_json::from_slice(&init_out.stdout).unwrap();
+    assert_eq!(init_json["scope"], "project");
+    assert!(init_json["created"].is_array());
+
+    // 2. Remaining 14 verbs on a `start`-onboarded repository
+    let repo = TempDir::new().unwrap();
+    let init_status = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(repo.path())
+        .status()
+        .unwrap();
+    assert!(init_status.success());
+
+    let started = success(repo.path(), home.path(), &["--json", "start"]);
+    let start_json: serde_json::Value = serde_json::from_slice(&started.stdout).unwrap();
+    assert_eq!(
+        Path::new(start_json["root"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        repo.path().canonicalize().unwrap()
+    );
+    assert!(start_json.get("global").is_some());
+    assert!(start_json.get("project").is_some());
+    assert!(start_json.get("pack").is_some());
+    assert!(start_json.get("canon").is_some());
+    assert!(start_json.get("sync").is_some());
+
+    let checked = success(repo.path(), home.path(), &["--json", "check"]);
+    let check_json: serde_json::Value = serde_json::from_slice(&checked.stdout).unwrap();
+    assert_eq!(check_json["valid"], true);
+    assert!(check_json["packs"].is_array());
+
+    let synced = success(repo.path(), home.path(), &["--json", "sync", "--check"]);
+    let sync_json: serde_json::Value = serde_json::from_slice(&synced.stdout).unwrap();
+    assert_eq!(sync_json["mode"], "check");
+    assert!(sync_json["drift"].as_array().unwrap().is_empty());
+
+    let diffed = success(repo.path(), home.path(), &["--json", "sync", "--diff"]);
+    let diff_json: serde_json::Value = serde_json::from_slice(&diffed.stdout).unwrap();
+    assert_eq!(diff_json["mode"], "diff");
+
+    let canon = success(repo.path(), home.path(), &["--json", "canon", "list"]);
+    let canon_json: serde_json::Value = serde_json::from_slice(&canon.stdout).unwrap();
+    assert!(canon_json["count"].as_u64().unwrap() > 0);
+    assert!(canon_json["definitions"].is_array());
+
+    let adopt = success(
+        repo.path(),
+        home.path(),
+        &["--json", "adopt", "--check-updates"],
+    );
+    let adopt_json: serde_json::Value = serde_json::from_slice(&adopt.stdout).unwrap();
+    assert_eq!(adopt_json["checked"], 1);
+    assert_eq!(adopt_json["updates_available"], 0);
+    assert!(adopt_json["packs"].is_array());
+
+    let pack_new = success(
+        repo.path(),
+        home.path(),
+        &["--json", "pack", "new", "contract-pack"],
+    );
+    let pack_new_json: serde_json::Value = serde_json::from_slice(&pack_new.stdout).unwrap();
+    assert_eq!(pack_new_json["pack"], "contract-pack");
+    assert!(pack_new_json["files"].is_array());
+    let pack_root = pack_new_json["root"].as_str().unwrap();
+
+    let pack_check = success(
+        repo.path(),
+        home.path(),
+        &["--json", "pack", "check", pack_root],
+    );
+    let pack_check_json: serde_json::Value = serde_json::from_slice(&pack_check.stdout).unwrap();
+    assert_eq!(pack_check_json["pack"], "contract-pack");
+    assert!(pack_check_json["files"].as_u64().unwrap() > 0);
+
+    let req_path = repo
+        .path()
+        .join(".base/runs/2026-11-29-contract-json/approvals/plan-approval.md.request");
+    fs::create_dir_all(req_path.parent().unwrap()).unwrap();
+    fs::write(&req_path, "# Request\nApprove contract run.\n").unwrap();
+
+    let binary_dir = Path::new(env!("CARGO_BIN_EXE_base")).parent().unwrap();
+    let test_path = std::env::join_paths(std::iter::once(binary_dir.to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let verified = base_with_path(
+        repo.path(),
+        home.path(),
+        &test_path,
+        &[
+            "--json",
+            "verify",
+            "delivery-foundation",
+            "--run",
+            "2026-11-29-contract-json",
+        ],
+    );
+    assert!(
+        verified.status.success(),
+        "base verify failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&verified.stdout),
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    let verify_json: serde_json::Value = serde_json::from_slice(&verified.stdout).unwrap();
+    assert_eq!(verify_json["suite"], "delivery-foundation");
+    assert_eq!(verify_json["verdict"], "pass");
+    assert!(verify_json["checks"].is_array());
+
+    let approved = success(
+        repo.path(),
+        home.path(),
+        &[
+            "--json",
+            "approve",
+            "2026-11-29-contract-json",
+            "plan-approval",
+            "--by",
+            "reviewer",
+            "--note",
+            "contract check",
+        ],
+    );
+    let approve_json: serde_json::Value = serde_json::from_slice(&approved.stdout).unwrap();
+    assert_eq!(approve_json["run"], "2026-11-29-contract-json");
+    assert_eq!(approve_json["gate"], "plan-approval");
+    assert_eq!(approve_json["verdict"], "approved");
+    assert!(approve_json["request_sha256"].as_str().is_some());
+
+    let doctor = success(repo.path(), home.path(), &["--json", "doctor"]);
+    let doctor_json: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert_eq!(doctor_json["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(doctor_json["failed"], 0);
+    assert!(doctor_json["checks"].is_array());
+
+    let work = success(repo.path(), home.path(), &["--json", "work", "list"]);
+    let work_json: serde_json::Value = serde_json::from_slice(&work.stdout).unwrap();
+    assert!(work_json.is_array());
+
+    let state = success(repo.path(), home.path(), &["--json", "state", "show"]);
+    let state_json: serde_json::Value = serde_json::from_slice(&state.stdout).unwrap();
+    assert!(state_json.get("current_work").is_some());
+
+    let log = success(repo.path(), home.path(), &["--json", "log", "--verify"]);
+    let log_json: serde_json::Value = serde_json::from_slice(&log.stdout).unwrap();
+    assert_eq!(log_json["base_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(log_json["posture"], "verified");
+
+    let ingest = success(repo.path(), home.path(), &["--json", "ingest", "."]);
+    let ingest_json: serde_json::Value = serde_json::from_slice(&ingest.stdout).unwrap();
+    assert!(ingest_json["harnesses"].is_array());
+    assert!(ingest_json["definitions"].is_array());
+
+    let comp = success(repo.path(), home.path(), &["--json", "completions", "bash"]);
+    let comp_json: serde_json::Value = serde_json::from_slice(&comp.stdout).unwrap();
+    assert_eq!(comp_json["shell"], "bash");
+    assert!(comp_json["script"].as_str().is_some());
+}
