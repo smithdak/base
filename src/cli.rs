@@ -101,6 +101,8 @@ pub enum Command {
     State(StateArgs),
     /// Diagnose Base installation, project health, sync status, and hook readiness.
     Doctor(DoctorArgs),
+    /// Generate shell completion scripts for base.
+    Completions(CompletionsArgs),
     /// Internal harness-hook entrypoint.
     #[command(name = "__hook", hide = true)]
     Hook(HookArgs),
@@ -109,7 +111,8 @@ pub enum Command {
 #[derive(Debug, Args)]
 pub struct AdoptArgs {
     /// Pack ID (folder name under BASE_HOME/canon/packs/ or in the remote source).
-    pub pack: String,
+    #[arg(required_unless_present = "check_updates")]
+    pub pack: Option<String>,
 
     /// Replace an adopted pack with a strictly newer, immutable library version.
     #[arg(long)]
@@ -119,9 +122,20 @@ pub struct AdoptArgs {
     #[arg(long, value_name = "SOURCE")]
     pub from: Option<String>,
 
-    /// Git tag, branch, or commit to fetch when `--from` points to a Git repository.
-    #[arg(long = "ref", value_name = "REF", requires = "from")]
+    /// Git tag, branch, or commit to fetch when updating or adopting from a Git repository.
+    #[arg(long = "ref", value_name = "REF")]
     pub git_ref: Option<String>,
+
+    /// Check whether installed pack(s) have newer versions in their upstream/library source without modifying disk.
+    #[arg(long = "check-updates", conflicts_with = "upgrade")]
+    pub check_updates: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct CompletionsArgs {
+    /// Target shell (`bash`, `elvish`, `fish`, `powershell`, `zsh`).
+    #[arg(value_enum)]
+    pub shell: clap_complete::Shell,
 }
 
 #[derive(Debug, Args)]
@@ -340,6 +354,10 @@ pub struct SyncArgs {
     /// Replace hand-modified generated output.
     #[arg(long)]
     pub force: bool,
+
+    /// Preview unified diffs of pending generated-output changes without modifying disk.
+    #[arg(long, conflicts_with = "force")]
+    pub diff: bool,
 }
 
 #[derive(Debug, Args)]

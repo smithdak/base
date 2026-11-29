@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-29
+
+### Added
+
+- **Pack provenance & update checks (`base adopt [<pack>] --check-updates`, `W-0040`, `D-040`):** Records optional validated `source` and `ref` provenance in `PackRecord` (`.base/base.toml`), reuses recorded provenance automatically in `--check-updates` and `--upgrade`, caches multi-pack upstream clones, detects upstream semver upgrades / same-version tampering / local drift read-only, and hardens `git` invocations with `--` and leading-dash validation.
+- **Generated-output diff preview (`base sync --diff`, `W-0041`, `D-040`):** Previews CRLF-normalized unified line diffs (bounded LCS) and binary diffs for pending adds, modifications, and stale-file removals without modifying disk (`--check --diff` exits non-zero on drift).
+- **Shell completions (`base completions <shell>`, `W-0041`, `D-040`):** Generates `bash`, `elvish`, `fish`, `powershell`, and `zsh` completion scripts from the live Clap CLI definition outside any project.
+- **Expanded `smithdak/base-packs` catalog (`v1.2.0`, `W-0042`):** Added CI-verified `incident-response` (`1.0.0`) and `release-engineering` (`1.0.0`) operating-model packs alongside `security-review`, `soc2-delivery`, and `pr-governance`.
+
+### Changed
+
+- Updated `tests/spec.rs`, `docs/SPEC.md` (`v0.9` contract, fifteen verbs), `docs/DECISIONS.md` (`D-040`), and default `requires-base` requirement to `>=0.9.0, <0.10.0`.
+
 ## [0.8.0] - 2026-11-29
 
 ### Added

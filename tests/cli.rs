@@ -4786,3 +4786,258 @@ fn evidence_gated_approvals_work_verdicts_and_signed_audit_verification() {
         ],
     );
 }
+
+#[test]
+fn adopt_check_updates_and_source_provenance_work_end_to_end() {
+    let home = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    success(repo.path(), home.path(), &["start"]);
+
+    // 1. Global library pack check-updates -> up-to-date, then update-available when library bumps
+    let init_check = success(
+        repo.path(),
+        home.path(),
+        &["--json", "adopt", "--check-updates"],
+    );
+    let init_body: serde_json::Value = serde_json::from_slice(&init_check.stdout).unwrap();
+    assert_eq!(init_body["checked"], 1);
+    assert_eq!(init_body["updates_available"], 0);
+    assert_eq!(init_body["packs"][0]["status"], "up-to-date");
+
+    // 2. Local upstream pack directory with v1.0.0 -> v1.1.0 upgrade via recorded provenance
+    let upstream = TempDir::new().unwrap();
+    let pack_dir = upstream.path().join("packs/ops-pack");
+    fs::create_dir_all(pack_dir.join("rules")).unwrap();
+    fs::write(
+        pack_dir.join("pack.md"),
+        "---\nid: ops-pack\nversion: 1.0.0\ndescription: Ops pack\n---\n\n# ops-pack\n",
+    )
+    .unwrap();
+    fs::write(
+        pack_dir.join("rules/ops.md"),
+        "---\nid: ops\ndescription: Ops rule\n---\n\n- Keep runbooks current.\n",
+    )
+    .unwrap();
+
+    let upstream_str = upstream.path().display().to_string();
+    let adopted = success(
+        repo.path(),
+        home.path(),
+        &["--json", "adopt", "ops-pack", "--from", &upstream_str],
+    );
+    let adopted_body: serde_json::Value = serde_json::from_slice(&adopted.stdout).unwrap();
+    assert_eq!(
+        Path::new(adopted_body["source"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        upstream.path().canonicalize().unwrap()
+    );
+
+    // Same version, different content in source -> content-changed-same-version
+    fs::write(
+        pack_dir.join("rules/ops.md"),
+        "---\nid: ops\ndescription: Ops rule\n---\n\n- Keep runbooks verified.\n",
+    )
+    .unwrap();
+    let tampered_src = success(
+        repo.path(),
+        home.path(),
+        &["--json", "adopt", "ops-pack", "--check-updates"],
+    );
+    let tampered_body: serde_json::Value = serde_json::from_slice(&tampered_src.stdout).unwrap();
+    assert_eq!(
+        tampered_body["packs"][0]["status"],
+        "content-changed-same-version"
+    );
+
+    // Bump upstream to 1.1.0 -> check-updates detects update without --from (reusing recorded source) and without writing disk
+    fs::write(
+        pack_dir.join("pack.md"),
+        "---\nid: ops-pack\nversion: 1.1.0\ndescription: Ops pack\n---\n\n# ops-pack\n",
+    )
+    .unwrap();
+    let avail = success(
+        repo.path(),
+        home.path(),
+        &["--json", "adopt", "ops-pack", "--check-updates"],
+    );
+    let avail_body: serde_json::Value = serde_json::from_slice(&avail.stdout).unwrap();
+    assert_eq!(avail_body["updates_available"], 1);
+    assert_eq!(avail_body["packs"][0]["status"], "update-available");
+    assert_eq!(avail_body["packs"][0]["available_version"], "1.1.0");
+    assert!(
+        fs::read_to_string(repo.path().join(".base/packs/ops-pack/pack.md"))
+            .unwrap()
+            .contains("1.0.0")
+    );
+
+    // Upgrade without --from reuses recorded provenance automatically
+    let upgraded = success(
+        repo.path(),
+        home.path(),
+        &["--json", "adopt", "ops-pack", "--upgrade"],
+    );
+    let up_body: serde_json::Value = serde_json::from_slice(&upgraded.stdout).unwrap();
+    assert_eq!(up_body["action"], "upgraded");
+    assert_eq!(up_body["version"], "1.1.0");
+
+    // Reject leading-dash `--from` option injection
+    let inj = base(
+        repo.path(),
+        home.path(),
+        &["adopt", "evil-pack", "--from", "--upload-pack=sh"],
+    );
+    assert!(!inj.status.success());
+
+    // Missing pack in a plain directory emits missing-pack error rather than git clone error
+    let missing = base(
+        repo.path(),
+        home.path(),
+        &["adopt", "nonexistent-pack", "--from", &upstream_str],
+    );
+    assert!(!missing.status.success());
+    let missing_err = String::from_utf8_lossy(&missing.stderr);
+    assert!(missing_err.contains("was not found in"));
+
+    // Relative local Git repo `--from ./src-repo --ref v1.0.0` with `--directory` works and stores canonical path
+    let git_ws = TempDir::new().unwrap();
+    let local_git_pack = git_ws.path().join("pack-src");
+    fs::create_dir_all(local_git_pack.join("rules")).unwrap();
+    fs::write(
+        local_git_pack.join("pack.md"),
+        "---\nid: rel-pack\nversion: 1.0.0\ndescription: Rel pack\n---\n\n# rel-pack\n",
+    )
+    .unwrap();
+    fs::write(
+        local_git_pack.join("rules/rel.md"),
+        "---\nid: rel-rule\ndescription: Rel rule\n---\n\n- Keep provenance canonical.\n",
+    )
+    .unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["config", "user.name", "CI"],
+        &["config", "user.email", "ci@example.com"],
+        &["add", "-A"],
+        &["commit", "-m", "v1.0.0"],
+        &["tag", "v1.0.0"],
+    ] {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&local_git_pack)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out);
+    }
+    let rel_adopt = Command::new(env!("CARGO_BIN_EXE_base"))
+        .current_dir(git_ws.path())
+        .arg("--directory")
+        .arg(repo.path())
+        .args([
+            "--json",
+            "adopt",
+            "rel-pack",
+            "--from",
+            "./pack-src",
+            "--ref",
+            "v1.0.0",
+        ])
+        .env("BASE_HOME", home.path())
+        .output()
+        .unwrap();
+    assert!(
+        rel_adopt.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rel_adopt.stderr)
+    );
+    // And `--check-updates` from an unrelated CWD still resolves the canonicalized saved source
+    let other_cwd = TempDir::new().unwrap();
+    let check_other = Command::new(env!("CARGO_BIN_EXE_base"))
+        .current_dir(other_cwd.path())
+        .arg("--directory")
+        .arg(repo.path())
+        .args([
+            "--json",
+            "adopt",
+            "rel-pack",
+            "--check-updates",
+            "--ref",
+            "v1.0.0",
+        ])
+        .env("BASE_HOME", home.path())
+        .output()
+        .unwrap();
+    assert!(
+        check_other.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check_other.stderr)
+    );
+}
+
+#[test]
+fn sync_diff_and_completions_work_without_mutating_state() {
+    let home = TempDir::new().unwrap();
+    let repo = TempDir::new().unwrap();
+    success(repo.path(), home.path(), &["start"]);
+
+    // Clean repo: `base sync --diff` emits empty diffs
+    let clean_diff = success(repo.path(), home.path(), &["--json", "sync", "--diff"]);
+    let clean_body: serde_json::Value = serde_json::from_slice(&clean_diff.stdout).unwrap();
+    assert_eq!(clean_body["mode"], "diff");
+    assert!(
+        clean_body.get("diffs").is_none() || clean_body["diffs"].as_array().unwrap().is_empty()
+    );
+
+    // Hand-edit CLAUDE.md and add a new canonical rule; preview diff without mutating disk!
+    let claude_path = repo.path().join("CLAUDE.md");
+    let before = fs::read_to_string(&claude_path).unwrap();
+    fs::write(&claude_path, format!("{before}\n<!-- manual drift -->\n")).unwrap();
+    fs::create_dir_all(repo.path().join(".base/canon/rules")).unwrap();
+    fs::write(
+        repo.path().join(".base/canon/rules/extra-discipline.md"),
+        "---\nid: extra-discipline\ndescription: Extra discipline\n---\n\n- Document edge cases.\n",
+    )
+    .unwrap();
+
+    let diff_out = success(repo.path(), home.path(), &["--json", "sync", "--diff"]);
+    let diff_body: serde_json::Value = serde_json::from_slice(&diff_out.stdout).unwrap();
+    assert_eq!(diff_body["mode"], "diff");
+    let diffs = diff_body["diffs"].as_array().unwrap();
+    let claude_diff = diffs.iter().find(|d| d["path"] == "CLAUDE.md").unwrap();
+    assert_eq!(claude_diff["status"], "modify");
+    let unified = claude_diff["unified"].as_str().unwrap();
+    assert!(unified.contains("-<!-- manual drift -->"));
+    assert!(unified.contains("+- Document edge cases."));
+    // Verify disk was NOT mutated by `base sync --diff`
+    assert!(
+        fs::read_to_string(&claude_path)
+            .unwrap()
+            .contains("<!-- manual drift -->")
+    );
+
+    // `--check --diff` exits non-zero when drift exists while reporting diffs
+    let check_diff = base(repo.path(), home.path(), &["sync", "--check", "--diff"]);
+    assert!(!check_diff.status.success());
+    let stdout = String::from_utf8_lossy(&check_diff.stdout);
+    assert!(stdout.contains("--- a/CLAUDE.md"));
+
+    // Shell completions work outside any Base repo
+    let outside = TempDir::new().unwrap();
+    for shell in ["bash", "elvish", "fish", "powershell", "zsh"] {
+        let comp = success(outside.path(), home.path(), &["completions", shell]);
+        let script = String::from_utf8_lossy(&comp.stdout);
+        assert!(script.contains("base"), "completion for {shell} empty");
+    }
+    let comp_json = success(
+        outside.path(),
+        home.path(),
+        &["--json", "completions", "bash"],
+    );
+    let comp_body: serde_json::Value = serde_json::from_slice(&comp_json.stdout).unwrap();
+    assert_eq!(comp_body["shell"], "bash");
+    assert!(
+        comp_body["script"]
+            .as_str()
+            .unwrap()
+            .contains("completions")
+    );
+}

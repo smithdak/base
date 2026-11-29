@@ -4,7 +4,7 @@
 policies, verifiers, knowledge, and state—and compile it to Claude Code, Codex, GitHub Copilot,
 Cursor, Gemini CLI, and Antigravity without making Base an agent orchestrator.
 
-Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.8
+Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.9
 contract.
 
 ## 1. Principles
@@ -143,7 +143,7 @@ completion terminate descendants while pipe handling stays deadline-bounded.
 
 ## 7. The CLI
 
-Rust, single binary, fourteen verbs. Every verb supports `--json`; mutations touch Base-owned files,
+Rust, single binary, fifteen verbs. Every verb supports `--json`; mutations touch Base-owned files,
 managed pack bytes, or manifest-listed generated output.
 
 | Verb | Job |
@@ -151,9 +151,9 @@ managed pack bytes, or manifest-listed generated output.
 | `base init [--global] [--project] [--packs-only] [--force]` | scaffold the global library/project, or refresh only bundled packs |
 | `base start [--pack] [--no-pack] [--migrate-native] [--migrate] [--force]` | onboard a repository: scaffold the library and project, adopt a pack, optionally migrate definitions, validate, and sync |
 | `base canon <new\|list>` | scaffold a canon definition with valid frontmatter, or list composed definitions by source tier |
-| `base sync [--check] [--force]` | compile canon to active targets; stamp or verify generated hashes |
+| `base sync [--check] [--force] [--diff]` | compile canon to active targets, check drift, or preview unified diffs without writing |
 | `base check [--simulate] [--expect]` | validate composition, report gate/security fidelity, or dry-run simulate a pre-tool call |
-| `base adopt <pack> [--upgrade] [--from] [--ref]` | vendor or safely upgrade an immutable versioned pack from the global library, a local path, or a Git repository |
+| `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates]` | vendor, check upstream updates, or safely upgrade an immutable versioned pack from the global library, a local path, or a Git repository |
 | `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet]` | inverse-read one repository or a multi-repo fleet into portable inventory, scaffolded canon, governance scorecards, and baseline regression diffs |
 | `base pack <new\|check>` | scaffold a library pack skeleton or validate a drafted pack before adoption |
 | `base work <list\|new\|show\|move\|board>` | manage folder-backed work items, verifier-gated closures, and the kanban board |
@@ -162,17 +162,20 @@ managed pack bytes, or manifest-listed generated output.
 | `base verify <suite> [--run]` | execute typed verifier checks and optionally retain evidence |
 | `base state <show\|set\|clear\|context>` | manage current work and emit portable session context |
 | `base doctor [--fix]` | diagnose Base installation, project health, sync drift, and hook readiness |
+| `base completions <shell>` | generate shell completion scripts for bash, elvish, fish, powershell, or zsh |
 
 `tests/spec.rs` tethers the visible verb set, documented flags, nested verb alternations, global
 `--json` promise, and prose count to the clap definition.
 
-## 8. v0.8 definition of done
+## 8. v0.9 definition of done
 
-1. Versioned packs (local, global library, and pinned remote Git repos via `base adopt --from --ref`)
-   compose with deterministic precedence, SHA-256 verification, and safe upgrades.
+1. Versioned packs (local, global library, and pinned remote Git repos via `base adopt --from --ref`,
+   plus recorded provenance and non-mutating `base adopt --check-updates`) compose with
+   deterministic precedence, SHA-256 verification, and safe upgrades.
 2. Rules, agents, skills plus resources, pipelines, policies, verifiers, and knowledge compile across
    all six active targets (`claude`, `codex`, `copilot`, `cursor`, `gemini`, `antigravity`) with honest
-   fidelity, scope, and prerequisite reporting.
+   fidelity, scope, and prerequisite reporting, plus non-mutating `base sync --diff` previews and
+   `base completions` shell scripts.
 3. Declarative `[security]` policies (`protected-paths`, `deny-read-paths`, `deny-commands`, and
    `security.mcp.<server>`) enforce fail-closed pre-tool guardrails across harness hooks with
    defense-in-depth rules and verifiable `base check --simulate [--expect]` dry-run simulation.

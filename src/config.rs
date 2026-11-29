@@ -178,6 +178,12 @@ impl Config {
                     bail!("pack `{}` has invalid SHA-256 for `{path}`", pack.id);
                 }
             }
+            if let Some(source) = &pack.source {
+                validate_pack_provenance(source, "pack source")?;
+            }
+            if let Some(git_ref) = &pack.git_ref {
+                validate_pack_provenance(git_ref, "pack ref")?;
+            }
         }
         self.security.validate()?;
         Ok(())
@@ -188,12 +194,29 @@ impl Config {
     }
 }
 
+pub(crate) fn validate_pack_provenance(value: &str, kind: &str) -> Result<()> {
+    if value.trim().is_empty()
+        || value != value.trim()
+        || value.chars().any(char::is_control)
+        || value.starts_with('-')
+    {
+        bail!(
+            "{kind} `{value}` must be non-empty trimmed text without control chars or leading `-`"
+        );
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PackRecord {
     pub id: String,
     pub version: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
     pub files: BTreeMap<String, String>,
 }
 
@@ -482,7 +505,7 @@ fn default_version() -> u32 {
 }
 
 fn default_base_requirement() -> String {
-    ">=0.8.0, <0.9.0".to_owned()
+    ">=0.9.0, <0.10.0".to_owned()
 }
 
 fn default_targets() -> Vec<Target> {
