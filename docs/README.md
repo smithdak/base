@@ -5,7 +5,7 @@ documents go deeper. Each answers one question:
 
 | Document | Answers | Type |
 |---|---|---|
-| [SPEC.md](SPEC.md) | What is the shipped v0.5 architecture contract? | intent |
+| [SPEC.md](SPEC.md) | What is the shipped v0.6 architecture contract? | intent |
 | [CANON.md](CANON.md) | How do I author each canon kind, pack, and native overlay? | reference |
 | [ADAPTERS.md](ADAPTERS.md) | What surface and fidelity does each harness get? | reference |
 | [UPGRADING.md](UPGRADING.md) | How do I migrate a Base v0.1 project to v0.2? | how-to |

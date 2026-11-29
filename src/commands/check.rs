@@ -1,14 +1,19 @@
 use std::env;
+use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
 use crate::canon::Layer;
-use crate::config::Target;
-use crate::render::{agent_path, enforcement, policy_fidelity, skill_path};
+use crate::cli::{CheckArgs, ExpectedDecision};
+use crate::config::{Config, McpAccessMode, Target};
+use crate::render::{
+    agent_path, enforcement, policy_fidelity, skill_path, target_intercepts_pre_tool,
+};
 
+use super::hook::evaluate_pre_tool;
 use super::{load_project, print_json};
 
 #[derive(Debug, Serialize)]
@@ -26,7 +31,57 @@ struct CheckReport {
     overrides: Vec<OverrideRow>,
     enforcement: Vec<EnforcementRow>,
     surfaces: Vec<SurfaceRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    security: Option<SecurityReport>,
     warnings: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct SecurityReport {
+    protected_paths: Vec<String>,
+    deny_read_paths: Vec<String>,
+    deny_commands: Vec<String>,
+    mcp: Vec<SecurityMcpRow>,
+    target_coverage: Vec<SecurityCoverageRow>,
+}
+
+#[derive(Debug, Serialize)]
+struct SecurityMcpRow {
+    server: String,
+    mode: &'static str,
+    allow_tools: Vec<String>,
+    deny_tools: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct SecurityCoverageRow {
+    target: String,
+    coverage: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+struct SimulationReport {
+    tool: String,
+    overall_allowed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected: Option<&'static str>,
+    expectation_met: bool,
+    targets: Vec<SimulationTargetRow>,
+}
+
+#[derive(Debug, Serialize)]
+struct SimulationTargetRow {
+    target: String,
+    intercepted: bool,
+    decision: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -66,9 +121,12 @@ struct OverrideRow {
     winner: String,
 }
 
-pub fn run(project_root: &Path, json: bool) -> Result<()> {
+pub fn run(project_root: &Path, args: CheckArgs, json: bool) -> Result<()> {
     let (config, canon) = load_project(project_root)?;
     super::work::validate(project_root)?;
+    if let Some(simulate) = &args.simulate {
+        return run_simulation(project_root, &config, simulate, args.expect, json);
+    }
     let hook_runtime = hook_runtime_on_path(config.requires_base.as_deref());
     let mut rows = Vec::new();
     let mut surfaces = Vec::new();
@@ -350,6 +408,20 @@ pub fn run(project_root: &Path, json: bool) -> Result<()> {
         }
     }
 
+    let security = (!config.security.is_empty()).then(|| {
+        if config.targets.contains(&Target::Cursor)
+            && (config.security.has_file_write_guards()
+                || config.security.has_file_read_guards()
+                || !config.security.mcp.is_empty())
+        {
+            warnings.push(
+                "Cursor `beforeShellExecution` covers `security.deny-commands` and shell file access; non-shell file reads/writes and MCP calls rely on `.cursor/rules/base.mdc`."
+                    .to_owned(),
+            );
+        }
+        build_security_report(&config)
+    });
+
     let report = CheckReport {
         valid: true,
         packs: config
@@ -381,6 +453,7 @@ pub fn run(project_root: &Path, json: bool) -> Result<()> {
             .collect(),
         enforcement: rows,
         surfaces,
+        security,
         warnings,
     };
     if json {
@@ -421,6 +494,19 @@ pub fn run(project_root: &Path, json: bool) -> Result<()> {
         );
         println!("  prerequisite: {}", row.prerequisite);
     }
+    if let Some(sec) = &report.security {
+        println!();
+        println!(
+            "SECURITY POLICY: {} protected-paths, {} deny-read-paths, {} deny-commands, {} mcp policies",
+            sec.protected_paths.len(),
+            sec.deny_read_paths.len(),
+            sec.deny_commands.len(),
+            sec.mcp.len()
+        );
+        for cov in &sec.target_coverage {
+            println!("  {:<12} {}", cov.target, cov.coverage);
+        }
+    }
     if !report.surfaces.is_empty() {
         println!();
         println!(
@@ -439,6 +525,262 @@ pub fn run(project_root: &Path, json: bool) -> Result<()> {
         println!("warning: {warning}");
     }
     print_notes(&config);
+    Ok(())
+}
+
+fn build_security_report(config: &Config) -> SecurityReport {
+    let sec = &config.security;
+    let mcp = sec
+        .mcp
+        .iter()
+        .map(|(server, policy)| SecurityMcpRow {
+            server: server.clone(),
+            mode: match policy.mode {
+                McpAccessMode::Unrestricted => "unrestricted",
+                McpAccessMode::ReadOnly => "read-only",
+                McpAccessMode::Allowlist => "allowlist",
+            },
+            allow_tools: policy.allow_tools.clone(),
+            deny_tools: policy.deny_tools.clone(),
+        })
+        .collect();
+    let target_coverage = config
+        .targets
+        .iter()
+        .map(|target| SecurityCoverageRow {
+            target: target.to_string(),
+            coverage: match target {
+                Target::Claude | Target::Gemini | Target::Antigravity => {
+                    "full-hooks (shell, file reads/writes, and MCP matchers)"
+                }
+                Target::Codex => {
+                    "partial-hooks (shell, apply_patch, and MCP matchers; file-read hooks depend on host support)"
+                }
+                Target::Copilot => {
+                    "partial-hooks (shell, file reads/writes, and github-mcp-server-* matchers; non-GitHub MCP namespaces vary)"
+                }
+                Target::Cursor => {
+                    "shell-only (beforeShellExecution covers deny-commands and shell file access)"
+                }
+            },
+        })
+        .collect();
+    SecurityReport {
+        protected_paths: sec.protected_paths.clone(),
+        deny_read_paths: sec.deny_read_paths.clone(),
+        deny_commands: sec.deny_commands.iter().map(|c| c.join(" ")).collect(),
+        mcp,
+        target_coverage,
+    }
+}
+
+fn load_simulation_payload(project_root: &Path, spec: &str) -> Result<serde_json::Value> {
+    let raw = if spec == "-" {
+        let mut buffer = String::new();
+        std::io::stdin()
+            .take(1024 * 1024)
+            .read_to_string(&mut buffer)
+            .context("cannot read simulation JSON from stdin")?;
+        buffer
+    } else if spec.trim_start().starts_with('{') {
+        spec.to_owned()
+    } else {
+        let path = Path::new(spec);
+        if path.is_absolute() {
+            std::fs::read_to_string(path)
+                .with_context(|| format!("cannot read simulation JSON from {}", path.display()))?
+        } else {
+            let joined = project_root.join(path);
+            if joined.is_file() {
+                crate::integrity::read_to_string_no_link(&joined)?
+            } else {
+                std::fs::read_to_string(path).with_context(|| {
+                    format!(
+                        "simulation payload `{spec}` is neither inline JSON nor a readable file"
+                    )
+                })?
+            }
+        }
+    };
+    serde_json::from_str(&raw).context("invalid simulation payload JSON")
+}
+
+fn normalize_simulation_event(
+    value: serde_json::Value,
+) -> Result<(String, String, serde_json::Value)> {
+    if let Some(name) = value.pointer("/toolCall/name").and_then(|v| v.as_str()) {
+        let raw_tool = name.to_owned();
+        let canonical = if name.eq_ignore_ascii_case("call_mcp_tool") {
+            let args = value
+                .pointer("/toolCall/args")
+                .unwrap_or(&serde_json::Value::Null);
+            let server = args
+                .get("ServerName")
+                .or_else(|| args.get("serverName"))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let tool = args
+                .get("ToolName")
+                .or_else(|| args.get("toolName"))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            format!("mcp__{server}__{tool}")
+        } else {
+            raw_tool.clone()
+        };
+        return Ok((raw_tool, canonical, value));
+    }
+    if let Some(name) = value.get("tool_name").and_then(|v| v.as_str()) {
+        let tool = name.to_owned();
+        return Ok((tool.clone(), tool, value));
+    }
+    if let Some(name) = value.get("tool").and_then(|v| v.as_str()) {
+        let name = name.to_owned();
+        let input = if let Some(explicit) = value.get("input").or_else(|| value.get("args")) {
+            explicit.clone()
+        } else {
+            let mut map = serde_json::Map::new();
+            if let Some(obj) = value.as_object() {
+                for (key, val) in obj {
+                    if key != "tool" {
+                        map.insert(key.clone(), val.clone());
+                    }
+                }
+            }
+            serde_json::Value::Object(map)
+        };
+        let event = serde_json::json!({
+            "tool_name": name,
+            "tool_input": input,
+        });
+        return Ok((name.clone(), name, event));
+    }
+    bail!("simulation JSON must specify `tool`, `tool_name`, or `toolCall.name`");
+}
+
+fn current_git_branch(project_root: &Path) -> Option<String> {
+    Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .filter(|branch| !branch.is_empty())
+}
+
+fn run_simulation(
+    project_root: &Path,
+    config: &Config,
+    spec: &str,
+    expect: Option<ExpectedDecision>,
+    json: bool,
+) -> Result<()> {
+    let raw_payload = load_simulation_payload(project_root, spec)?;
+    let (raw_tool, canonical_tool, event) = normalize_simulation_event(raw_payload)?;
+    let branch = current_git_branch(project_root);
+    let eval = evaluate_pre_tool(
+        &event,
+        Some(config),
+        Some(project_root),
+        Some(project_root),
+        &config.default_branch,
+        branch.as_deref(),
+    );
+
+    let mut targets = Vec::new();
+    for target in &config.targets {
+        let intercepted = target_intercepts_pre_tool(config, *target, &raw_tool, &canonical_tool);
+        if intercepted {
+            targets.push(SimulationTargetRow {
+                target: target.to_string(),
+                intercepted: true,
+                decision: if eval.allowed { "allow" } else { "deny" },
+                rule: eval.rule.clone(),
+                reason: eval.reason.clone(),
+            });
+        } else {
+            targets.push(SimulationTargetRow {
+                target: target.to_string(),
+                intercepted: false,
+                decision: "not-intercepted",
+                rule: None,
+                reason: Some(format!(
+                    "{} pre-tool hook matchers do not intercept `{}`",
+                    target, canonical_tool
+                )),
+            });
+        }
+    }
+
+    let expectation_met = match expect {
+        None => true,
+        Some(ExpectedDecision::Allow) => eval.allowed,
+        Some(ExpectedDecision::Deny) => {
+            !eval.allowed
+                && targets
+                    .iter()
+                    .any(|row| row.intercepted && row.decision == "deny")
+        }
+    };
+
+    let report = SimulationReport {
+        tool: canonical_tool,
+        overall_allowed: eval.allowed,
+        rule: eval.rule,
+        reason: eval.reason,
+        expected: expect.map(|val| match val {
+            ExpectedDecision::Allow => "allow",
+            ExpectedDecision::Deny => "deny",
+        }),
+        expectation_met,
+        targets,
+    };
+
+    if json {
+        print_json(&report)?;
+    } else {
+        println!(
+            "simulate `{}`: {}",
+            report.tool,
+            if report.overall_allowed {
+                "ALLOW"
+            } else {
+                "DENY"
+            }
+        );
+        if let Some(rule) = &report.rule {
+            println!("  rule: {rule}");
+        }
+        if let Some(reason) = &report.reason {
+            println!("  reason: {reason}");
+        }
+        println!();
+        println!(
+            "{:<12} {:<12} {:<16} DETAIL",
+            "TARGET", "INTERCEPTED", "DECISION"
+        );
+        for row in &report.targets {
+            let detail = row
+                .rule
+                .as_deref()
+                .or(row.reason.as_deref())
+                .unwrap_or("ok");
+            println!(
+                "{:<12} {:<12} {:<16} {}",
+                row.target, row.intercepted, row.decision, detail
+            );
+        }
+    }
+
+    if !expectation_met {
+        bail!(
+            "simulation expectation `{}` failed for tool `{}`",
+            report.expected.unwrap_or("unknown"),
+            report.tool
+        );
+    }
     Ok(())
 }
 

@@ -29,7 +29,17 @@
             "type": "command"
           }
         ],
-        "matcher": "^(?:mcp_github_.*|call_mcp_tool)$"
+        "matcher": "^(?:read_file|view_file|view_file_outline|view_code_item|grep_search|find_by_name|list_dir)$"
+      },
+      {
+        "hooks": [
+          {
+            "command": "base __hook pre-tool --target antigravity --default-branch main",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:mcp_.*|call_mcp_tool)$"
       }
     ],
     "SessionStart": [

@@ -42,10 +42,10 @@ pub fn run(cli: Cli) -> Result<()> {
             let _lock = RepositoryLock::project(&root, mode)?;
             sync::run(&root, args, cli.json)
         }
-        Command::Check => {
+        Command::Check(args) => {
             let root = find_project_root(&start)?;
             let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
-            check::run(&root, cli.json)
+            check::run(&root, args, cli.json)
         }
         Command::Adopt(args) => {
             let root = find_project_root(&start)?;

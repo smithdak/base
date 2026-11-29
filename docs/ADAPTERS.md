@@ -112,10 +112,15 @@ context/observe and fail-open guards skip with no decision. The outer product ma
 on its own timeout. `base check` can prove the local binary probe, but not Codex trust state or a
 remote Copilot cloud image.
 
-The default-branch hook recognizes common `git`, `git.exe`, explicit/forced refspecs, `HEAD`/`@`
-on the default branch, and GitHub MCP branch writes. Shell aliases, wrappers, disabled hooks, and
-host-specific escape paths remain possible. Server-side branch protection is the authoritative
-boundary.
+The default-branch hook and `[security]` runtime policies recognize common `git`, `git.exe`,
+explicit/forced refspecs, `HEAD`/`@` on the default branch, configured `deny-commands` (with
+wrapper and short-flag normalization), `protected-paths` / `deny-read-paths` (with traversal and
+symlink resolution), and configured MCP tool rules (`mcp__<server>__*`,
+`<server>-mcp-server-*`, `mcp_<server>_*`, and Antigravity `call_mcp_tool`). On Cursor,
+`beforeShellExecution` intercepts shell commands and shell file access, whereas non-shell file
+tools and MCP calls rely on `.cursor/rules/base.mdc`. Shell aliases, wrappers, disabled hooks,
+and host-specific escape paths remain possible. Server-side branch protection and access controls
+are the authoritative boundary.
 
 Generated Markdown and TOML carry a visible do-not-edit marker. JSON and copied binary skill
 resources cannot carry comments; the generated manifest still owns and hash-protects them.

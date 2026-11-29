@@ -1,5 +1,5 @@
 version = 2
-requires-base = ">=0.5.0, <0.6.0"
+requires-base = ">=0.6.0, <0.7.0"
 targets = [
     "claude",
     "codex",
@@ -20,6 +20,29 @@ satisfied-by = "approvals/plan-approval.md"
 id = "never-push-default-branch"
 kind = "standing-denial"
 description = "Never push directly to the repository default branch."
+
+[security]
+deny-read-paths = [
+    ".env",
+    ".env.*",
+    "**/*.pem",
+    "**/*.key",
+]
+deny-commands = [
+    [
+    "rm",
+    "-rf",
+    "/",
+],
+    [
+    "terraform",
+    "apply",
+],
+    [
+    "kubectl",
+    "delete",
+],
+]
 
 [[packs]]
 id = "software-delivery"
@@ -47,7 +70,7 @@ description = "A reusable evidence-led software delivery operating model for rep
 "verifiers/delivery-foundation.md" = "29a8ac7c1076010b96361d1cd0b99646e8bdd8c4eb60e2628378199581f9d221"
 
 [generated]
-".agents/hooks.json" = "74d39a47ca448b2d936bad0a9d5b21b351b2f65f91519d8b1a88e0f30477a6f1"
+".agents/hooks.json" = "d5b50fbf73779a5138358737fd6ef254af1e96148dc44d80eb26a8f90f868b4c"
 ".agents/skills/automation/SKILL.md" = "a485900e497c81d9bcf6f19ec299eed7d91337fd3568588d791c361462635ba6"
 ".agents/skills/build/SKILL.md" = "7177a04c1ae824fec73647c236e33781d911e80a432de074bdd18e2f1171a810"
 ".agents/skills/decision-record/SKILL.md" = "d98cf30012ae89466f023f987b72b7587b18e4f38d26db0ef1661d3b56cca6b4"
@@ -64,7 +87,7 @@ description = "A reusable evidence-led software delivery operating model for rep
 ".claude/agents/delivery-auditor.md" = "1da48b85115072eba1331b7fddbfdd66d295180a1686d74882b96f3510cf5928"
 ".claude/agents/delivery-implementer.md" = "49cb229e23e0a0eb406ef00e15cc2c4b15a235f64e21affd9b6cd374acc0c662"
 ".claude/agents/reviewer.md" = "d583f52cb3b5d278aa8e75280c0938bc08289e89014e5520856bcbdf56c945b5"
-".claude/settings.json" = "08a5f56863f07fd8d6ec5455b230c784e945b04a42e1249a406f1bfa80893df2"
+".claude/settings.json" = "0aefc8f8295318bae6406500a2b0feecfa399460f15d27d8d89202b35bab0848"
 ".claude/skills/automation/SKILL.md" = "1bcbc3859923623c34f03e6d3c349a4b105af325bea4f4cef403e5b1e40e4869"
 ".claude/skills/build/SKILL.md" = "318d9cc545af36710087dcad4ea9fc14a07f3c007f97a875154dd2089036371a"
 ".claude/skills/decision-record/SKILL.md" = "d98cf30012ae89466f023f987b72b7587b18e4f38d26db0ef1661d3b56cca6b4"
@@ -81,15 +104,15 @@ description = "A reusable evidence-led software delivery operating model for rep
 ".codex/agents/delivery-auditor.toml" = "ecb0e9ba5f6589c51ea4742afa931ad4310505e53451cc0cfdf1156613f8d962"
 ".codex/agents/delivery-implementer.toml" = "6a9d9dc54f29ec6de77ab89dd8b1a78cfc5d2e6b1e5883cf22d3859a91775435"
 ".codex/agents/reviewer.toml" = "b74f5ba7e9e7b614883ce0c02710e54ed9e03067240aeee9f5c787c0640e8460"
-".codex/hooks.json" = "113f752e428d19b86514299076567b4ebb995a7f1615bf60b3b6dad2b6b1581f"
-".codex/rules/base.rules" = "e3b7dadb6e1475098fbd3644f02aaaff19899e780fe98a104dc09956b7c08e18"
+".codex/hooks.json" = "6880adb80a1e1f15cfffe98a55d209fdc1c561de1db0addac203c6d97b096a56"
+".codex/rules/base.rules" = "f30301708d7e0fd4c3d9bdc8be2541a1fd2b49244ca13c1d0f736844a203dc83"
 ".cursor/agents/builder.md" = "a2532497b193db050ea220ab3481703839560f06359f032e9df78fad8422aa6e"
 ".cursor/agents/delivery-analyst.md" = "baca03f9923a4374414ccf32549db660f07b720e2e5095ba744ee157810e608e"
 ".cursor/agents/delivery-auditor.md" = "6d14cc340a6c5c02a1d5706765780572267aac8378a13fc100b3a090f8c8e7e5"
 ".cursor/agents/delivery-implementer.md" = "d97f8f6df3970a045f19b2bd077f8c42c2d3155d401b68070b0dae2562fc7bef"
 ".cursor/agents/reviewer.md" = "0109a982123c486507d98936e8a6d4f96204d961c2ddfb1b33abb3bc964928e4"
 ".cursor/hooks.json" = "93d2efe9b73674898ef7ce100ad0815fcd469af017bf24eb6b63490275f89a83"
-".cursor/rules/base.mdc" = "cdf5586d8e06419881eee3c9dd8fe31d474df86a1bf8d2173e8b6746cd4c053f"
+".cursor/rules/base.mdc" = "3d6955ff6fd46493f2341ae1656cc3650c23ab316b0695ab0081ac8d5cf1bac8"
 ".cursor/skills/automation/SKILL.md" = "224546514de86e89388cad6e08f0a96bd0ea4abe6cbe66f36fcb9f7184dab55e"
 ".cursor/skills/build/SKILL.md" = "9a6a9e1ed687a335d563ce2af951a82050a9cc6aeb0ef966e9a4cd1a6d7e2567"
 ".cursor/skills/decision-record/SKILL.md" = "d98cf30012ae89466f023f987b72b7587b18e4f38d26db0ef1661d3b56cca6b4"
@@ -106,14 +129,14 @@ description = "A reusable evidence-led software delivery operating model for rep
 ".gemini/agents/delivery-auditor.md" = "6ae76c2d35eeea6e375e1a6de4e3fd169436d8a455cf00d9e070638269887f68"
 ".gemini/agents/delivery-implementer.md" = "b6967b8e08da710f89cba6640ee7bc23c2f38d89f77d7a31aed361ebcc20940e"
 ".gemini/agents/reviewer.md" = "757f17839eff96c4e899e328ff5ce7838deb00d1ba97759517593f8c1da7a4c9"
-".gemini/settings.json" = "ecdc5d872ec0cc53bb19adeea440b06a9bc2cad897bf84ac9fbc44fda6d4b019"
+".gemini/settings.json" = "fde52275741302274b294d091516d439a24338ab532310b6c60e689970f678dd"
 ".github/agents/builder.agent.md" = "a2532497b193db050ea220ab3481703839560f06359f032e9df78fad8422aa6e"
 ".github/agents/delivery-analyst.agent.md" = "2d061fb18cdc6700a7b508424a9feb37b58d02dbac633c2271985fa97b8dce7a"
 ".github/agents/delivery-auditor.agent.md" = "8846ecf3fbdbee8666e164c8dc970ab34008d6168c6c78612a037beb87e43f9f"
 ".github/agents/delivery-implementer.agent.md" = "1abfa0d20720df2e474d65c2bde43513c735097a55721244491f36af596c0f13"
 ".github/agents/reviewer.agent.md" = "0109a982123c486507d98936e8a6d4f96204d961c2ddfb1b33abb3bc964928e4"
-".github/copilot-instructions.md" = "9182802fd607bf450e06600b2379576fec3ad1cacc599b8f337f8875dc1f340a"
-".github/hooks/base.json" = "b10013ee58e0baf21d64a26d2b13c89079ee0f88a274552f0ec05df164f2632e"
+".github/copilot-instructions.md" = "1b76662ee1140c3ed7bfde52ad2fd088d5a09ac1aa4c883638ad9db8c9bca170"
+".github/hooks/base.json" = "ef4a15d375973aa46c68867831bd08fb7384fab4d088aa40f8d6d764bafdcea1"
 ".github/prompts/automation.prompt.md" = "51b35466813c7e971938c63eca26902cba9d4e6e0ca79624b3415585d0961bd2"
 ".github/prompts/build.prompt.md" = "3ba05c3a411c836f09e3d482a611ffc3bf543ed6b0f563714780dd4639c02ced"
 ".github/prompts/delivery.prompt.md" = "67daabbbf33424f3b945043284b7b8730eb742d2a02f2dadfb959cbde9aa8447"
@@ -121,5 +144,5 @@ description = "A reusable evidence-led software delivery operating model for rep
 ".github/prompts/migrate.prompt.md" = "abc32a6f4c50de0259edfd241e588c4ceaea3615b3c9a1695bba4762d529cc09"
 ".github/prompts/research.prompt.md" = "fdc322c460f39a6d4e7d2a3ed5a764f634cb699052c195b5a585805dbcee8d85"
 ".github/prompts/writing.prompt.md" = "510d409a0c507103da0d1fa0b9b2fa7d040a054719659de0be3fa9bf12d3e1d7"
-"AGENTS.md" = "e438fad67992f6d39436f7bc639860b06599969f8d9c8af50cc49e7a997d8d3f"
-"CLAUDE.md" = "80e24eb733fca9474c7d85f857c0ae6c141c02e19e6362897b7efcd96755e9ad"
+"AGENTS.md" = "e6bfa520b8579493e7155cf8d3540d187f9d37fcc1a763b92283b54f5cddc787"
+"CLAUDE.md" = "b0511dcc87f1f39fc6d335a99fa71a2c131a4c17f970cfa8dd19f6788d59756d"

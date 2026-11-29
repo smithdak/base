@@ -7,6 +7,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
+### Added
+
+- Declarative **`[security]` runtime guardrails** (`W-0032`, `D-037`) in `.base/base.toml`: `protected-paths` (write/patch/shell-mutation protection), `deny-read-paths` (secret-boundary read/search/shell protection), `deny-commands` (structural argv guard with compound shell segmentation, wrapper stripping, and short-flag cluster expansion), and `[security.mcp.<server>]` policies (`unrestricted`, `read-only`, `allowlist`, `allow-tools`, `deny-tools`).
+- Cross-harness compilation of `[security]` rules into pre-tool hook matchers (`Read`/`Grep`/`Glob`, file writes, shell commands, and MCP namespaces across Claude Code, Codex, Copilot, Gemini CLI, and Antigravity `call_mcp_tool`; Cursor shell execution via `beforeShellExecution`), plus Claude `permissions.deny`, Codex `.codex/rules/base.rules` `prefix_rule` entries, and `## Security Policy` summaries.
+- **Policy dry-run simulation (`base check --simulate <JSON_OR_PATH> [--expect allow|deny]`, `W-0033`)** supporting both harness payloads and canonical shorthand inputs, reporting per-target interception fidelity honestly across all enabled targets in JSON or human tables.
+- ReDoS-free linear-time glob matcher and traversal/symlink-aware `normalize_repo_path` helper in `src/integrity.rs`.
+
+### Changed
+
+- Updated repository `requires-base` contract and default project requirement to `>=0.6.0, <0.7.0`, and dogfooded `[security]` secret-boundary and destructive-command rules in `.base/base.toml`.
+
 ## [0.5.0] - 2026-11-28
 
 ### Added

@@ -13,3 +13,24 @@ prefix_rule(
     justification = "base standing denial: do not push HEAD to the default branch",
     match = ["git push origin HEAD:main"],
 )
+
+prefix_rule(
+    pattern = ["rm", "-rf", "/"],
+    decision = "forbidden",
+    justification = "base security policy: command denied by security.deny-commands",
+    match = ["rm -rf /"],
+)
+
+prefix_rule(
+    pattern = ["terraform", "apply"],
+    decision = "forbidden",
+    justification = "base security policy: command denied by security.deny-commands",
+    match = ["terraform apply"],
+)
+
+prefix_rule(
+    pattern = ["kubectl", "delete"],
+    decision = "forbidden",
+    justification = "base security policy: command denied by security.deny-commands",
+    match = ["kubectl delete"],
+)

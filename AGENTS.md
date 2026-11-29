@@ -75,6 +75,11 @@ Antigravity loads `AGENTS.md`, `.agents/skills/`, and `.agents/hooks.json` direc
 - **never-push-default-branch** (`native-hook`): Never push directly to the repository default branch.
 - The repository default branch is `main`.
 
+## Security Policy
+
+- **Deny read paths**: `.env`, `.env.*`, `**/*.pem`, `**/*.key`
+- **Denied commands**: `rm -rf /`, `terraform apply`, `kubectl delete`
+
 ## State and knowledge
 
 - Current work: `base state show`; session context: `base state context`; durable handoff: `.base/state/handoff.md`.

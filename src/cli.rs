@@ -80,7 +80,7 @@ pub enum Command {
     /// Compile canon into active harness surfaces.
     Sync(SyncArgs),
     /// Validate canon and report gate enforcement fidelity.
-    Check,
+    Check(CheckArgs),
     /// Copy a global-library pack into the project canon.
     Adopt(AdoptArgs),
     /// Inverse-read another system's harness surfaces into a portable inventory.
@@ -353,6 +353,24 @@ pub struct LogArgs {
     /// Export a tamper-evident compliance audit packet (.html, .json, or .md) with SHA-256 digests.
     #[arg(long, value_name = "PATH")]
     pub export: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct CheckArgs {
+    /// Dry-run evaluate a pre-tool JSON payload (inline JSON, path, or `-` for stdin) across all enabled targets.
+    #[arg(long, value_name = "JSON_OR_PATH")]
+    pub simulate: Option<String>,
+
+    /// Fail non-zero unless simulation yields this decision (`allow` or `deny`).
+    #[arg(long, value_enum, requires = "simulate")]
+    pub expect: Option<ExpectedDecision>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum ExpectedDecision {
+    Allow,
+    Deny,
 }
 
 #[derive(Debug, Args)]
