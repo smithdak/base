@@ -52,7 +52,7 @@ cargo install --path .
 irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex
 ```
 
-See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v0.5.0`)](https://github.com/smithdak/base/releases/tag/v0.5.0).
+See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v0.6.0`)](https://github.com/smithdak/base/releases/tag/v0.6.0).
 
 Then initialize any repository in one command:
 
@@ -193,7 +193,7 @@ Thirteen verbs, one binary. Every command accepts `--json`.
 | `base init [--global\|--project] [--packs-only] [--force]` | scaffold the global library or a project |
 | `base canon <new\|list> [--pack <id>]` | scaffold a definition; list what composes today |
 | `base sync [--check] [--force]` | compile canon to active harness surfaces |
-| `base check` | validate composition and report adapter fidelity |
+| `base check [--simulate] [--expect]` | validate composition, report adapter/security fidelity, or simulate a pre-tool call |
 | `base adopt <pack> [--upgrade] [--from <source>] [--ref <ref>]` | vendor or upgrade a versioned pack (global library, path, or Git) |
 | `base ingest <path> [--run] [--report <path>] [--min-score <n>] [--fleet]` | audit one repo or an org-wide fleet and emit a governance scorecard |
 | `base pack <new\|check>` | scaffold or validate a library pack |
@@ -235,7 +235,7 @@ group; their only verdicts are `pass`, `fail`, and `inconclusive`.
 
 | Document | Answers |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v0.5 architecture contract? |
+| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v0.6 architecture contract? |
 | [docs/CANON.md](docs/CANON.md) | How do I author each kind of definition? |
 | [docs/ADAPTERS.md](docs/ADAPTERS.md) | What surface does each harness get, and where is fidelity reduced? |
 | [docs/UPGRADING.md](docs/UPGRADING.md) | How do I migrate a v0.1 project? |

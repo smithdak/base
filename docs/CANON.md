@@ -191,15 +191,16 @@ and atomic config replacement. A multi-file pack upgrade is not a database trans
 or machine crash between pack replacement and config replacement is detected as drift on the next
 load and may require manual recovery from the backup.
 
-The rest of `.base/base.toml` declares active `targets`, `default_branch`, and `[[gates]]`. The
-`[generated]` table is owned by `base sync` and maps every generated project-relative path to its
-canonical SHA-256 hash. UTF-8 generated content is hashed after CRLF-to-LF normalization; this makes
-Windows and Unix Git checkout conversion equivalent without taking ownership of a repository's
-root `.gitattributes`. Non-UTF-8 skill resources remain byte-exact. Schema `version = 2`
-deliberately fails on v0.1 runtimes; top-level `requires-base`
-then pins compatible v0.2+ CLI ranges. Generated paths must be
-normal project-relative components; `sync` refuses symlink/reparse-point components before reads,
-writes, or stale-output removal.
+The rest of `.base/base.toml` declares active `targets`, `default_branch`, `[[gates]]`, and an
+optional `[security]` section (`protected-paths`, `deny-read-paths`, `deny-commands`, and
+`[security.mcp.<server>]` access modes/globs enforced by `base __hook pre-tool` and testable via
+`base check --simulate`). The `[generated]` table is owned by `base sync` and maps every generated
+project-relative path to its canonical SHA-256 hash. UTF-8 generated content is hashed after
+CRLF-to-LF normalization; this makes Windows and Unix Git checkout conversion equivalent without
+taking ownership of a repository's root `.gitattributes`. Non-UTF-8 skill resources remain
+byte-exact. Schema `version = 2` deliberately fails on v0.1 runtimes; top-level `requires-base`
+then pins compatible v0.2+ CLI ranges. Generated paths must be normal project-relative components;
+`sync` refuses symlink/reparse-point components before reads, writes, or stale-output removal.
 
 Authored relative paths use `/` separators on every platform. `default_branch` must satisfy Base's
 conservative Git branch-name validation before it can be interpolated into any native surface.

@@ -38,7 +38,18 @@
             "type": "command"
           }
         ],
-        "matcher": "^(?:mcp_github_.*)$"
+        "matcher": "^(?:read_file|grep_search|glob)$"
+      },
+      {
+        "hooks": [
+          {
+            "command": "base __hook pre-tool --target gemini --default-branch main",
+            "name": "base-gates",
+            "timeout": 10000,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:mcp_.*)$"
       }
     ],
     "SessionStart": [

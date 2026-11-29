@@ -57,7 +57,26 @@
             "type": "command"
           }
         ],
-        "matcher": "^(?:mcp__github__.*)$"
+        "matcher": "^(?:Read|Grep|Glob)$"
+      },
+      {
+        "hooks": [
+          {
+            "args": [
+              "__hook",
+              "pre-tool",
+              "--target",
+              "claude",
+              "--default-branch",
+              "main"
+            ],
+            "command": "base",
+            "statusMessage": "Checking base gates",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:mcp__.*)$"
       }
     ],
     "SessionStart": [
@@ -83,7 +102,25 @@
   "permissions": {
     "deny": [
       "Bash(git push * main*)",
-      "Bash(git push * HEAD:main*)"
+      "Bash(git push * HEAD:main*)",
+      "Read(.env)",
+      "Edit(.env)",
+      "Write(.env)",
+      "Read(.env.*)",
+      "Edit(.env.*)",
+      "Write(.env.*)",
+      "Read(**/*.pem)",
+      "Edit(**/*.pem)",
+      "Write(**/*.pem)",
+      "Read(**/*.key)",
+      "Edit(**/*.key)",
+      "Write(**/*.key)",
+      "Bash(rm -rf /)",
+      "Bash(rm -rf / *)",
+      "Bash(terraform apply)",
+      "Bash(terraform apply *)",
+      "Bash(kubectl delete)",
+      "Bash(kubectl delete *)"
     ]
   }
 }

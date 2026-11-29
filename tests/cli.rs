@@ -3511,3 +3511,203 @@ fn gemini_and_antigravity_adapters_emit_surfaces_and_enforce_hooks() {
     let blocked_gem_cmd = base(project.path(), home.path(), &["sync"]);
     assert!(!blocked_gem_cmd.status.success());
 }
+
+#[test]
+fn declarative_security_and_check_simulate_enforce_across_targets() {
+    let home = TempDir::new().unwrap();
+    let project = TempDir::new().unwrap();
+    success(project.path(), home.path(), &["init", "--project"]);
+
+    let config_path = project.path().join(".base/base.toml");
+    let mut raw_config = fs::read_to_string(&config_path).unwrap();
+    raw_config.push_str(
+        r#"
+[security]
+protected-paths = ["infra/prod/**"]
+deny-read-paths = [".env", ".env.*"]
+deny-commands = [["terraform", "apply"]]
+
+[security.mcp.prod-db]
+mode = "read-only"
+deny-tools = ["drop_*"]
+"#,
+    );
+    fs::write(&config_path, raw_config).unwrap();
+    success(project.path(), home.path(), &["sync"]);
+
+    // Verify generated artifacts carry security hooks, defense-in-depth, and instructions.
+    let claude: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(project.path().join(".claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    let deny = claude["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.iter().any(|v| v == "Read(.env)"));
+    assert!(deny.iter().any(|v| v == "Edit(infra/prod/**)"));
+    assert!(deny.iter().any(|v| v == "Write(infra/prod/**)"));
+    assert!(deny.iter().any(|v| v == "Bash(terraform apply)"));
+    assert!(deny.iter().any(|v| v == "Bash(terraform apply *)"));
+    let codex_rules = fs::read_to_string(project.path().join(".codex/rules/base.rules")).unwrap();
+    assert!(codex_rules.contains("pattern = [\"terraform\", \"apply\"]"));
+    let agents_md = fs::read_to_string(project.path().join("AGENTS.md")).unwrap();
+    assert!(agents_md.contains("## Security Policy"));
+
+    // Live hook execution: deny read .env, deny write infra/prod/main.tf, deny terraform apply, deny Antigravity call_mcp_tool mutation
+    for payload in [
+        r#"{"tool_name":"Read","tool_input":{"file_path":"./sub/../.env"}}"#,
+        r#"{"tool_name":"Write","tool_input":{"file_path":"infra/prod/main.tf"}}"#,
+        r#"{"tool_name":"run_shell_command","tool_input":{"command":"terraform apply"}}"#,
+        r#"{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"prod-db","ToolName":"execute_sql","Arguments":{}}}}"#,
+    ] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_base"));
+        cmd.args([
+            "__hook",
+            "pre-tool",
+            "--target",
+            "antigravity",
+            "--default-branch",
+            "main",
+        ])
+        .current_dir(project.path())
+        .env("BASE_HOME", home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(payload.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["decision"], "deny", "expected deny for {payload}");
+    }
+
+    // `base check --simulate --expect deny` on Read .env -> passes, Cursor accurately reports not-intercepted
+    let sim_read_out = success(
+        project.path(),
+        home.path(),
+        &[
+            "--json",
+            "check",
+            "--simulate",
+            r#"{"tool":"Read","path":".env"}"#,
+            "--expect",
+            "deny",
+        ],
+    );
+    let sim_read: serde_json::Value = serde_json::from_slice(&sim_read_out.stdout).unwrap();
+    assert_eq!(sim_read["overall_allowed"], false);
+    assert_eq!(sim_read["rule"], "security.deny-read-paths");
+    assert_eq!(sim_read["expectation_met"], true);
+    let cursor_row = sim_read["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["target"] == "cursor")
+        .unwrap();
+    assert_eq!(cursor_row["intercepted"], false);
+    assert_eq!(cursor_row["decision"], "not-intercepted");
+
+    // `base check --simulate` from file path with `--expect allow` on benign read
+    let sim_file = project.path().join("sim.json");
+    fs::write(&sim_file, r#"{"tool":"Read","path":"README.md"}"#).unwrap();
+    let sim_allow_out = success(
+        project.path(),
+        home.path(),
+        &[
+            "--json",
+            "check",
+            "--simulate",
+            sim_file.to_str().unwrap(),
+            "--expect",
+            "allow",
+        ],
+    );
+    let sim_allow: serde_json::Value = serde_json::from_slice(&sim_allow_out.stdout).unwrap();
+    assert_eq!(sim_allow["overall_allowed"], true);
+
+    // Mismatched expectation fails non-zero
+    let mismatch = base(
+        project.path(),
+        home.path(),
+        &[
+            "check",
+            "--simulate",
+            r#"{"tool":"Bash","command":"terraform apply"}"#,
+            "--expect",
+            "allow",
+        ],
+    );
+    assert!(!mismatch.status.success());
+
+    // Simulation-vs-hook parity: `list_files` is not-intercepted, while wrapped Antigravity `call_mcp_tool` is intercepted & denied
+    let sim_list_out = success(
+        project.path(),
+        home.path(),
+        &[
+            "--json",
+            "check",
+            "--simulate",
+            r#"{"tool":"list_files","path":".env"}"#,
+        ],
+    );
+    let sim_list: serde_json::Value = serde_json::from_slice(&sim_list_out.stdout).unwrap();
+    for row in sim_list["targets"].as_array().unwrap() {
+        assert_eq!(
+            row["intercepted"], false,
+            "expected not-intercepted row: {row}"
+        );
+    }
+
+    let sim_agy_mcp_out = success(
+        project.path(),
+        home.path(),
+        &[
+            "--json",
+            "check",
+            "--simulate",
+            r#"{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"filesystem","ToolName":"read_file","Arguments":{"path":".env"}}}}"#,
+            "--expect",
+            "deny",
+        ],
+    );
+    let sim_agy_mcp: serde_json::Value = serde_json::from_slice(&sim_agy_mcp_out.stdout).unwrap();
+    let agy_row = sim_agy_mcp["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["target"] == "antigravity")
+        .unwrap();
+    assert_eq!(agy_row["intercepted"], true);
+    assert_eq!(agy_row["decision"], "deny");
+
+    // Malformed `.base/base.toml` fails closed in live `base __hook pre-tool`
+    fs::write(&config_path, "version = 2\n[security\nbroken = true\n").unwrap();
+    let mut bad_cmd = Command::new(env!("CARGO_BIN_EXE_base"));
+    bad_cmd
+        .args([
+            "__hook",
+            "pre-tool",
+            "--target",
+            "claude",
+            "--default-branch",
+            "main",
+        ])
+        .current_dir(project.path())
+        .env("BASE_HOME", home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    let mut bad_child = bad_cmd.spawn().unwrap();
+    bad_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(br#"{"tool_name":"Read","tool_input":{"file_path":"README.md"}}"#)
+        .unwrap();
+    let bad_out = bad_child.wait_with_output().unwrap();
+    assert!(bad_out.status.success());
+    let bad_body: serde_json::Value = serde_json::from_slice(&bad_out.stdout).unwrap();
+    assert_eq!(bad_body["hookSpecificOutput"]["permissionDecision"], "deny");
+}

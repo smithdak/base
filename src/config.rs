@@ -25,6 +25,9 @@ pub struct Config {
     pub default_branch: String,
     #[serde(default = "default_gates")]
     pub gates: Vec<Gate>,
+    /// Declarative runtime security guardrails enforced by `base __hook pre-tool`.
+    #[serde(default, skip_serializing_if = "SecurityPolicy::is_empty")]
+    pub security: SecurityPolicy,
     /// Ordered, repository-vendored composition layers. Later packs win by canonical ID.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packs: Vec<PackRecord>,
@@ -40,6 +43,7 @@ impl Default for Config {
             targets: default_targets(),
             default_branch: default_branch(),
             gates: default_gates(),
+            security: SecurityPolicy::default(),
             packs: Vec::new(),
             generated: BTreeMap::new(),
         }
@@ -166,6 +170,7 @@ impl Config {
                 }
             }
         }
+        self.security.validate()?;
         Ok(())
     }
 
@@ -316,12 +321,147 @@ fn validate_branch_name(branch: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityPolicy {
+    #[serde(
+        rename = "protected-paths",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub protected_paths: Vec<String>,
+    #[serde(
+        rename = "deny-read-paths",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub deny_read_paths: Vec<String>,
+    #[serde(
+        rename = "deny-commands",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub deny_commands: Vec<Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp: BTreeMap<String, McpServerPolicy>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum McpAccessMode {
+    #[default]
+    Unrestricted,
+    ReadOnly,
+    Allowlist,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct McpServerPolicy {
+    #[serde(default)]
+    pub mode: McpAccessMode,
+    #[serde(rename = "allow-tools", default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_tools: Vec<String>,
+    #[serde(rename = "deny-tools", default, skip_serializing_if = "Vec::is_empty")]
+    pub deny_tools: Vec<String>,
+}
+
+impl SecurityPolicy {
+    pub fn is_empty(&self) -> bool {
+        self.protected_paths.is_empty()
+            && self.deny_read_paths.is_empty()
+            && self.deny_commands.is_empty()
+            && self.mcp.is_empty()
+    }
+
+    pub fn has_file_write_guards(&self) -> bool {
+        !self.protected_paths.is_empty() || !self.deny_read_paths.is_empty()
+    }
+
+    pub fn has_file_read_guards(&self) -> bool {
+        !self.deny_read_paths.is_empty()
+    }
+
+    pub fn has_shell_guards(&self) -> bool {
+        !self.protected_paths.is_empty()
+            || !self.deny_read_paths.is_empty()
+            || !self.deny_commands.is_empty()
+    }
+
+    pub fn has_mcp_guards(&self) -> bool {
+        !self.mcp.is_empty() || self.has_file_write_guards()
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        for path in &self.protected_paths {
+            validate_path_glob(path, "security.protected-paths")?;
+        }
+        for path in &self.deny_read_paths {
+            validate_path_glob(path, "security.deny-read-paths")?;
+        }
+        for argv in &self.deny_commands {
+            if argv.is_empty() {
+                bail!("security.deny-commands entries must contain at least one argument");
+            }
+            for token in argv {
+                if token.is_empty()
+                    || token.chars().any(char::is_control)
+                    || token.chars().any(char::is_whitespace)
+                {
+                    bail!(
+                        "security.deny-commands token `{token}` must be non-empty without whitespace or control characters"
+                    );
+                }
+            }
+        }
+        for (server, policy) in &self.mcp {
+            validate_id(server, "mcp server")?;
+            for glob in &policy.allow_tools {
+                validate_tool_glob(glob, &format!("security.mcp.{server}.allow-tools"))?;
+            }
+            for glob in &policy.deny_tools {
+                validate_tool_glob(glob, &format!("security.mcp.{server}.deny-tools"))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_path_glob(glob: &str, kind: &str) -> Result<()> {
+    if glob.trim().is_empty()
+        || glob != glob.trim()
+        || glob == "."
+        || glob.chars().any(char::is_control)
+        || glob.starts_with('/')
+        || glob.contains('\\')
+        || glob.contains(':')
+        || glob.contains(['(', ')'])
+        || glob.split('/').any(|segment| segment == "..")
+    {
+        bail!(
+            "{kind} glob `{glob}` must be a clean repo-relative POSIX glob without `.`, `..`, backslashes, parentheses, drive letters, or leading slashes"
+        );
+    }
+    Ok(())
+}
+
+fn validate_tool_glob(glob: &str, kind: &str) -> Result<()> {
+    if glob.is_empty()
+        || !glob
+            .chars()
+            .all(|ch| ch.is_ascii_graphic() && !ch.is_ascii_whitespace())
+    {
+        bail!("{kind} glob `{glob}` must be non-empty printable ASCII without whitespace");
+    }
+    Ok(())
+}
+
 fn default_version() -> u32 {
     2
 }
 
 fn default_base_requirement() -> String {
-    ">=0.5.0, <0.6.0".to_owned()
+    ">=0.6.0, <0.7.0".to_owned()
 }
 
 fn default_targets() -> Vec<Target> {
@@ -465,5 +605,76 @@ mod tests {
             ..gate
         };
         assert_eq!(bare.approval_path(), "approvals/plan-approval.md");
+    }
+
+    #[test]
+    fn security_policy_round_trips_and_validates() {
+        let config = Config {
+            security: SecurityPolicy {
+                protected_paths: vec![
+                    "infra/prod/**".to_owned(),
+                    ".github/workflows/**".to_owned(),
+                ],
+                deny_read_paths: vec![".env".to_owned(), "**/*.pem".to_owned()],
+                deny_commands: vec![
+                    vec!["git".to_owned(), "push".to_owned(), "--force".to_owned()],
+                    vec!["terraform".to_owned(), "apply".to_owned()],
+                ],
+                mcp: BTreeMap::from([(
+                    "github".to_owned(),
+                    McpServerPolicy {
+                        mode: McpAccessMode::ReadOnly,
+                        allow_tools: vec!["search_*".to_owned()],
+                        deny_tools: vec!["delete_repository".to_owned()],
+                    },
+                )]),
+            },
+            ..Config::default()
+        };
+        assert!(config.validate().is_ok());
+        let encoded = toml::to_string_pretty(&config).unwrap();
+        let decoded: Config = toml::from_str(&encoded).unwrap();
+        assert_eq!(decoded, config);
+
+        for bad_path in [
+            "../secret",
+            "/etc/passwd",
+            "C:/secret",
+            " ",
+            ".env\0",
+            ".",
+            "infra\\prod",
+            "src/(a)",
+        ] {
+            let mut bad = config.clone();
+            bad.security.deny_read_paths = vec![bad_path.to_owned()];
+            assert!(bad.validate().is_err(), "{bad_path:?}");
+        }
+
+        let mut ws_cmd = config.clone();
+        ws_cmd.security.deny_commands = vec![vec!["rm -rf /".to_owned()]];
+        assert!(ws_cmd.validate().is_err());
+
+        let mut empty_cmd = config.clone();
+        empty_cmd.security.deny_commands = vec![vec![]];
+        assert!(empty_cmd.validate().is_err());
+
+        let mut bad_mcp = config.clone();
+        bad_mcp
+            .security
+            .mcp
+            .insert("Bad_Server".to_owned(), McpServerPolicy::default());
+        assert!(bad_mcp.validate().is_err());
+
+        let mut bad_glob = config;
+        bad_glob.security.mcp.insert(
+            "github".to_owned(),
+            McpServerPolicy {
+                mode: McpAccessMode::Allowlist,
+                allow_tools: vec!["bad space".to_owned()],
+                deny_tools: Vec::new(),
+            },
+        );
+        assert!(bad_glob.validate().is_err());
     }
 }

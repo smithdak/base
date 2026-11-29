@@ -92,14 +92,13 @@ fn render_claude(files: &mut RenderedFiles, canon: &Canon, config: &Config) -> R
 }
 
 fn render_claude_settings(canon: &Canon, config: &Config) -> Result<Option<String>> {
-    let denial = has_default_branch_denial(config);
-    let artifact_gates = has_artifact_gate(config);
+    let m = pre_tool_matchers(config);
     let mut hooks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
 
-    if denial || artifact_gates {
-        let entry = |tools: &[&str]| {
+    if m.any() {
+        let entry = |tools: Vec<String>| {
             json!({
-                "matcher": target_glob_matcher(tools.iter().copied(), Target::Claude),
+                "matcher": target_glob_matcher(tools, Target::Claude),
                 "hooks": [{
                     "type": "command",
                     "command": "base",
@@ -113,11 +112,28 @@ fn render_claude_settings(canon: &Canon, config: &Config) -> Result<Option<Strin
             })
         };
         let pre_tool = hooks.entry("PreToolUse".to_owned()).or_default();
-        pre_tool.push(entry(&["Bash"]));
-        if artifact_gates {
-            pre_tool.push(entry(&["Edit", "Write", "NotebookEdit", "apply_patch"]));
+        if m.shell {
+            pre_tool.push(entry(vec!["Bash".to_owned()]));
         }
-        pre_tool.push(entry(&["mcp__github__*"]));
+        if m.writes {
+            pre_tool.push(entry(
+                ["Edit", "Write", "NotebookEdit", "apply_patch"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ));
+        }
+        if m.reads {
+            pre_tool.push(entry(
+                ["Read", "Grep", "Glob"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ));
+        }
+        if !m.mcp_patterns.is_empty() {
+            pre_tool.push(entry(m.mcp_patterns));
+        }
     }
 
     for policy in repo_policies(canon) {
@@ -144,7 +160,36 @@ fn render_claude_settings(canon: &Canon, config: &Config) -> Result<Option<Strin
             .push(group);
     }
 
-    if hooks.is_empty() && !denial {
+    let mut deny_rules = Vec::new();
+    if has_default_branch_denial(config) {
+        deny_rules.push(format!("Bash(git push * {}*)", config.default_branch));
+        deny_rules.push(format!("Bash(git push * HEAD:{0}*)", config.default_branch));
+    }
+    for path in &config.security.deny_read_paths {
+        for rule in [
+            format!("Read({path})"),
+            format!("Edit({path})"),
+            format!("Write({path})"),
+        ] {
+            if !deny_rules.contains(&rule) {
+                deny_rules.push(rule);
+            }
+        }
+    }
+    for path in &config.security.protected_paths {
+        for rule in [format!("Edit({path})"), format!("Write({path})")] {
+            if !deny_rules.contains(&rule) {
+                deny_rules.push(rule);
+            }
+        }
+    }
+    for cmd in &config.security.deny_commands {
+        let joined = cmd.join(" ");
+        deny_rules.push(format!("Bash({joined})"));
+        deny_rules.push(format!("Bash({joined} *)"));
+    }
+
+    if hooks.is_empty() && deny_rules.is_empty() {
         return Ok(None);
     }
     let mut settings = Map::new();
@@ -153,16 +198,8 @@ fn render_claude_settings(canon: &Canon, config: &Config) -> Result<Option<Strin
         json!("https://json.schemastore.org/claude-code-settings.json"),
     );
     settings.insert("hooks".to_owned(), serde_json::to_value(hooks)?);
-    if denial {
-        settings.insert(
-            "permissions".to_owned(),
-            json!({
-                "deny": [
-                    format!("Bash(git push * {}*)", config.default_branch),
-                    format!("Bash(git push * HEAD:{0}*)", config.default_branch)
-                ]
-            }),
-        );
+    if !deny_rules.is_empty() {
+        settings.insert("permissions".to_owned(), json!({ "deny": deny_rules }));
     }
     let mut source =
         serde_json::to_string_pretty(&settings).context("cannot serialize Claude settings")?;
@@ -182,11 +219,12 @@ fn render_codex(files: &mut RenderedFiles, canon: &Canon, config: &Config) -> Re
         files.insert(".codex/hooks.json".to_owned(), hooks.into_bytes());
     }
 
-    if has_default_branch_denial(config) {
-        let branch = starlark_string(&config.default_branch);
-        let rules = format!(
-            r#"# {GENERATED_MARKER}
-
+    if has_default_branch_denial(config) || !config.security.deny_commands.is_empty() {
+        let mut rules = format!("# {GENERATED_MARKER}\n");
+        if has_default_branch_denial(config) {
+            let branch = starlark_string(&config.default_branch);
+            rules.push_str(&format!(
+                r#"
 prefix_rule(
     pattern = ["git", "push", "origin", "{branch}"],
     decision = "forbidden",
@@ -201,18 +239,36 @@ prefix_rule(
     match = ["git push origin HEAD:{branch}"],
 )
 "#
-        );
+            ));
+        }
+        for cmd in &config.security.deny_commands {
+            let pattern = cmd
+                .iter()
+                .map(|tok| format!("\"{}\"", starlark_string(tok)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sample = starlark_string(&cmd.join(" "));
+            rules.push_str(&format!(
+                r#"
+prefix_rule(
+    pattern = [{pattern}],
+    decision = "forbidden",
+    justification = "base security policy: command denied by security.deny-commands",
+    match = ["{sample}"],
+)
+"#
+            ));
+        }
         files.insert(".codex/rules/base.rules".to_owned(), rules.into_bytes());
     }
     Ok(())
 }
 
 fn render_codex_hooks(canon: &Canon, config: &Config) -> Result<Option<String>> {
-    let denial = has_default_branch_denial(config);
-    let artifact_gates = has_artifact_gate(config);
+    let m = pre_tool_matchers(config);
     let mut hooks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
 
-    if denial || artifact_gates {
+    if m.any() {
         let args = vec![
             "__hook".to_owned(),
             "pre-tool".to_owned(),
@@ -222,14 +278,16 @@ fn render_codex_hooks(canon: &Canon, config: &Config) -> Result<Option<String>> 
             config.default_branch.clone(),
         ];
         let pre_tool = hooks.entry("PreToolUse".to_owned()).or_default();
-        pre_tool.push(codex_command(
-            &args,
-            10,
-            Some(&target_glob_matcher(["Bash"], Target::Codex)),
-            true,
-            config.requires_base.as_deref(),
-        ));
-        if artifact_gates {
+        if m.shell {
+            pre_tool.push(codex_command(
+                &args,
+                10,
+                Some(&target_glob_matcher(["Bash"], Target::Codex)),
+                true,
+                config.requires_base.as_deref(),
+            ));
+        }
+        if m.writes {
             pre_tool.push(codex_command(
                 &args,
                 10,
@@ -241,13 +299,27 @@ fn render_codex_hooks(canon: &Canon, config: &Config) -> Result<Option<String>> 
                 config.requires_base.as_deref(),
             ));
         }
-        pre_tool.push(codex_command(
-            &args,
-            10,
-            Some(&target_glob_matcher(["mcp__github__*"], Target::Codex)),
-            true,
-            config.requires_base.as_deref(),
-        ));
+        if m.reads {
+            pre_tool.push(codex_command(
+                &args,
+                10,
+                Some(&target_glob_matcher(
+                    ["Read", "Grep", "Glob"],
+                    Target::Codex,
+                )),
+                true,
+                config.requires_base.as_deref(),
+            ));
+        }
+        if !m.mcp_patterns.is_empty() {
+            pre_tool.push(codex_command(
+                &args,
+                10,
+                Some(&target_glob_matcher(m.mcp_patterns, Target::Codex)),
+                true,
+                config.requires_base.as_deref(),
+            ));
+        }
     }
 
     for policy in repo_policies(canon) {
@@ -430,11 +502,10 @@ fn render_copilot_agent(agent: &Agent) -> String {
 }
 
 fn render_copilot_hooks(canon: &Canon, config: &Config) -> Result<Option<String>> {
-    let denial = has_default_branch_denial(config);
-    let artifact_gates = has_artifact_gate(config);
+    let m = pre_tool_matchers(config);
     let mut hooks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
 
-    if denial || artifact_gates {
+    if m.any() {
         let args = vec![
             "__hook".to_owned(),
             "pre-tool".to_owned(),
@@ -444,33 +515,35 @@ fn render_copilot_hooks(canon: &Canon, config: &Config) -> Result<Option<String>
             config.default_branch.clone(),
         ];
         let pre_tool = hooks.entry("PreToolUse".to_owned()).or_default();
-        if denial && !artifact_gates {
+        let mut local_tools = Vec::new();
+        if m.shell {
+            local_tools.push("Bash");
+        }
+        if m.writes {
+            local_tools.extend(["Edit", "Write", "NotebookEdit"]);
+        }
+        if m.reads {
+            local_tools.extend(["Read", "Grep", "Glob"]);
+        }
+        if !local_tools.is_empty() {
             pre_tool.push(copilot_command(
                 &args,
                 10,
-                Some(&target_glob_matcher(["Bash"], Target::Copilot)),
-                true,
-                config.requires_base.as_deref(),
-            ));
-        } else {
-            pre_tool.push(copilot_command(
-                &args,
-                10,
-                Some(&target_glob_matcher(
-                    ["Bash", "Edit", "Write", "NotebookEdit"],
-                    Target::Copilot,
-                )),
+                Some(&target_glob_matcher(local_tools, Target::Copilot)),
                 true,
                 config.requires_base.as_deref(),
             ));
         }
-        pre_tool.push(copilot_command(
-            &args,
-            10,
-            Some(&target_glob_matcher(["mcp__github__*"], Target::Copilot)),
-            true,
-            config.requires_base.as_deref(),
-        ));
+        let copilot_mcp = target_mcp_patterns(config, Target::Copilot);
+        if !copilot_mcp.is_empty() {
+            pre_tool.push(copilot_command(
+                &args,
+                10,
+                Some(&target_glob_matcher(copilot_mcp, Target::Copilot)),
+                true,
+                config.requires_base.as_deref(),
+            ));
+        }
     }
 
     for policy in repo_policies(canon) {
@@ -615,11 +688,10 @@ fn render_cursor_agent(agent: &Agent) -> String {
 }
 
 fn render_cursor_hooks(canon: &Canon, config: &Config) -> Result<Option<String>> {
-    let denial = has_default_branch_denial(config);
-    let artifact_gates = has_artifact_gate(config);
+    let m = pre_tool_matchers(config);
     let mut hooks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
 
-    if denial || artifact_gates {
+    if m.shell {
         hooks
             .entry("beforeShellExecution".to_owned())
             .or_default()
@@ -731,14 +803,13 @@ fn render_gemini_agent(agent: &Agent) -> String {
 }
 
 fn render_gemini_settings(canon: &Canon, config: &Config) -> Result<String> {
-    let denial = has_default_branch_denial(config);
-    let artifact_gates = has_artifact_gate(config);
+    let m = pre_tool_matchers(config);
     let mut hooks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
 
-    if denial || artifact_gates {
-        let entry = |tools: &[&str]| {
+    if m.any() {
+        let entry = |tools: Vec<String>| {
             json!({
-                "matcher": target_glob_matcher(tools.iter().copied(), Target::Gemini),
+                "matcher": target_glob_matcher(tools, Target::Gemini),
                 "hooks": [{
                     "name": "base-gates",
                     "type": "command",
@@ -751,11 +822,28 @@ fn render_gemini_settings(canon: &Canon, config: &Config) -> Result<String> {
             })
         };
         let before_tool = hooks.entry("BeforeTool".to_owned()).or_default();
-        before_tool.push(entry(&["Bash"]));
-        if artifact_gates {
-            before_tool.push(entry(&["Edit", "Write", "NotebookEdit", "apply_patch"]));
+        if m.shell {
+            before_tool.push(entry(vec!["Bash".to_owned()]));
         }
-        before_tool.push(entry(&["mcp__github__*"]));
+        if m.writes {
+            before_tool.push(entry(
+                ["Edit", "Write", "NotebookEdit", "apply_patch"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ));
+        }
+        if m.reads {
+            before_tool.push(entry(
+                ["Read", "Grep", "Glob"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ));
+        }
+        if !m.mcp_patterns.is_empty() {
+            before_tool.push(entry(m.mcp_patterns));
+        }
     }
 
     for policy in repo_policies(canon) {
@@ -810,17 +898,16 @@ fn render_antigravity(files: &mut RenderedFiles, canon: &Canon, config: &Config)
 }
 
 fn render_antigravity_hooks(canon: &Canon, config: &Config) -> Result<Option<String>> {
-    let denial = has_default_branch_denial(config);
-    let artifact_gates = has_artifact_gate(config);
+    let m = pre_tool_matchers(config);
     let mut base_hook: Map<String, Value> = Map::new();
     let mut session_start: Vec<Value> = Vec::new();
     let mut pre_tool: Vec<Value> = Vec::new();
     let mut post_tool: Vec<Value> = Vec::new();
 
-    if denial || artifact_gates {
-        let entry = |tools: &[&str]| {
+    if m.any() {
+        let entry = |tools: Vec<String>| {
             json!({
-                "matcher": target_glob_matcher(tools.iter().copied(), Target::Antigravity),
+                "matcher": target_glob_matcher(tools, Target::Antigravity),
                 "hooks": [{
                     "type": "command",
                     "command": format!(
@@ -831,11 +918,28 @@ fn render_antigravity_hooks(canon: &Canon, config: &Config) -> Result<Option<Str
                 }]
             })
         };
-        pre_tool.push(entry(&["Bash"]));
-        if artifact_gates {
-            pre_tool.push(entry(&["Edit", "Write", "NotebookEdit", "apply_patch"]));
+        if m.shell {
+            pre_tool.push(entry(vec!["Bash".to_owned()]));
         }
-        pre_tool.push(entry(&["mcp__github__*"]));
+        if m.writes {
+            pre_tool.push(entry(
+                ["Edit", "Write", "NotebookEdit", "apply_patch"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ));
+        }
+        if m.reads {
+            pre_tool.push(entry(
+                ["Read", "Grep", "Glob"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ));
+        }
+        if !m.mcp_patterns.is_empty() {
+            pre_tool.push(entry(m.mcp_patterns));
+        }
     }
 
     for policy in repo_policies(canon) {
@@ -1202,6 +1306,75 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
             config.default_branch
         ),
     );
+
+    if !config.security.is_empty() {
+        line(&mut output, "");
+        line(&mut output, "## Security Policy");
+        line(&mut output, "");
+        if !config.security.deny_read_paths.is_empty() {
+            line(
+                &mut output,
+                &format!(
+                    "- **Deny read paths**: {}",
+                    config
+                        .security
+                        .deny_read_paths
+                        .iter()
+                        .map(|path| format!("`{path}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
+        if !config.security.protected_paths.is_empty() {
+            line(
+                &mut output,
+                &format!(
+                    "- **Protected write paths**: {}",
+                    config
+                        .security
+                        .protected_paths
+                        .iter()
+                        .map(|path| format!("`{path}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
+        if !config.security.deny_commands.is_empty() {
+            line(
+                &mut output,
+                &format!(
+                    "- **Denied commands**: {}",
+                    config
+                        .security
+                        .deny_commands
+                        .iter()
+                        .map(|argv| format!("`{}`", argv.join(" ")))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
+        for (server, policy) in &config.security.mcp {
+            let mode = match policy.mode {
+                crate::config::McpAccessMode::Unrestricted => "unrestricted",
+                crate::config::McpAccessMode::ReadOnly => "read-only",
+                crate::config::McpAccessMode::Allowlist => "allowlist",
+            };
+            let mut details = vec![format!("mode `{mode}`")];
+            if !policy.allow_tools.is_empty() {
+                details.push(format!("allow `{}`", policy.allow_tools.join(", ")));
+            }
+            if !policy.deny_tools.is_empty() {
+                details.push(format!("deny `{}`", policy.deny_tools.join(", ")));
+            }
+            line(
+                &mut output,
+                &format!("- **MCP `{server}`**: {}", details.join("; ")),
+            );
+        }
+    }
 
     line(&mut output, "");
     line(&mut output, "## State and knowledge");
@@ -1612,6 +1785,158 @@ fn has_default_branch_denial(config: &Config) -> bool {
         .is_some_and(|gate| gate.kind == GateKind::StandingDenial)
 }
 
+struct PreToolMatchers {
+    shell: bool,
+    writes: bool,
+    reads: bool,
+    mcp_patterns: Vec<String>,
+}
+
+impl PreToolMatchers {
+    fn any(&self) -> bool {
+        self.shell || self.writes || self.reads || !self.mcp_patterns.is_empty()
+    }
+}
+
+fn pre_tool_matchers(config: &Config) -> PreToolMatchers {
+    let denial = has_default_branch_denial(config);
+    let artifact_gates = has_artifact_gate(config);
+    let sec = &config.security;
+
+    let shell = denial || artifact_gates || sec.has_shell_guards();
+    let writes = artifact_gates || sec.has_file_write_guards();
+    let reads = sec.has_file_read_guards();
+
+    let mut mcp_patterns = Vec::new();
+    if sec.has_file_read_guards() || sec.has_file_write_guards() {
+        mcp_patterns.push("mcp__*".to_owned());
+    } else {
+        if denial || artifact_gates {
+            mcp_patterns.push("mcp__github__*".to_owned());
+        }
+        for server in sec.mcp.keys() {
+            let pattern = format!("mcp__{server}__*");
+            if !mcp_patterns.contains(&pattern) {
+                mcp_patterns.push(pattern);
+            }
+        }
+    }
+    PreToolMatchers {
+        shell,
+        writes,
+        reads,
+        mcp_patterns,
+    }
+}
+
+fn target_mcp_patterns(config: &Config, target: Target) -> Vec<String> {
+    let denial = has_default_branch_denial(config);
+    let artifact_gates = has_artifact_gate(config);
+    let sec = &config.security;
+    if target == Target::Copilot {
+        // Copilot only reliably maps GitHub's `github-mcp-server-*` namespace.
+        return if denial
+            || artifact_gates
+            || sec.mcp.contains_key("github")
+            || sec.has_file_write_guards()
+            || sec.has_file_read_guards()
+        {
+            vec!["mcp__github__*".to_owned()]
+        } else {
+            Vec::new()
+        };
+    }
+    pre_tool_matchers(config).mcp_patterns
+}
+
+fn rendered_pre_tool_native_globs(config: &Config, target: Target) -> Vec<String> {
+    let m = pre_tool_matchers(config);
+    if target == Target::Cursor {
+        // Cursor only wires `beforeShellExecution` without a tool regex filter.
+        return Vec::new();
+    }
+    let mut canonical = Vec::new();
+    if m.shell {
+        canonical.push("Bash".to_owned());
+    }
+    if m.writes {
+        canonical.extend(["Edit", "Write", "NotebookEdit", "apply_patch"].map(str::to_owned));
+    }
+    if m.reads {
+        canonical.extend(["Read", "Grep", "Glob"].map(str::to_owned));
+    }
+    canonical.extend(target_mcp_patterns(config, target));
+
+    let mut native = Vec::new();
+    for item in canonical {
+        for alias in target_tool_aliases(&item, target) {
+            if !native.contains(&alias) {
+                native.push(alias);
+            }
+        }
+    }
+    native
+}
+
+pub fn target_intercepts_pre_tool(
+    config: &Config,
+    target: Target,
+    raw_tool: &str,
+    canonical_tool: &str,
+) -> bool {
+    let m = pre_tool_matchers(config);
+    let lower_raw = raw_tool.to_ascii_lowercase();
+    let lower_canon = canonical_tool.to_ascii_lowercase();
+
+    if target == Target::Cursor {
+        return m.shell
+            && matches!(
+                lower_canon.as_str(),
+                "bash" | "shell" | "shell_command" | "run_shell_command" | "run_command"
+            );
+    }
+
+    let native_globs = rendered_pre_tool_native_globs(config, target);
+    if native_globs.is_empty() {
+        return false;
+    }
+
+    let mut probes = Vec::new();
+    if !lower_raw.is_empty() {
+        probes.push(lower_raw.clone());
+    }
+    if !lower_canon.is_empty() && lower_canon != lower_raw {
+        probes.push(lower_canon.clone());
+    }
+    for candidate in target_tool_aliases(canonical_tool, target) {
+        let lower = candidate.to_ascii_lowercase();
+        if !probes.contains(&lower) {
+            probes.push(lower);
+        }
+    }
+    if target == Target::Gemini || target == Target::Antigravity {
+        // Handle hyphen vs underscore MCP server naming (`mcp_prod_db_x` vs `mcp_prod-db_x`).
+        if let Some(rest) = lower_canon.strip_prefix("mcp__")
+            && let Some((srv, tool)) = rest.split_once("__")
+        {
+            for variant in [
+                format!("mcp_{srv}_{tool}"),
+                format!("mcp_{}_{tool}", srv.replace('-', "_")),
+            ] {
+                if !probes.contains(&variant) {
+                    probes.push(variant);
+                }
+            }
+        }
+    }
+
+    probes.iter().any(|probe| {
+        native_globs
+            .iter()
+            .any(|glob| crate::integrity::tool_glob_match(glob, probe))
+    })
+}
+
 fn policy_event(policy: &Policy) -> &'static str {
     match policy.meta.event {
         crate::canon::PolicyEvent::SessionStart => "session-start",
@@ -1662,8 +1987,14 @@ where
 fn target_tool_aliases(tool: &str, target: Target) -> Vec<String> {
     match (target, tool) {
         (Target::Codex, "Edit" | "Write" | "NotebookEdit") => vec!["apply_patch".to_owned()],
+        (Target::Codex, "Read") => vec!["read_file".to_owned()],
+        (Target::Codex, "Grep") => vec!["grep_files".to_owned()],
+        (Target::Codex, "Glob") => vec!["list_dir".to_owned()],
         (Target::Claude | Target::Copilot, "apply_patch") => vec!["Edit".to_owned()],
         (Target::Copilot, "NotebookEdit") => vec!["Edit".to_owned()],
+        (Target::Copilot, "Read") => vec!["view".to_owned(), "read_file".to_owned()],
+        (Target::Copilot, "Grep") => vec!["grep".to_owned()],
+        (Target::Copilot, "Glob") => vec!["glob".to_owned()],
         (Target::Copilot, value) if value.starts_with("mcp__github__") => vec![format!(
             "github-mcp-server-{}",
             value.strip_prefix("mcp__github__").unwrap_or_default()
@@ -1677,6 +2008,12 @@ fn target_tool_aliases(tool: &str, target: Target) -> Vec<String> {
         (Target::Gemini, "WebFetch") => vec!["web_fetch".to_owned()],
         (Target::Gemini, "WebSearch") => vec!["google_web_search".to_owned()],
         (Target::Antigravity, "Bash") => vec!["run_command".to_owned()],
+        (Target::Antigravity, "Read") => vec![
+            "read_file".to_owned(),
+            "view_file".to_owned(),
+            "view_file_outline".to_owned(),
+            "view_code_item".to_owned(),
+        ],
         (Target::Antigravity, "Write") => vec![
             "write_file".to_owned(),
             "write_to_file".to_owned(),
@@ -1687,23 +2024,37 @@ fn target_tool_aliases(tool: &str, target: Target) -> Vec<String> {
             "replace_file_content".to_owned(),
             "multi_replace_file_content".to_owned(),
         ],
-        (Target::Gemini, value) if value.starts_with("mcp__") => vec![format!(
-            "mcp_{}",
-            value
-                .strip_prefix("mcp__")
-                .unwrap_or_default()
-                .replace("__", "_")
-        )],
-        (Target::Antigravity, value) if value.starts_with("mcp__") => vec![
-            format!(
+        (Target::Antigravity, "Grep") => vec!["grep_search".to_owned()],
+        (Target::Antigravity, "Glob") => vec!["find_by_name".to_owned(), "list_dir".to_owned()],
+        (Target::Gemini, value) if value.starts_with("mcp__") => {
+            let primary = format!(
                 "mcp_{}",
                 value
                     .strip_prefix("mcp__")
                     .unwrap_or_default()
                     .replace("__", "_")
-            ),
-            "call_mcp_tool".to_owned(),
-        ],
+            );
+            let mut out = vec![primary.clone()];
+            if primary.contains('-') {
+                out.push(primary.replace('-', "_"));
+            }
+            out
+        }
+        (Target::Antigravity, value) if value.starts_with("mcp__") => {
+            let primary = format!(
+                "mcp_{}",
+                value
+                    .strip_prefix("mcp__")
+                    .unwrap_or_default()
+                    .replace("__", "_")
+            );
+            let mut out = vec![primary.clone()];
+            if primary.contains('-') {
+                out.push(primary.replace('-', "_"));
+            }
+            out.push("call_mcp_tool".to_owned());
+            out
+        }
         _ => vec![tool.to_owned()],
     }
 }
@@ -2020,5 +2371,123 @@ mod tests {
             policy_fidelity(&session_end_policy, Target::Antigravity),
             "assisted"
         );
+    }
+
+    #[test]
+    fn security_hooks_defense_in_depth_and_interception_matrix() {
+        let config = Config {
+            security: crate::config::SecurityPolicy {
+                protected_paths: vec!["infra/prod/**".to_owned()],
+                deny_read_paths: vec![".env".to_owned(), "**/*.pem".to_owned()],
+                deny_commands: vec![vec!["terraform".to_owned(), "apply".to_owned()]],
+                mcp: BTreeMap::from([(
+                    "prod-db".to_owned(),
+                    crate::config::McpServerPolicy {
+                        mode: crate::config::McpAccessMode::ReadOnly,
+                        allow_tools: Vec::new(),
+                        deny_tools: Vec::new(),
+                    },
+                )]),
+            },
+            ..Config::default()
+        };
+
+        let canon = Canon {
+            rules: BTreeMap::new(),
+            agents: BTreeMap::new(),
+            skills: BTreeMap::new(),
+            stages: BTreeMap::new(),
+            pipelines: BTreeMap::new(),
+            policies: BTreeMap::new(),
+            verifiers: BTreeMap::new(),
+            knowledge: BTreeMap::new(),
+            overrides: Vec::new(),
+        };
+        let rendered = render(&canon, &config).unwrap();
+
+        let claude: Value = serde_json::from_slice(&rendered[".claude/settings.json"]).unwrap();
+        let claude_deny = claude["permissions"]["deny"].as_array().unwrap();
+        assert!(claude_deny.iter().any(|v| v == "Read(.env)"));
+        assert!(claude_deny.iter().any(|v| v == "Write(.env)"));
+        assert!(claude_deny.iter().any(|v| v == "Edit(infra/prod/**)"));
+        assert!(claude_deny.iter().any(|v| v == "Write(infra/prod/**)"));
+        assert!(claude_deny.iter().any(|v| v == "Bash(terraform apply)"));
+        assert!(claude_deny.iter().any(|v| v == "Bash(terraform apply *)"));
+        let claude_pre = serde_json::to_string(&claude["hooks"]["PreToolUse"]).unwrap();
+        assert!(claude_pre.contains("Read|Grep|Glob"));
+        assert!(claude_pre.contains("mcp__.*"));
+
+        let codex_rules = std::str::from_utf8(&rendered[".codex/rules/base.rules"]).unwrap();
+        assert!(codex_rules.contains("pattern = [\"terraform\", \"apply\"]"));
+
+        let claude_md = std::str::from_utf8(&rendered["CLAUDE.md"]).unwrap();
+        assert!(claude_md.contains("## Security Policy"));
+        assert!(claude_md.contains("`.env`"));
+
+        let agy: Value = serde_json::from_slice(&rendered[".agents/hooks.json"]).unwrap();
+        let agy_pre = serde_json::to_string(&agy["base"]["PreToolUse"]).unwrap();
+        assert!(agy_pre.contains("view_file"));
+        assert!(agy_pre.contains("call_mcp_tool"));
+
+        assert!(target_intercepts_pre_tool(
+            &config,
+            Target::Claude,
+            "Read",
+            "Read"
+        ));
+        assert!(target_intercepts_pre_tool(
+            &config,
+            Target::Gemini,
+            "Read",
+            "Read"
+        ));
+        assert!(target_intercepts_pre_tool(
+            &config,
+            Target::Antigravity,
+            "Read",
+            "Read"
+        ));
+        assert!(target_intercepts_pre_tool(
+            &config,
+            Target::Codex,
+            "Read",
+            "Read"
+        ));
+        assert!(!target_intercepts_pre_tool(
+            &config,
+            Target::Cursor,
+            "Read",
+            "Read"
+        ));
+        assert!(target_intercepts_pre_tool(
+            &config,
+            Target::Cursor,
+            "Bash",
+            "Bash"
+        ));
+        assert!(!target_intercepts_pre_tool(
+            &config,
+            Target::Claude,
+            "list_files",
+            "list_files"
+        ));
+        assert!(target_intercepts_pre_tool(
+            &config,
+            Target::Antigravity,
+            "call_mcp_tool",
+            "mcp__filesystem__read_file"
+        ));
+        assert!(target_intercepts_pre_tool(
+            &config,
+            Target::Copilot,
+            "github-mcp-server-push_files",
+            "mcp__github__push_files"
+        ));
+        assert!(!target_intercepts_pre_tool(
+            &config,
+            Target::Copilot,
+            "mcp__prod-db__query",
+            "mcp__prod-db__query"
+        ));
     }
 }

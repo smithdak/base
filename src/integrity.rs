@@ -169,6 +169,237 @@ pub fn is_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Linear-time, ReDoS-free wildcard match (`*` = zero or more chars, `?` = one char).
+fn wildcard_match(pattern: &str, text: &str, case_insensitive: bool) -> bool {
+    let pat: Vec<char> = pattern.chars().collect();
+    let txt: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti: usize = 0;
+
+    while ti < txt.len() {
+        if pi < pat.len()
+            && (pat[pi] == '?'
+                || (if case_insensitive {
+                    pat[pi].eq_ignore_ascii_case(&txt[ti])
+                } else {
+                    pat[pi] == txt[ti]
+                }))
+        {
+            pi += 1;
+            ti += 1;
+        } else if pi < pat.len() && pat[pi] == '*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            star_ti += 1;
+            ti = star_ti;
+            pi = sp + 1;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == '*' {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+/// Match a canonical tool-name glob (`*`, `?`, case-insensitive).
+pub fn tool_glob_match(pattern: &str, candidate: &str) -> bool {
+    wildcard_match(pattern, candidate, true)
+}
+
+/// Linear-time path-segment glob matcher (`*` within a segment, `**` across 0+ segments, `?` one non-`/` char).
+pub fn glob_match(pattern: &str, candidate: &str) -> bool {
+    let normalize_segments = |raw: &str, trim_win_dots: bool| -> Vec<String> {
+        let unified = raw.trim().replace('\\', "/");
+        unified
+            .split('/')
+            .filter_map(|part| {
+                if part.is_empty() || part == "." {
+                    return None;
+                }
+                let cleaned = if trim_win_dots && cfg!(windows) && part != ".." {
+                    part.trim_end_matches(['.', ' '])
+                } else {
+                    part
+                };
+                if cleaned.is_empty() {
+                    None
+                } else {
+                    Some(cleaned.to_owned())
+                }
+            })
+            .collect()
+    };
+    let pat = normalize_segments(pattern, false);
+    let cand = normalize_segments(candidate, true);
+    let case_insensitive = cfg!(any(windows, target_os = "macos"));
+
+    let (mut pi, mut ci) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ci: usize = 0;
+
+    while ci < cand.len() {
+        if pi < pat.len() && pat[pi] == "**" {
+            star_pi = Some(pi);
+            star_ci = ci;
+            pi += 1;
+        } else if pi < pat.len() && wildcard_match(&pat[pi], &cand[ci], case_insensitive) {
+            pi += 1;
+            ci += 1;
+        } else if let Some(sp) = star_pi {
+            star_ci += 1;
+            ci = star_ci;
+            pi = sp + 1;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == "**" {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+fn strip_extended_prefix(path: &str) -> String {
+    if path.len() >= 8 && path[..8].eq_ignore_ascii_case("//?/UNC/") {
+        return format!("//{}", &path[8..]);
+    }
+    path.strip_prefix("//?/")
+        .or_else(|| path.strip_prefix("//./"))
+        .unwrap_or(path)
+        .to_owned()
+}
+
+fn is_abs_slash_path(path: &str) -> bool {
+    path.starts_with('/') || path.as_bytes().get(1).is_some_and(|byte| *byte == b':')
+}
+
+fn lexical_clean_abs(path: &str) -> String {
+    let cleaned = strip_extended_prefix(path);
+    let (prefix, rest) = if let Some(unc) = cleaned.strip_prefix("//") {
+        let mut parts = unc.splitn(3, '/');
+        match (parts.next(), parts.next()) {
+            (Some(server), Some(share)) => {
+                (format!("//{server}/{share}"), parts.next().unwrap_or(""))
+            }
+            _ => ("//".to_owned(), unc),
+        }
+    } else if cleaned.as_bytes().get(1).is_some_and(|b| *b == b':') {
+        let drive = &cleaned[..2];
+        let rest = cleaned[2..].trim_start_matches('/');
+        (format!("{drive}/"), rest)
+    } else {
+        ("/".to_owned(), cleaned.trim_start_matches('/'))
+    };
+
+    let mut stack: Vec<&str> = Vec::new();
+    for part in rest.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                stack.pop();
+            }
+            other => stack.push(other),
+        }
+    }
+    if prefix.ends_with('/') {
+        format!("{prefix}{}", stack.join("/"))
+    } else if stack.is_empty() {
+        prefix
+    } else {
+        format!("{prefix}/{}", stack.join("/"))
+    }
+}
+
+fn strip_root_prefix<'a>(candidate: &'a str, root: &str) -> Option<&'a str> {
+    if root.is_empty() {
+        return None;
+    }
+    let root = root.trim_end_matches('/');
+    let effective_root = if root.is_empty() { "/" } else { root };
+    if effective_root == "/" {
+        return candidate.strip_prefix('/');
+    }
+    let matches_prefix = if cfg!(any(windows, target_os = "macos")) {
+        candidate
+            .get(..effective_root.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(effective_root))
+    } else {
+        candidate.starts_with(effective_root)
+    };
+    if !matches_prefix {
+        return None;
+    }
+    let rest = &candidate[effective_root.len()..];
+    if rest.is_empty() {
+        Some("")
+    } else {
+        rest.strip_prefix('/')
+    }
+}
+
+/// Normalize a raw path from tool inputs into a clean repo-relative POSIX path,
+/// resolving relative paths against `cwd` (or `project_root`) before bounds checking.
+pub fn normalize_repo_path_from_cwd(
+    raw: &str,
+    project_root: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let slash_raw = strip_extended_prefix(&trimmed.replace('\\', "/"));
+    if let Some(root) = project_root {
+        let combined_abs = if is_abs_slash_path(&slash_raw) {
+            slash_raw
+        } else {
+            let base = cwd.unwrap_or(root);
+            let base_str = strip_extended_prefix(&base.to_string_lossy().replace('\\', "/"));
+            format!("{}/{}", base_str.trim_end_matches('/'), slash_raw)
+        };
+        let clean_cand = lexical_clean_abs(&combined_abs);
+        let root_str = strip_extended_prefix(&root.to_string_lossy().replace('\\', "/"));
+        let clean_root = lexical_clean_abs(&root_str);
+        if let Some(rel) = strip_root_prefix(&clean_cand, &clean_root) {
+            return Some(rel.to_owned());
+        }
+        if let Ok(canon_root) = root.canonicalize() {
+            let canon_str = strip_extended_prefix(&canon_root.to_string_lossy().replace('\\', "/"));
+            let clean_canon = lexical_clean_abs(&canon_str);
+            if let Some(rel) = strip_root_prefix(&clean_cand, &clean_canon) {
+                return Some(rel.to_owned());
+            }
+        }
+        return None;
+    }
+
+    if is_abs_slash_path(&slash_raw) {
+        return None;
+    }
+    let mut stack = Vec::new();
+    for part in slash_raw.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                stack.pop()?;
+            }
+            other => stack.push(other),
+        }
+    }
+    Some(stack.join("/"))
+}
+
+/// Normalize a raw path from tool inputs into a clean repo-relative POSIX path.
+/// Returns `None` for empty paths, absolute paths outside `project_root`, or `..` escapes above root.
+pub fn normalize_repo_path(raw: &str, project_root: Option<&Path>) -> Option<String> {
+    normalize_repo_path_from_cwd(raw, project_root, project_root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +418,85 @@ mod tests {
                 validate_relative_path(invalid, "path").is_err(),
                 "{invalid}"
             );
+        }
+    }
+
+    #[test]
+    fn glob_and_repo_path_normalization_handle_tricky_inputs() {
+        assert!(glob_match(".env*", ".env"));
+        assert!(glob_match(".env*", ".env.local"));
+        assert!(!glob_match(".env*", "sub/.env"));
+        assert!(glob_match("**/.env*", "sub/deep/.env.prod"));
+        assert!(glob_match("**/*.pem", "cert.pem"));
+        assert!(glob_match("**/*.pem", "infra/tls/server.pem"));
+        assert!(glob_match(
+            ".github/workflows/**",
+            ".github/workflows/ci.yml"
+        ));
+        assert!(glob_match("src/?.rs", "src/a.rs"));
+        assert!(!glob_match("src/?.rs", "src/ab.rs"));
+        assert!(tool_glob_match("Read_*", "read_file"));
+        assert!(!wildcard_match(
+            "a*a*a*a*a*a*a*b",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            false
+        ));
+
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(
+            normalize_repo_path("./safe/../.env", Some(root.path())).as_deref(),
+            Some(".env")
+        );
+        assert_eq!(
+            normalize_repo_path("infra\\prod\\main.tf", Some(root.path())).as_deref(),
+            Some("infra/prod/main.tf")
+        );
+        assert_eq!(
+            normalize_repo_path("../outside/.env", Some(root.path())),
+            None
+        );
+        let abs = root.path().join("secrets/id_rsa");
+        assert_eq!(
+            normalize_repo_path(&abs.display().to_string(), Some(root.path())).as_deref(),
+            Some("secrets/id_rsa")
+        );
+        let outside = root.path().with_file_name("other-repo/.env");
+        assert_eq!(
+            normalize_repo_path(&outside.display().to_string(), Some(root.path())),
+            None
+        );
+
+        let root_name = root.path().file_name().unwrap().to_string_lossy();
+        let reentry = format!("../{root_name}/.env");
+        assert_eq!(
+            normalize_repo_path(&reentry, Some(root.path())).as_deref(),
+            Some(".env")
+        );
+        let abs_reentry = format!(
+            "{}/../{root_name}/.env",
+            root.path().to_string_lossy().replace('\\', "/")
+        );
+        assert_eq!(
+            normalize_repo_path(&abs_reentry, Some(root.path())).as_deref(),
+            Some(".env")
+        );
+        let sub_cwd = root.path().join("infra/prod");
+        assert_eq!(
+            normalize_repo_path_from_cwd("main.tf", Some(root.path()), Some(&sub_cwd)).as_deref(),
+            Some("infra/prod/main.tf")
+        );
+        assert_eq!(
+            normalize_repo_path_from_cwd("../../.env", Some(root.path()), Some(&sub_cwd))
+                .as_deref(),
+            Some(".env")
+        );
+        assert_eq!(
+            strip_extended_prefix("//?/UNC/srv/share/.env"),
+            "//srv/share/.env"
+        );
+        assert_eq!(strip_extended_prefix("//./D:/repo/.env"), "D:/repo/.env");
+        if cfg!(windows) {
+            assert!(glob_match(".env", ".env."));
         }
     }
 }

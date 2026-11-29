@@ -21,7 +21,10 @@ means a documented lifecycle binding, not an authorization boundary; `hybrid-hoo
 approval is mechanical while denial routing remains behavioral; `partial-hook` means the native
 binding does not cover the complete declared tool domain. Allowlisted target-specific migration
 input lives under `.base/native/` and is composed into hash-owned output. Protect default branches
-at the Git server. Copilot sanitizes the current built-in GitHub MCP namespace to
+at the Git server. `[security]` rules in `.base/base.toml` compile into pre-tool hooks (`Read`,
+`Write`, `Bash`, and MCP namespaces; shell-only on Cursor `beforeShellExecution`) plus Claude
+`permissions.deny` and Codex `prefix_rule` defense-in-depth, and can be dry-run verified via
+`base check --simulate`. Copilot sanitizes the current built-in GitHub MCP namespace to
 `github-mcp-server-*`; Gemini CLI and Antigravity translate canonical `mcp__*` globs to
-single-underscore `mcp_*`. Map verified namespaces explicitly, and report arbitrary unmapped
-Copilot MCP matchers as `partial-hook` rather than guessing.
+single-underscore `mcp_*` (and Antigravity also wires `call_mcp_tool`). Map verified namespaces
+explicitly, and report arbitrary unmapped Copilot MCP matchers as `partial-hook` rather than guessing.
