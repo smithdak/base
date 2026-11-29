@@ -4826,7 +4826,12 @@ fn adopt_check_updates_and_source_provenance_work_end_to_end() {
         &["--json", "adopt", "ops-pack", "--from", &upstream_str],
     );
     let adopted_body: serde_json::Value = serde_json::from_slice(&adopted.stdout).unwrap();
-    assert_eq!(adopted_body["source"], upstream_str);
+    assert_eq!(
+        Path::new(adopted_body["source"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        upstream.path().canonicalize().unwrap()
+    );
 
     // Same version, different content in source -> content-changed-same-version
     fs::write(
