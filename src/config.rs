@@ -400,19 +400,7 @@ impl SecurityPolicy {
             validate_path_glob(path, "security.deny-read-paths")?;
         }
         for argv in &self.deny_commands {
-            if argv.is_empty() {
-                bail!("security.deny-commands entries must contain at least one argument");
-            }
-            for token in argv {
-                if token.is_empty()
-                    || token.chars().any(char::is_control)
-                    || token.chars().any(char::is_whitespace)
-                {
-                    bail!(
-                        "security.deny-commands token `{token}` must be non-empty without whitespace or control characters"
-                    );
-                }
-            }
+            validate_deny_command(argv)?;
         }
         for (server, policy) in &self.mcp {
             validate_id(server, "mcp server")?;
@@ -427,7 +415,24 @@ impl SecurityPolicy {
     }
 }
 
-fn validate_path_glob(glob: &str, kind: &str) -> Result<()> {
+pub(crate) fn validate_deny_command(argv: &[String]) -> Result<()> {
+    if argv.is_empty() {
+        bail!("security.deny-commands entries must contain at least one argument");
+    }
+    for token in argv {
+        if token.is_empty()
+            || token.chars().any(char::is_control)
+            || token.chars().any(char::is_whitespace)
+        {
+            bail!(
+                "security.deny-commands token `{token}` must be non-empty without whitespace or control characters"
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_path_glob(glob: &str, kind: &str) -> Result<()> {
     if glob.trim().is_empty()
         || glob != glob.trim()
         || glob == "."
@@ -461,7 +466,7 @@ fn default_version() -> u32 {
 }
 
 fn default_base_requirement() -> String {
-    ">=0.6.0, <0.7.0".to_owned()
+    ">=0.7.0, <0.8.0".to_owned()
 }
 
 fn default_targets() -> Vec<Target> {

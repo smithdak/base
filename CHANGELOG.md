@@ -7,6 +7,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-29
+
+### Added
+
+- **Canonical migration scaffolding (`base ingest --scaffold <DIR>` and `base start --migrate`, `W-0034`, `D-038`):** Lifts non-generated custom agents (Markdown and Codex TOML), skills with sibling resource files, and standalone custom rules (`.cursor/rules/*.mdc`, `.claude/rules/*.md`, `.agents/rules/*.md`) into schema-validated YAML canon; resolves skill-vs-pipeline ID collisions with `-skill`; imports valid `Read`/`Edit`/`Write`/`Bash` deny rules into `[security]`; and archives original files safely under `.base/native/migrated/`.
+- **Fleet baseline & regression diffing (`base ingest <dir> --fleet --baseline <SNAPSHOT> [--fail-on-regression]`, `W-0035`, `D-038`):** Compares live fleet governance audits against prior JSON snapshots across average/dimension scores, coverage %, and per-repo gains/regressions in JSON, Markdown, filterable HTML reports, and [`action.yml`](action.yml).
+- **Installation & project diagnostics (`base doctor [--fix]`, `W-0035`, `D-038`):** Runs 4 environment checks and 7 project checks (`cli-version`, `base-on-path`, `git-tooling`, `global-home`, `project-config`, `packs-integrity`, `canon-composition`, `sync-drift`, `work-and-state`, `git-branch`, `security-and-hooks`), safely initializing missing global libraries or running non-forced `base sync` with `--fix`.
+
+### Changed
+
+- Updated `tests/spec.rs`, `docs/SPEC.md` (`v0.7` contract, fourteen verbs), and default `requires-base` requirement to `>=0.7.0, <0.8.0`.
+
 ## [0.6.0] - 2026-11-29
 
 ### Added

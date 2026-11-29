@@ -52,7 +52,7 @@ cargo install --path .
 irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex
 ```
 
-See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v0.6.0`)](https://github.com/smithdak/base/releases/tag/v0.6.0).
+See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v0.7.0`)](https://github.com/smithdak/base/releases/tag/v0.7.0).
 
 Then initialize any repository in one command:
 
@@ -88,10 +88,11 @@ Then start a delivery pipeline from your harness:
 Rerunning `base start` is safe — it reports what changed instead of redoing work.
 
 > [!TIP]
-> Adding Base to a repo that already has `CLAUDE.md` or `AGENTS.md`? Use
-> `base start --migrate-native`: existing files move byte-for-byte into `.base/native/` and are
-> composed into the generated output instead of being overwritten. Prefer promoting portable rules
-> into `.base/canon/` — see [the canon contract](docs/CANON.md#native-migration-overlays).
+> Migrating an existing repo with `CLAUDE.md`, `.claude/`, `.cursor/`, `.codex/`, or `.agents/`?
+> Use `base start --migrate` to lift portable custom agents, skills, rules, and `permissions.deny`
+> rules into `.base/canon/` and `.base/base.toml`, preserve root configs in `.base/native/`, and
+> archive lifted originals safely in `.base/native/migrated/`. (Or use `--migrate-native` for
+> overlay-only composition.)
 
 ### Define your own system
 
@@ -141,7 +142,7 @@ Prevent configuration drift and enforce a minimum governance score on every pull
     comment-pr: true
 ```
 
-See [`action.yml`](action.yml) for all inputs (`version`, `check-sync`, `scorecard`, `fleet`, `min-score`, `report-path`, `summary`, `comment-pr`) and outputs (`overall`, `grade`, `sprawl`, `portability`, `governance`).
+See [`action.yml`](action.yml) for all inputs (`version`, `base-bin`, `path`, `check-sync`, `scorecard`, `fleet`, `baseline`, `fail-on-regression`, `min-score`, `report-path`, `summary`, `comment-pr`, `token`) and outputs (`overall`, `grade`, `sprawl`, `portability`, `governance`, `report-path`).
 
 Upgrading a Base v0.1 project? Follow [docs/UPGRADING.md](docs/UPGRADING.md).
 
@@ -185,23 +186,24 @@ sessions, run folders with retained evidence, and an append-only history ledger.
 
 ## Commands
 
-Thirteen verbs, one binary. Every command accepts `--json`.
+Fourteen verbs, one binary. Every command accepts `--json`.
 
 | Command | Job |
 |---|---|
-| `base start [--pack] [--no-pack] [--migrate-native] [--force]` | onboard a repo in one step |
+| `base start [--pack] [--no-pack] [--migrate-native] [--migrate] [--force]` | onboard a repo (and optionally migrate definitions + security rules) |
 | `base init [--global\|--project] [--packs-only] [--force]` | scaffold the global library or a project |
 | `base canon <new\|list> [--pack <id>]` | scaffold a definition; list what composes today |
 | `base sync [--check] [--force]` | compile canon to active harness surfaces |
 | `base check [--simulate] [--expect]` | validate composition, report adapter/security fidelity, or simulate a pre-tool call |
 | `base adopt <pack> [--upgrade] [--from <source>] [--ref <ref>]` | vendor or upgrade a versioned pack (global library, path, or Git) |
-| `base ingest <path> [--run] [--report <path>] [--min-score <n>] [--fleet]` | audit one repo or an org-wide fleet and emit a governance scorecard |
+| `base ingest <path> [--run] [--report <path>] [--scaffold <dir>] [--baseline <file>] [--fail-on-regression] [--min-score <n>] [--fleet]` | audit a repo or org fleet, lift canon definitions, or diff fleet regressions |
 | `base pack <new\|check>` | scaffold or validate a library pack |
 | `base work <list\|new\|show\|move\|board>` | manage work items on a kanban board |
 | `base state <show\|set\|clear\|context>` | manage current work and session context |
 | `base verify <suite> [--run]` | run verifier checks and retain evidence |
 | `base approve <run> <gate> [--deny] [--by] [--note]` | record an operator gate verdict |
 | `base log [<slug>] [--export <path>]` | inspect run history or export a SHA-256 compliance audit packet |
+| `base doctor [--fix]` | diagnose installation and project health, optionally repairing global home or sync drift |
 
 `base sync --check` fails when any generated file is missing, stale, or hand-edited, so CI and
 pre-push checks can catch drift. Verifier suites run commands with timeouts in an isolated process
@@ -216,8 +218,9 @@ group; their only verdicts are `pass`, `fail`, and `inconclusive`.
 <repo>/.base/
   base.toml                  targets, gates, packs, generated hashes
   packs/<id>/                immutable repository-vendored packs
-  native/                    migrated harness-specific files (composed on sync)
+  native/                    migrated harness-specific files (composed on sync; originals archived in migrated/)
   canon/                     project overlay — your definitions, wins last
+    rules/                   portable project rules
     agents/                  roles and access posture
     skills/<id>/SKILL.md     Agent Skills plus resources
     pipelines/               staged workflows
@@ -235,7 +238,7 @@ group; their only verdicts are `pass`, `fail`, and `inconclusive`.
 
 | Document | Answers |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v0.6 architecture contract? |
+| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v0.7 architecture contract? |
 | [docs/CANON.md](docs/CANON.md) | How do I author each kind of definition? |
 | [docs/ADAPTERS.md](docs/ADAPTERS.md) | What surface does each harness get, and where is fidelity reduced? |
 | [docs/UPGRADING.md](docs/UPGRADING.md) | How do I migrate a v0.1 project? |
@@ -249,7 +252,7 @@ This repository runs on its own operating model: `CLAUDE.md`, `AGENTS.md`, `.cla
 `.github/`, `.cursor/`, `.gemini/`, and `.agents/` are **generated by `base sync`** — never edit them by hand.
 
 ```text
-src/                    Rust CLI: thirteen commands (hand-edited)
+src/                    Rust CLI: fourteen commands (hand-edited)
 tests/                  spec tether + CLI integration tests
 docs/                   spec, canon contract, adapters, decisions
 assets/packs/           bundled software-delivery pack installed by base init

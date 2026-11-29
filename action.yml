@@ -7,7 +7,7 @@ branding:
 
 inputs:
   version:
-    description: "Base release tag (e.g. v0.5.0), 'latest', or 'local' to reuse an existing binary."
+    description: "Base release tag (e.g. v0.7.0), 'latest', or 'local' to reuse an existing binary."
     required: false
     default: "latest"
   base-bin:
@@ -28,6 +28,14 @@ inputs:
     default: "true"
   fleet:
     description: "Scan <path> as a parent workspace of multiple repositories (`base ingest --fleet`)."
+    required: false
+    default: "false"
+  baseline:
+    description: "Optional fleet JSON baseline snapshot path to diff against (`--fleet --baseline`)."
+    required: false
+    default: ""
+  fail-on-regression:
+    description: "Fail CI if `--baseline` comparison shows any repository or fleet score regression."
     required: false
     default: "false"
   min-score:
@@ -216,6 +224,8 @@ runs:
         BASE_BIN: ${{ steps.resolve.outputs.base_bin }}
         TARGET_PATH: ${{ inputs.path }}
         INPUT_FLEET: ${{ inputs.fleet }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
         INPUT_MIN_SCORE: ${{ inputs.min-score }}
         INPUT_REPORT_PATH: ${{ inputs.report-path }}
         INPUT_SUMMARY: ${{ inputs.summary }}
@@ -232,6 +242,12 @@ runs:
         ARGS=(--json ingest "$TARGET_PATH")
         if [ "$INPUT_FLEET" = "true" ]; then
           ARGS+=(--fleet)
+          if [ -n "$INPUT_BASELINE" ]; then
+            ARGS+=(--baseline "$INPUT_BASELINE")
+            if [ "$INPUT_FAIL_ON_REGRESSION" = "true" ]; then
+              ARGS+=(--fail-on-regression)
+            fi
+          fi
         fi
         if [ -n "$INPUT_REPORT_PATH" ]; then
           ARGS+=(--report "$INPUT_REPORT_PATH")
@@ -284,7 +300,7 @@ runs:
 
           GATE_LINE=""
           if [ -n "$INPUT_MIN_SCORE" ]; then
-            if [ "$INGEST_STATUS" -eq 0 ]; then
+            if [ "$OVERALL" -ge "$INPUT_MIN_SCORE" ]; then
               GATE_LINE="**Gate passed:** \`${OVERALL}/100 >= ${INPUT_MIN_SCORE}/100\`"
             else
               GATE_LINE="**Gate failed:** \`${OVERALL}/100 < ${INPUT_MIN_SCORE}/100\`"
@@ -310,6 +326,14 @@ runs:
               echo "| Avg Sprawl Control | ${SPRAWL}/100 |"
               echo "| Avg Cross-Harness Portability | ${PORTABILITY}/100 |"
               echo "| Avg Governance & Proof | ${GOVERNANCE}/100 |"
+              HAS_DIFF="$(jq -r '.diff != null' "$OUT_JSON" | tr -d '\r')"
+              if [ "$HAS_DIFF" = "true" ]; then
+                DIFF_OVERALL="$(jq -r '.diff.overall_delta' "$OUT_JSON" | tr -d '\r')"
+                DIFF_COV="$(jq -r '.diff.coverage_delta' "$OUT_JSON" | tr -d '\r')"
+                DIFF_REGRESSED="$(jq -r '(.diff.regressed // []) | length' "$OUT_JSON" | tr -d '\r')"
+                DIFF_REG_FLAG="$(jq -r '.diff.has_regression' "$OUT_JSON" | tr -d '\r')"
+                echo "| Baseline Delta | ${DIFF_OVERALL} overall · ${DIFF_COV}% coverage · ${DIFF_REGRESSED} regressed (regression=${DIFF_REG_FLAG}) |"
+              fi
               echo ""
               echo "**Fleet Totals:** ${REPO_COUNT} repos · ${AGENTS} agents · ${SKILLS} skills · ${PIPELINES} pipelines · ${POLICIES} policies"
               echo ""

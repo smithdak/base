@@ -17,7 +17,31 @@ pub fn run(project_root: Option<&Path>, args: IngestArgs, json: bool) -> Result<
         return run_fleet(args, json);
     }
 
-    let ingestion = ingest::ingest(&args.path)?;
+    let mut ingestion = ingest::ingest(&args.path)?;
+    if let Some(scaffold_dir) = &args.scaffold {
+        let mut options = ingest::ScaffoldOptions {
+            out_canon_dir: scaffold_dir.clone(),
+            ..ingest::ScaffoldOptions::default()
+        };
+        if let Some(root) = project_root
+            && let Ok(config) = crate::config::Config::load(root)
+        {
+            options.default_branch = config.default_branch.clone();
+            if let Ok(home) = crate::base_home()
+                && let Ok(canon) = crate::canon::Canon::load(&home, root, &config)
+            {
+                options.existing_pipeline_ids = canon.pipelines.keys().cloned().collect();
+                options.existing_agent_ids = canon.agents.keys().cloned().collect();
+                options.existing_skill_ids = canon.skills.keys().cloned().collect();
+                options.existing_rule_ids = canon.rules.keys().cloned().collect();
+            }
+        }
+        ingestion.scaffold = Some(ingest::scaffold_canon(
+            Path::new(&ingestion.root),
+            &ingestion,
+            &options,
+        )?);
+    }
     let report = render_report(&ingestion);
 
     let evidence = match args.run.as_deref() {
@@ -76,7 +100,15 @@ fn run_fleet(args: IngestArgs, json: bool) -> Result<()> {
             "--run evidence recording applies to single-repository ingestion; use --report for fleet output"
         );
     }
-    let fleet = ingest::ingest_fleet(&args.path)?;
+    let mut fleet = ingest::ingest_fleet(&args.path)?;
+    if let Some(baseline_path) = &args.baseline {
+        let baseline = ingest::load_fleet_baseline(baseline_path)?;
+        fleet.diff = Some(ingest::diff_fleet(
+            &baseline,
+            &fleet,
+            &baseline_path.display().to_string(),
+        ));
+    }
     let report = render_fleet_report(&fleet);
 
     if let Some(report_path) = &args.report {
@@ -104,6 +136,28 @@ fn run_fleet(args: IngestArgs, json: bool) -> Result<()> {
             "fleet governance scorecard {}/100 (Grade {}) is below required minimum {min_score}/100",
             fleet.average_overall,
             fleet.grade
+        );
+    }
+    if args.fail_on_regression
+        && let Some(diff) = &fleet.diff
+        && diff.has_regression
+    {
+        let regressed_names: Vec<&str> = diff
+            .regressed
+            .iter()
+            .map(|r| r.relative_path.as_str())
+            .collect();
+        anyhow::bail!(
+            "fleet governance regression detected vs `{}` (overall {:+} pts, coverage {:+}%, {} regressed repo(s): {})",
+            diff.baseline_path,
+            diff.overall_delta,
+            diff.coverage_delta,
+            regressed_names.len(),
+            if regressed_names.is_empty() {
+                "fleet average/coverage".to_owned()
+            } else {
+                regressed_names.join(", ")
+            }
         );
     }
     Ok(())
@@ -344,6 +398,45 @@ fn render_report(ingestion: &Ingestion) -> String {
     for item in &ingestion.improvements {
         let _ = writeln!(out, "- {item}");
     }
+
+    if let Some(scaffold) = &ingestion.scaffold {
+        let _ = writeln!(out, "\n## Canonical scaffold (`{}`)\n", scaffold.output_dir);
+        let _ = writeln!(
+            out,
+            "- created: {} definition(s) | skipped: {} | deduplicated: {}",
+            scaffold.created.len(),
+            scaffold.skipped.len(),
+            scaffold.deduplicated.len()
+        );
+        for item in &scaffold.created {
+            let _ = writeln!(
+                out,
+                "  - `{}` (`{}` <- `{}`)",
+                item.destination, item.id, item.source
+            );
+        }
+        let sec = &scaffold.security_suggestions;
+        if !sec.protected_paths.is_empty()
+            || !sec.deny_read_paths.is_empty()
+            || !sec.deny_commands.is_empty()
+            || !sec.unmapped_rules.is_empty()
+        {
+            let _ = writeln!(out, "\n### Security policy suggestions (`[security]`)\n");
+            for path in &sec.protected_paths {
+                let _ = writeln!(out, "- `protected-paths`: `{path}`");
+            }
+            for path in &sec.deny_read_paths {
+                let _ = writeln!(out, "- `deny-read-paths`: `{path}`");
+            }
+            for cmd in &sec.deny_commands {
+                let _ = writeln!(out, "- `deny-commands`: `{}`", cmd.join(" "));
+            }
+            for raw in &sec.unmapped_rules {
+                let _ = writeln!(out, "- unmapped deny rule (manual review): `{raw}`");
+            }
+        }
+    }
+
     out
 }
 
@@ -675,6 +768,81 @@ fn render_fleet_report(fleet: &FleetIngestion) -> String {
     for risk in &fleet.top_risks {
         let _ = writeln!(out, "- {risk}");
     }
+    if let Some(diff) = &fleet.diff {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "## Baseline comparison (`{}`)", diff.baseline_path);
+        let _ = writeln!(
+            out,
+            "- fleet delta: overall **{:+}** | sprawl {:+} | portability {:+} | governance {:+} | coverage {:+}% ({:+} governed)",
+            diff.overall_delta,
+            diff.sprawl_delta,
+            diff.portability_delta,
+            diff.governance_delta,
+            diff.coverage_delta,
+            diff.governed_delta
+        );
+        let _ = writeln!(
+            out,
+            "- status: {} (regressed: {}, improved: {}, added: {}, removed: {}, unchanged: {})",
+            if diff.has_regression {
+                "REGRESSION"
+            } else {
+                "PASS"
+            },
+            diff.regressed.len(),
+            diff.improved.len(),
+            diff.added.len(),
+            diff.removed.len(),
+            diff.unchanged_count
+        );
+        if !diff.regressed.is_empty() {
+            let _ = writeln!(out, "- regressed repositories:");
+            for r in &diff.regressed {
+                let _ = writeln!(
+                    out,
+                    "  - `{}`: {} ({}) -> {} ({}) ({:+})",
+                    r.relative_path,
+                    r.baseline_overall,
+                    r.baseline_grade,
+                    r.current_overall,
+                    r.current_grade,
+                    r.delta
+                );
+            }
+        }
+        if !diff.improved.is_empty() {
+            let _ = writeln!(out, "- improved repositories:");
+            for r in &diff.improved {
+                let _ = writeln!(
+                    out,
+                    "  - `{}`: {} ({}) -> {} ({}) ({:+})",
+                    r.relative_path,
+                    r.baseline_overall,
+                    r.baseline_grade,
+                    r.current_overall,
+                    r.current_grade,
+                    r.delta
+                );
+            }
+        }
+        if !diff.added.is_empty() {
+            let _ = writeln!(out, "- added repositories: `{}`", diff.added.join("`, `"));
+        }
+        if !diff.removed.is_empty() {
+            let _ = writeln!(
+                out,
+                "- removed repositories: `{}`",
+                diff.removed.join("`, `")
+            );
+        }
+        if !diff.scan_errors.is_empty() {
+            let _ = writeln!(
+                out,
+                "- repositories with scan errors: `{}`",
+                diff.scan_errors.join("`, `")
+            );
+        }
+    }
     if !fleet.errors.is_empty() {
         let _ = writeln!(out);
         let _ = writeln!(out, "## Partial scan errors ({})", fleet.errors.len());
@@ -763,6 +931,107 @@ fn render_fleet_html_report(fleet: &FleetIngestion) -> String {
             "<section class=\"card\"><h2>Partial Scan Errors ({})</h2><ul>{rows}</ul></section>",
             fleet.errors.len()
         )
+    };
+
+    let baseline_section = if let Some(diff) = &fleet.diff {
+        let format_signed = |val: i16| -> String {
+            if val > 0 {
+                format!("+{val}")
+            } else {
+                val.to_string()
+            }
+        };
+        let status_badge = if diff.has_regression {
+            "<span class=\"badge\" style=\"background:var(--high);\">REGRESSION</span>"
+        } else {
+            "<span class=\"badge sev-ok\">NO REGRESSION</span>"
+        };
+        let regressed_items = if diff.regressed.is_empty() {
+            "<li>None</li>".to_owned()
+        } else {
+            diff.regressed
+                .iter()
+                .map(|r| {
+                    format!(
+                        "<li><code>{}</code>: {} ({}) &rarr; {} ({}) ({:+})</li>",
+                        escape_html(&r.relative_path),
+                        r.baseline_overall,
+                        escape_html(&r.baseline_grade),
+                        r.current_overall,
+                        escape_html(&r.current_grade),
+                        r.delta
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("")
+        };
+        let improved_items = if diff.improved.is_empty() {
+            "<li>None</li>".to_owned()
+        } else {
+            diff.improved
+                .iter()
+                .map(|r| {
+                    format!(
+                        "<li><code>{}</code>: {} ({}) &rarr; {} ({}) ({:+})</li>",
+                        escape_html(&r.relative_path),
+                        r.baseline_overall,
+                        escape_html(&r.baseline_grade),
+                        r.current_overall,
+                        escape_html(&r.current_grade),
+                        r.delta
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("")
+        };
+        let overall_color = if diff.overall_delta < 0 {
+            "var(--high)"
+        } else if diff.overall_delta > 0 {
+            "var(--ok)"
+        } else {
+            "var(--muted)"
+        };
+        let cov_color = if diff.coverage_delta < 0 {
+            "var(--high)"
+        } else if diff.coverage_delta > 0 {
+            "var(--ok)"
+        } else {
+            "var(--muted)"
+        };
+        format!(
+            "<section class=\"card\">\
+             <div style=\"display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;\">\
+               <h2>Baseline Comparison <code>{}</code></h2>\
+               {status_badge}\
+             </div>\
+             <div class=\"kpi-grid\" style=\"margin:12px 0;\">\
+               <div><div class=\"eyebrow\">Overall Delta</div><div class=\"kpi-val\" style=\"color:{overall_color};\">{overall_delta}</div></div>\
+               <div><div class=\"eyebrow\">Coverage Delta</div><div class=\"kpi-val\" style=\"color:{cov_color};\">{cov_delta}%</div></div>\
+               <div><div class=\"eyebrow\">Regressed</div><div class=\"kpi-val\">{reg_n}</div></div>\
+               <div><div class=\"eyebrow\">Improved</div><div class=\"kpi-val\">{imp_n}</div></div>\
+             </div>\
+             <div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;\">\
+               <div><strong>Regressed Repositories ({reg_n})</strong><ul>{regressed_items}</ul></div>\
+               <div><strong>Improved Repositories ({imp_n})</strong><ul>{improved_items}</ul></div>\
+             </div>\
+             <p class=\"muted\" style=\"margin-top:10px;\">Added: {add_n} · Removed: {rem_n} · Unchanged: {unch_n}</p>\
+             </section>",
+            escape_html(&diff.baseline_path),
+            status_badge = status_badge,
+            overall_color = overall_color,
+            overall_delta = format_signed(diff.overall_delta),
+            cov_color = cov_color,
+            cov_delta = format_signed(diff.coverage_delta),
+            reg_n = diff.regressed.len(),
+            imp_n = diff.improved.len(),
+            regressed_items = regressed_items,
+            improved_items = improved_items,
+            add_n = diff.added.len(),
+            rem_n = diff.removed.len(),
+            unch_n = diff.unchanged_count,
+        )
+    } else {
+        String::new()
     };
 
     let repo_rows = fleet
@@ -920,6 +1189,7 @@ fn render_fleet_html_report(fleet: &FleetIngestion) -> String {
       <ul>{risks_html}</ul>
     </section>
     {errors_section}
+    {baseline_section}
 
     <section class="card">
       <h2>Repository Leaderboard <span id="fleet-match-count" class="muted">({repo_count} of {repo_count})</span></h2>
@@ -1011,6 +1281,7 @@ fn render_fleet_html_report(fleet: &FleetIngestion) -> String {
         gov_color = score_color(fleet.average_governance),
         risks_html = risks_html,
         errors_section = errors_section,
+        baseline_section = baseline_section,
         repo_rows = repo_rows,
     )
 }

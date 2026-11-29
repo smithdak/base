@@ -99,6 +99,8 @@ pub enum Command {
     Verify(VerifyArgs),
     /// Manage portable cross-session project state.
     State(StateArgs),
+    /// Diagnose Base installation, project health, sync status, and hook readiness.
+    Doctor(DoctorArgs),
     /// Internal harness-hook entrypoint.
     #[command(name = "__hook", hide = true)]
     Hook(HookArgs),
@@ -134,6 +136,18 @@ pub struct IngestArgs {
     /// Write a standalone executive scorecard (.html or .md) to this path.
     #[arg(long, value_name = "PATH")]
     pub report: Option<PathBuf>,
+
+    /// Lift portable custom agents, skills, and rules into canonical definitions under this directory.
+    #[arg(long, value_name = "DIR", conflicts_with = "fleet")]
+    pub scaffold: Option<PathBuf>,
+
+    /// Compare the fleet scorecard against a prior JSON snapshot produced by `base ingest --fleet --json`.
+    #[arg(long, value_name = "SNAPSHOT", requires = "fleet")]
+    pub baseline: Option<PathBuf>,
+
+    /// Exit non-zero if comparing against `--baseline` reveals any repository or fleet score regression.
+    #[arg(long, requires = "baseline")]
+    pub fail_on_regression: bool,
 
     /// Fail with a non-zero exit code if the governance scorecard overall score is below this threshold (0..=100).
     #[arg(long, value_name = "SCORE", value_parser = clap::value_parser!(u8).range(0..=100))]
@@ -288,9 +302,21 @@ pub struct StartArgs {
     #[arg(long)]
     pub migrate_native: bool,
 
+    /// Full canonical migration: preserve colliding root files in `.base/native/`,
+    /// lift custom agents, skills, and rules into `.base/canon/`, import security deny rules, and sync.
+    #[arg(long)]
+    pub migrate: bool,
+
     /// Replace existing scaffold or generated-output conflicts.
     #[arg(long)]
     pub force: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct DoctorArgs {
+    /// Safely repair fixable issues (initialize missing global library or re-sync non-conflicting generated surfaces).
+    #[arg(long)]
+    pub fix: bool,
 }
 
 #[derive(Debug, Args)]

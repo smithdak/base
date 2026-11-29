@@ -43,7 +43,7 @@ const PORTABLE_SKILL_FIELDS: &[&str] = &["name", "description", "when_to_use", "
 /// Standard definition directories, never treated as bespoke content.
 const DEFINITION_DIRS: &[&str] = &["agents", "skills", "commands"];
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum SourceKind {
     Plugin,
@@ -159,6 +159,9 @@ pub struct ConfigSummary {
     pub allow_by_prefix: BTreeMap<String, usize>,
     /// Deny rules that read like standing-denial gates worth reproducing.
     pub gate_candidates: Vec<String>,
+    /// All parsed `permissions.deny` rules preserved for `[security]` migration suggestions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deny_rules: Vec<String>,
     pub mcp_servers: Vec<String>,
     pub sources: Vec<String>,
 }
@@ -184,7 +187,7 @@ pub struct DirRollup {
     pub note: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Summary {
     pub agents: usize,
     pub skills: usize,
@@ -198,21 +201,80 @@ pub struct Summary {
     pub files_scanned: usize,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Scorecard {
     pub overall: u8,
     pub grade: String,
     pub sprawl: u8,
     pub portability: u8,
     pub governance: u8,
+    #[serde(default)]
     pub findings: Vec<ScoreFinding>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScoreFinding {
     pub dimension: String,
     pub severity: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScaffoldOptions {
+    pub out_canon_dir: PathBuf,
+    pub default_branch: String,
+    pub existing_pipeline_ids: BTreeSet<String>,
+    pub existing_agent_ids: BTreeSet<String>,
+    pub existing_skill_ids: BTreeSet<String>,
+    pub existing_rule_ids: BTreeSet<String>,
+}
+
+impl Default for ScaffoldOptions {
+    fn default() -> Self {
+        Self {
+            out_canon_dir: PathBuf::new(),
+            default_branch: "main".to_owned(),
+            existing_pipeline_ids: BTreeSet::new(),
+            existing_agent_ids: BTreeSet::new(),
+            existing_skill_ids: BTreeSet::new(),
+            existing_rule_ids: BTreeSet::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ScaffoldedItem {
+    pub kind: String,
+    pub id: String,
+    pub source: String,
+    pub destination: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SkippedScaffoldItem {
+    pub kind: String,
+    pub name: String,
+    pub source: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct ScaffoldSecuritySuggestions {
+    pub protected_paths: Vec<String>,
+    pub deny_read_paths: Vec<String>,
+    pub deny_commands: Vec<Vec<String>>,
+    pub unmapped_rules: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct ScaffoldReport {
+    pub output_dir: String,
+    pub created: Vec<ScaffoldedItem>,
+    pub skipped: Vec<SkippedScaffoldItem>,
+    pub deduplicated: Vec<String>,
+    pub security_suggestions: ScaffoldSecuritySuggestions,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lifted_sources: Vec<String>,
 }
 
 /// The full understanding of a source system.
@@ -236,9 +298,11 @@ pub struct Ingestion {
     pub improvements: Vec<String>,
     pub summary: Summary,
     pub scorecard: Scorecard,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scaffold: Option<ScaffoldReport>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FleetRepoSummary {
     pub name: String,
     pub relative_path: String,
@@ -248,17 +312,48 @@ pub struct FleetRepoSummary {
     pub summary: Summary,
     pub scorecard: Scorecard,
     pub cluster_count: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_finding: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FleetRepoError {
     pub relative_path: String,
     pub error: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FleetRepoDelta {
+    pub relative_path: String,
+    pub baseline_overall: u8,
+    pub current_overall: u8,
+    pub delta: i16,
+    pub baseline_grade: String,
+    pub current_grade: String,
+    pub baseline_managed: bool,
+    pub current_managed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FleetDiff {
+    pub baseline_path: String,
+    pub overall_delta: i16,
+    pub sprawl_delta: i16,
+    pub portability_delta: i16,
+    pub governance_delta: i16,
+    pub coverage_delta: i16,
+    pub governed_delta: i64,
+    pub improved: Vec<FleetRepoDelta>,
+    pub regressed: Vec<FleetRepoDelta>,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scan_errors: Vec<String>,
+    pub unchanged_count: usize,
+    pub has_regression: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FleetIngestion {
     pub root: String,
     pub format_verified: String,
@@ -273,17 +368,22 @@ pub struct FleetIngestion {
     pub grade: String,
     pub min_overall: u8,
     pub max_overall: u8,
+    #[serde(default)]
     pub grade_distribution: BTreeMap<String, usize>,
+    #[serde(default)]
     pub harness_adoption: BTreeMap<String, usize>,
     pub total_agents: usize,
     pub total_skills: usize,
     pub total_commands: usize,
     pub total_policies: usize,
     pub total_clusters: usize,
+    #[serde(default)]
     pub top_risks: Vec<String>,
     pub repos: Vec<FleetRepoSummary>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<FleetRepoError>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<FleetDiff>,
 }
 
 pub(crate) fn grade_for_score(score: u8) -> &'static str {
@@ -518,6 +618,7 @@ pub fn ingest_fleet(root: &Path) -> Result<FleetIngestion> {
         top_risks,
         repos,
         errors,
+        diff: None,
     })
 }
 
@@ -841,6 +942,7 @@ pub fn ingest(path: &Path) -> Result<Ingestion> {
         improvements: improvements(),
         summary: Summary::default(),
         scorecard: Scorecard::default(),
+        scaffold: None,
     };
     Ok(finish(ingestion, files_scanned, &base_health))
 }
@@ -1190,7 +1292,12 @@ fn read_skills(bases: &[PathBuf], project_root: &Path, out: &mut Vec<Artifact>) 
                 continue;
             };
             let dir_name = entry.file_name().to_string_lossy().into_owned();
-            let relative = format!("{}/skills/{dir_name}/SKILL.md", rel(project_root, &base));
+            let base_rel = rel(project_root, &base);
+            let relative = if base_rel == "." {
+                format!("skills/{dir_name}/SKILL.md")
+            } else {
+                format!("{base_rel}/skills/{dir_name}/SKILL.md")
+            };
             let (front, body) = match split_frontmatter(&source) {
                 Ok((fm, body)) => (parse_front_str(fm), body.to_owned()),
                 Err(_) => (ClaudeFront::empty(), source.clone()),
@@ -1491,6 +1598,9 @@ fn summarize_permissions(relative: &str, value: &serde_json::Value, config: &mut
     if let Some(deny) = permissions.get("deny").and_then(|v| v.as_array()) {
         for rule in deny.iter().filter_map(|v| v.as_str()) {
             config.deny += 1;
+            if !config.deny_rules.iter().any(|r| r == rule) {
+                config.deny_rules.push(rule.to_owned());
+            }
             if is_standing_denial(rule) && !config.gate_candidates.iter().any(|r| r == rule) {
                 config.gate_candidates.push(rule.to_owned());
             }
@@ -1531,7 +1641,7 @@ fn is_standing_denial(rule: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-// --- instructions (CLAUDE.md) ----------------------------------------------
+// --- instructions (CLAUDE.md & rules) --------------------------------------
 
 fn read_instructions(project_root: &Path, claude_dir: &Path, out: &mut Vec<Artifact>) {
     let mut seen = BTreeSet::new();
@@ -1562,6 +1672,21 @@ fn read_instructions(project_root: &Path, claude_dir: &Path, out: &mut Vec<Artif
         artifact.notes.push(format!(
             "{bytes} bytes of prose; split into durable rules and reference knowledge (resolve @imports)"
         ));
+        out.push(artifact);
+    }
+
+    for path in files_with_ext(project_root, &claude_dir.join("rules"), &["md"]) {
+        let Some(source) = read_safe_subfile(project_root, &path) else {
+            continue;
+        };
+        let front = parse_front(&source);
+        let mut artifact = Artifact::definition(
+            rel_file(project_root, &path),
+            front.name.unwrap_or_else(|| file_stem(&path)),
+            CanonKind::Rule,
+            Fidelity::Native,
+        );
+        artifact.description = front.description;
         out.push(artifact);
     }
 }
@@ -2811,10 +2936,13 @@ fn markdown_files(bases: &[PathBuf], project_root: &Path, kind: &str) -> Vec<(St
                 continue;
             }
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            found.push((
-                format!("{}/{kind}/{name}", rel(project_root, &base)),
-                path.clone(),
-            ));
+            let base_rel = rel(project_root, &base);
+            let rel_path = if base_rel == "." {
+                format!("{kind}/{name}")
+            } else {
+                format!("{base_rel}/{kind}/{name}")
+            };
+            found.push((rel_path, path.clone()));
         }
     }
     found
@@ -2887,6 +3015,885 @@ impl PartialOrd for Category {
 impl Ord for Category {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         (*self as u8).cmp(&(*other as u8))
+    }
+}
+
+// --- canonical migration scaffolding --------------------------------------
+
+pub fn slugify_canon_id(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in raw.trim().chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() {
+            out.push(lower);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.len() > 64 {
+        out.truncate(64);
+        while out.ends_with('-') {
+            out.pop();
+        }
+    }
+    if out.is_empty() || crate::config::validate_id(&out, "definition").is_err() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn skill_collision_id(base: &str) -> Option<String> {
+    let suffix = "-skill";
+    let max_prefix = 64usize.saturating_sub(suffix.len());
+    let mut stem = base;
+    if stem.len() > max_prefix {
+        stem = &stem[..max_prefix];
+    }
+    let stem = stem.trim_end_matches('-');
+    if stem.is_empty() {
+        return None;
+    }
+    let candidate = format!("{stem}{suffix}");
+    if crate::config::validate_id(&candidate, "skill").is_ok() {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
+fn is_root_overlay_rule(source_rel: &str) -> bool {
+    matches!(
+        source_rel,
+        "CLAUDE.md"
+            | ".claude/CLAUDE.md"
+            | "AGENTS.md"
+            | "GEMINI.md"
+            | ".github/copilot-instructions.md"
+            | ".cursor/rules/base.mdc"
+            | ".cursorrules"
+            | ".claude/rules/base.md"
+            | ".agents/rules/base.md"
+    )
+}
+
+fn has_generated_banner(raw: &str) -> bool {
+    raw.lines()
+        .take(5)
+        .any(|line| line.contains("generated by base sync"))
+}
+
+fn clean_portable_rel(raw: &str) -> Option<&str> {
+    let mut trimmed = raw.trim().split('#').next().unwrap_or("").trim();
+    while let Some(rest) = trimmed.strip_prefix("./") {
+        trimmed = rest;
+    }
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+    {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    if path
+        .components()
+        .any(|comp| !matches!(comp, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(trimmed)
+}
+
+fn resolve_safe_source_path(source_root: &Path, rel_str: &str) -> Option<PathBuf> {
+    let rel = clean_portable_rel(rel_str)?;
+    let mut current = source_root.to_path_buf();
+    for component in Path::new(rel).components() {
+        let std::path::Component::Normal(part) = component else {
+            return None;
+        };
+        current.push(part);
+        let meta = fs::symlink_metadata(&current).ok()?;
+        if crate::integrity::is_link_or_reparse_point(&meta) {
+            return None;
+        }
+    }
+    if fs::symlink_metadata(&current)
+        .ok()
+        .is_some_and(|m| m.is_file() && !crate::integrity::is_link_or_reparse_point(&m))
+    {
+        Some(current)
+    } else {
+        None
+    }
+}
+
+fn ensure_safe_out_dir(dir: &Path) -> Result<()> {
+    if dir.as_os_str().is_empty()
+        || dir
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        anyhow::bail!("unsafe scaffold output directory {}", dir.display());
+    }
+    // Walk up only to the deepest existing ancestor; reject if that ancestor is itself a symlink/reparse point.
+    let mut existing = dir.to_path_buf();
+    let mut to_create = Vec::new();
+    loop {
+        match fs::symlink_metadata(&existing) {
+            Ok(meta) => {
+                if crate::integrity::is_link_or_reparse_point(&meta) || !meta.is_dir() {
+                    anyhow::bail!(
+                        "refusing to write scaffold output through symlink/reparse point or non-directory {}",
+                        existing.display()
+                    );
+                }
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let Some(name) = existing.file_name().map(std::ffi::OsStr::to_os_string) else {
+                    break;
+                };
+                to_create.push(name);
+                let Some(parent) = existing.parent() else {
+                    break;
+                };
+                existing = parent.to_path_buf();
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+    for segment in to_create.into_iter().rev() {
+        existing.push(segment);
+        fs::create_dir(&existing)
+            .with_context(|| format!("cannot create {}", existing.display()))?;
+    }
+    Ok(())
+}
+
+fn ensure_safe_dir_under(base_root: &Path, target: &Path) -> Result<()> {
+    let Ok(rel) = target.strip_prefix(base_root) else {
+        anyhow::bail!(
+            "refusing to create directory {} outside {}",
+            target.display(),
+            base_root.display()
+        );
+    };
+    let mut cur = base_root.to_path_buf();
+    for part in rel.components() {
+        let std::path::Component::Normal(seg) = part else {
+            anyhow::bail!("unsafe directory component in {}", target.display());
+        };
+        cur.push(seg);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if crate::integrity::is_link_or_reparse_point(&meta) || !meta.is_dir() {
+                    anyhow::bail!(
+                        "refusing to traverse symlink/reparse point or non-directory {}",
+                        cur.display()
+                    );
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&cur).with_context(|| format!("cannot create {}", cur.display()))?;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
+}
+
+fn format_yaml_doc<T: Serialize>(meta: &T, body: &str) -> Result<String> {
+    let yaml = serde_yaml::to_string(meta)?;
+    let clean_yaml = yaml.trim_start_matches("---\n").trim_end();
+    let clean_body = body.trim();
+    if clean_body.is_empty() {
+        Ok(format!(
+            "---\n{clean_yaml}\n---\n\nMigrated instructions.\n"
+        ))
+    } else {
+        Ok(format!("---\n{clean_yaml}\n---\n\n{clean_body}\n"))
+    }
+}
+
+fn extract_markdown_description_and_body(raw: &str, fallback_desc: &str) -> (String, String) {
+    let clean = raw.trim_start_matches('\u{feff}');
+    match split_frontmatter(clean) {
+        Ok((fm, body)) => {
+            let front = parse_front_str(fm);
+            let desc = front
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .unwrap_or(fallback_desc)
+                .to_owned();
+            (desc, body.trim().to_owned())
+        }
+        Err(_) => (fallback_desc.to_owned(), clean.trim().to_owned()),
+    }
+}
+
+fn extract_toml_agent_description_and_body(
+    raw: &str,
+    fallback_desc: &str,
+) -> Result<(String, String)> {
+    let parsed: toml::Value =
+        toml::from_str(raw).context("cannot parse Codex agent TOML frontmatter/instructions")?;
+    let desc = parsed
+        .get("description")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_desc)
+        .to_owned();
+    let body = parsed
+        .get("developer_instructions")
+        .or_else(|| parsed.get("instructions"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&desc)
+        .to_owned();
+    Ok((desc, body))
+}
+
+fn copy_skill_resources(
+    out_canon_root: &Path,
+    src_skill_dir: &Path,
+    dst_skill_dir: &Path,
+) -> Result<()> {
+    let mut seen_rel_lower = BTreeSet::new();
+    let mut walker = WalkDir::new(src_skill_dir).follow_links(false).into_iter();
+    while let Some(entry_res) = walker.next() {
+        let entry = match entry_res {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let path = entry.path();
+        if path == src_skill_dir {
+            continue;
+        }
+        if let Ok(meta) = fs::symlink_metadata(path)
+            && crate::integrity::is_link_or_reparse_point(&meta)
+        {
+            if meta.is_dir() {
+                walker.skip_current_dir();
+            }
+            continue;
+        }
+        let Ok(rel) = path.strip_prefix(src_skill_dir) else {
+            continue;
+        };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.eq_ignore_ascii_case("SKILL.md") {
+            continue;
+        }
+        if !seen_rel_lower.insert(rel_str.to_ascii_lowercase()) {
+            continue;
+        }
+        if rel
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(p) => p.to_str(),
+                _ => None,
+            })
+            .any(|part| !crate::integrity::portable_component(part))
+        {
+            continue;
+        }
+        if entry.file_type().is_dir() {
+            ensure_safe_dir_under(out_canon_root, &dst_skill_dir.join(rel))?;
+        } else if entry.file_type().is_file() {
+            let dest = dst_skill_dir.join(rel);
+            if fs::symlink_metadata(&dest).is_ok() {
+                continue;
+            }
+            if let Some(parent) = dest.parent() {
+                ensure_safe_dir_under(out_canon_root, parent)?;
+            }
+            fs::copy(path, &dest).with_context(|| {
+                format!(
+                    "cannot copy skill resource {} -> {}",
+                    path.display(),
+                    dest.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn strip_matching_quotes(value: &str) -> &str {
+    let trimmed = value.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        trimmed[1..trimmed.len() - 1].trim()
+    } else {
+        trimmed
+    }
+}
+
+fn is_builtin_default_branch_push(tokens: &[String], default_branch: &str) -> bool {
+    if tokens.len() < 2
+        || !tokens[0].eq_ignore_ascii_case("git")
+        || !tokens[1].eq_ignore_ascii_case("push")
+    {
+        return false;
+    }
+    let head_target = format!("HEAD:{default_branch}");
+    tokens[2..].iter().any(|tok| {
+        tok == default_branch
+            || tok == &head_target
+            || tok == &format!("refs/heads/{default_branch}")
+    })
+}
+
+pub fn parse_security_suggestions(
+    config: &ConfigSummary,
+    default_branch: &str,
+) -> ScaffoldSecuritySuggestions {
+    let mut out = ScaffoldSecuritySuggestions::default();
+    let mut seen_rules = BTreeSet::new();
+    let combined = config
+        .deny_rules
+        .iter()
+        .chain(config.gate_candidates.iter());
+
+    for raw in combined {
+        let rule = raw.trim();
+        if rule.is_empty() || !seen_rules.insert(rule.to_owned()) {
+            continue;
+        }
+        let Some((tool_part, inner)) = rule.strip_suffix(')').and_then(|s| s.split_once('('))
+        else {
+            out.unmapped_rules.push(rule.to_owned());
+            continue;
+        };
+        let tool = tool_part.trim();
+        let arg = strip_matching_quotes(inner);
+        if arg.is_empty() {
+            out.unmapped_rules.push(rule.to_owned());
+            continue;
+        }
+        match tool {
+            "Read" | "Grep" | "Glob" => {
+                if crate::config::validate_path_glob(arg, "security.deny-read-paths").is_ok() {
+                    push_unique(&mut out.deny_read_paths, arg.to_owned());
+                } else {
+                    out.unmapped_rules.push(rule.to_owned());
+                }
+            }
+            "Edit" | "Write" | "MultiEdit" => {
+                if crate::config::validate_path_glob(arg, "security.protected-paths").is_ok() {
+                    push_unique(&mut out.protected_paths, arg.to_owned());
+                } else {
+                    out.unmapped_rules.push(rule.to_owned());
+                }
+            }
+            "Bash" => {
+                let trimmed_cmd = arg
+                    .strip_suffix(" *")
+                    .or_else(|| arg.strip_suffix(":*"))
+                    .unwrap_or(arg)
+                    .trim();
+                let Ok(tokens) = shell_words::split(trimmed_cmd) else {
+                    out.unmapped_rules.push(rule.to_owned());
+                    continue;
+                };
+                if tokens.is_empty() || tokens.iter().any(|t| t.contains(['*', '?'])) {
+                    out.unmapped_rules.push(rule.to_owned());
+                    continue;
+                }
+                if is_builtin_default_branch_push(&tokens, default_branch) {
+                    continue;
+                }
+                if crate::config::validate_deny_command(&tokens).is_ok() {
+                    if !out.deny_commands.contains(&tokens) {
+                        out.deny_commands.push(tokens);
+                    }
+                } else {
+                    out.unmapped_rules.push(rule.to_owned());
+                }
+            }
+            _ => out.unmapped_rules.push(rule.to_owned()),
+        }
+    }
+    out
+}
+
+pub fn scaffold_canon(
+    source_root: &Path,
+    ingestion: &Ingestion,
+    options: &ScaffoldOptions,
+) -> Result<ScaffoldReport> {
+    ensure_safe_out_dir(&options.out_canon_dir)?;
+
+    let mut report = ScaffoldReport {
+        output_dir: display(&options.out_canon_dir),
+        security_suggestions: parse_security_suggestions(
+            &ingestion.config,
+            &options.default_branch,
+        ),
+        ..ScaffoldReport::default()
+    };
+
+    let mut used_agents = options.existing_agent_ids.clone();
+    let mut used_skills = options.existing_skill_ids.clone();
+    let mut used_rules = options.existing_rule_ids.clone();
+    let mut seen_sources = BTreeSet::new();
+
+    for artifact in &ingestion.definitions {
+        let Some(rel_source) = clean_portable_rel(&artifact.source) else {
+            report.skipped.push(SkippedScaffoldItem {
+                kind: "other".to_owned(),
+                name: artifact.name.clone(),
+                source: artifact.source.clone(),
+                reason: "unsafe or external source path".to_owned(),
+            });
+            continue;
+        };
+        if !seen_sources.insert(rel_source.to_owned()) {
+            continue;
+        }
+
+        let is_skill_file = Path::new(rel_source)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "SKILL.md");
+        let target_kind = match artifact.target {
+            Some(CanonKind::Agent) => "agent",
+            Some(CanonKind::Skill) => "skill",
+            Some(CanonKind::Pipeline) if is_skill_file => "skill",
+            Some(CanonKind::Rule) => {
+                if is_root_overlay_rule(rel_source) {
+                    report.skipped.push(SkippedScaffoldItem {
+                        kind: "rule".to_owned(),
+                        name: artifact.name.clone(),
+                        source: rel_source.to_owned(),
+                        reason: "preserved via .base/native/ overlay".to_owned(),
+                    });
+                    continue;
+                }
+                "rule"
+            }
+            Some(CanonKind::Pipeline) => {
+                report.skipped.push(SkippedScaffoldItem {
+                    kind: "pipeline".to_owned(),
+                    name: artifact.name.clone(),
+                    source: rel_source.to_owned(),
+                    reason: "pipelines must be composed manually from stages (D-028)".to_owned(),
+                });
+                continue;
+            }
+            Some(CanonKind::Policy)
+            | Some(CanonKind::Gate)
+            | Some(CanonKind::PackManifest)
+            | None => {
+                report.skipped.push(SkippedScaffoldItem {
+                    kind: "non-canon".to_owned(),
+                    name: artifact.name.clone(),
+                    source: rel_source.to_owned(),
+                    reason: "harness hook/config/manifest is managed by config or adapters"
+                        .to_owned(),
+                });
+                continue;
+            }
+        };
+
+        let Some(src_path) = resolve_safe_source_path(source_root, rel_source) else {
+            report.skipped.push(SkippedScaffoldItem {
+                kind: target_kind.to_owned(),
+                name: artifact.name.clone(),
+                source: rel_source.to_owned(),
+                reason: "missing regular file or symlink/reparse point rejected".to_owned(),
+            });
+            continue;
+        };
+        let Ok(raw) = fs::read_to_string(&src_path) else {
+            report.skipped.push(SkippedScaffoldItem {
+                kind: target_kind.to_owned(),
+                name: artifact.name.clone(),
+                source: rel_source.to_owned(),
+                reason: "unreadable UTF-8 source".to_owned(),
+            });
+            continue;
+        };
+        if has_generated_banner(&raw) {
+            report.skipped.push(SkippedScaffoldItem {
+                kind: target_kind.to_owned(),
+                name: artifact.name.clone(),
+                source: rel_source.to_owned(),
+                reason: "Base-generated surface skipped".to_owned(),
+            });
+            continue;
+        }
+
+        let Some(mut id) = slugify_canon_id(&artifact.name) else {
+            report.skipped.push(SkippedScaffoldItem {
+                kind: target_kind.to_owned(),
+                name: artifact.name.clone(),
+                source: rel_source.to_owned(),
+                reason: "cannot derive valid canonical id".to_owned(),
+            });
+            continue;
+        };
+
+        if target_kind == "skill" && options.existing_pipeline_ids.contains(&id) {
+            match skill_collision_id(&id) {
+                Some(renamed) if !options.existing_pipeline_ids.contains(&renamed) => {
+                    id = renamed;
+                }
+                _ => {
+                    report.skipped.push(SkippedScaffoldItem {
+                        kind: "skill".to_owned(),
+                        name: artifact.name.clone(),
+                        source: rel_source.to_owned(),
+                        reason: format!("skill id `{id}` collides with a pipeline id"),
+                    });
+                    continue;
+                }
+            }
+        }
+
+        let source_token = if is_skill_file {
+            Path::new(rel_source)
+                .parent()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| rel_source.to_owned())
+        } else {
+            rel_source.to_owned()
+        };
+
+        let fallback_desc = format!("Migrated from {rel_source}.");
+        match target_kind {
+            "agent" => {
+                if !used_agents.insert(id.clone()) {
+                    report
+                        .deduplicated
+                        .push(format!("agent:{id} ({rel_source})"));
+                    report.skipped.push(SkippedScaffoldItem {
+                        kind: "agent".to_owned(),
+                        name: artifact.name.clone(),
+                        source: rel_source.to_owned(),
+                        reason: format!(
+                            "agent `{id}` already exists or was lifted from another harness"
+                        ),
+                    });
+                    if !options.existing_agent_ids.contains(&id) {
+                        push_unique(&mut report.lifted_sources, source_token);
+                    }
+                    continue;
+                }
+                let dest_rel = format!("agents/{id}.md");
+                let agents_dir = options.out_canon_dir.join("agents");
+                let dest_path = agents_dir.join(format!("{id}.md"));
+                if fs::symlink_metadata(&dest_path).is_ok() {
+                    report.skipped.push(SkippedScaffoldItem {
+                        kind: "agent".to_owned(),
+                        name: artifact.name.clone(),
+                        source: rel_source.to_owned(),
+                        reason: format!("destination {dest_rel} already exists"),
+                    });
+                    continue;
+                }
+                let (desc, body) = if src_path.extension().and_then(|e| e.to_str()) == Some("toml")
+                {
+                    match extract_toml_agent_description_and_body(&raw, &fallback_desc) {
+                        Ok(pair) => pair,
+                        Err(_) => {
+                            report.skipped.push(SkippedScaffoldItem {
+                                kind: "agent".to_owned(),
+                                name: artifact.name.clone(),
+                                source: rel_source.to_owned(),
+                                reason: "invalid Codex agent TOML".to_owned(),
+                            });
+                            continue;
+                        }
+                    }
+                } else {
+                    extract_markdown_description_and_body(&raw, &fallback_desc)
+                };
+                let mut tools = Vec::new();
+                let mut seen_tools = BTreeSet::new();
+                for raw_tool in &artifact.tools {
+                    for part in raw_tool.split(',') {
+                        let t = part.trim();
+                        if !t.is_empty()
+                            && !t.chars().any(char::is_control)
+                            && seen_tools.insert(t.to_owned())
+                        {
+                            tools.push(t.to_owned());
+                        }
+                    }
+                }
+                let meta = crate::canon::AgentMeta {
+                    id: id.clone(),
+                    description: artifact
+                        .description
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or(desc),
+                    tools,
+                    skills: Vec::new(),
+                    access: crate::canon::AgentAccess::Inherit,
+                };
+                ensure_safe_dir_under(&options.out_canon_dir, &agents_dir)?;
+                fs::write(&dest_path, format_yaml_doc(&meta, &body)?)
+                    .with_context(|| format!("cannot write {}", dest_path.display()))?;
+                push_unique(&mut report.lifted_sources, source_token);
+                report.created.push(ScaffoldedItem {
+                    kind: "agent".to_owned(),
+                    id,
+                    source: rel_source.to_owned(),
+                    destination: dest_rel,
+                });
+            }
+            "skill" => {
+                if !used_skills.insert(id.clone()) {
+                    report
+                        .deduplicated
+                        .push(format!("skill:{id} ({rel_source})"));
+                    report.skipped.push(SkippedScaffoldItem {
+                        kind: "skill".to_owned(),
+                        name: artifact.name.clone(),
+                        source: rel_source.to_owned(),
+                        reason: format!(
+                            "skill `{id}` already exists or was lifted from another harness"
+                        ),
+                    });
+                    if !options.existing_skill_ids.contains(&id) {
+                        push_unique(&mut report.lifted_sources, source_token);
+                    }
+                    continue;
+                }
+                let dest_rel = format!("skills/{id}/SKILL.md");
+                let skills_root = options.out_canon_dir.join("skills");
+                let dest_dir = skills_root.join(&id);
+                let dest_path = dest_dir.join("SKILL.md");
+                if fs::symlink_metadata(&dest_path).is_ok() {
+                    report.skipped.push(SkippedScaffoldItem {
+                        kind: "skill".to_owned(),
+                        name: artifact.name.clone(),
+                        source: rel_source.to_owned(),
+                        reason: format!("destination {dest_rel} already exists"),
+                    });
+                    continue;
+                }
+                let (desc, body) = extract_markdown_description_and_body(&raw, &fallback_desc);
+                let meta = crate::canon::SkillMeta {
+                    id: id.clone(),
+                    description: artifact
+                        .description
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or(desc),
+                };
+                ensure_safe_dir_under(&options.out_canon_dir, &dest_dir)?;
+                fs::write(&dest_path, format_yaml_doc(&meta, &body)?)
+                    .with_context(|| format!("cannot write {}", dest_path.display()))?;
+                if is_skill_file && let Some(src_dir) = src_path.parent() {
+                    copy_skill_resources(&options.out_canon_dir, src_dir, &dest_dir)?;
+                }
+                push_unique(&mut report.lifted_sources, source_token);
+                report.created.push(ScaffoldedItem {
+                    kind: "skill".to_owned(),
+                    id,
+                    source: rel_source.to_owned(),
+                    destination: dest_rel,
+                });
+            }
+            "rule" => {
+                if !used_rules.insert(id.clone()) {
+                    report
+                        .deduplicated
+                        .push(format!("rule:{id} ({rel_source})"));
+                    report.skipped.push(SkippedScaffoldItem {
+                        kind: "rule".to_owned(),
+                        name: artifact.name.clone(),
+                        source: rel_source.to_owned(),
+                        reason: format!(
+                            "rule `{id}` already exists or was lifted from another harness"
+                        ),
+                    });
+                    if !options.existing_rule_ids.contains(&id) {
+                        push_unique(&mut report.lifted_sources, source_token);
+                    }
+                    continue;
+                }
+                let dest_rel = format!("rules/{id}.md");
+                let rules_dir = options.out_canon_dir.join("rules");
+                let dest_path = rules_dir.join(format!("{id}.md"));
+                if fs::symlink_metadata(&dest_path).is_ok() {
+                    report.skipped.push(SkippedScaffoldItem {
+                        kind: "rule".to_owned(),
+                        name: artifact.name.clone(),
+                        source: rel_source.to_owned(),
+                        reason: format!("destination {dest_rel} already exists"),
+                    });
+                    continue;
+                }
+                let (desc, body) = extract_markdown_description_and_body(&raw, &fallback_desc);
+                let meta = crate::canon::RuleMeta {
+                    id: id.clone(),
+                    description: artifact
+                        .description
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or(desc),
+                };
+                ensure_safe_dir_under(&options.out_canon_dir, &rules_dir)?;
+                fs::write(&dest_path, format_yaml_doc(&meta, &body)?)
+                    .with_context(|| format!("cannot write {}", dest_path.display()))?;
+                push_unique(&mut report.lifted_sources, source_token);
+                report.created.push(ScaffoldedItem {
+                    kind: "rule".to_owned(),
+                    id,
+                    source: rel_source.to_owned(),
+                    destination: dest_rel,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    if !report.created.is_empty() {
+        crate::canon::Canon::load_pack_dir(&options.out_canon_dir, "migration-scaffold")
+            .context("scaffolded canon definitions failed schema validation")?;
+    }
+
+    Ok(report)
+}
+
+// --- fleet baseline diffing ------------------------------------------------
+
+pub fn load_fleet_baseline(path: &Path) -> Result<FleetIngestion> {
+    let raw = fs::read_to_string(path)
+        .with_context(|| format!("cannot read fleet baseline {}", path.display()))?;
+    serde_json::from_str(&raw)
+        .with_context(|| format!("invalid fleet baseline JSON at {}", path.display()))
+}
+
+pub fn diff_fleet(
+    baseline: &FleetIngestion,
+    current: &FleetIngestion,
+    baseline_label: &str,
+) -> FleetDiff {
+    let base_map: BTreeMap<&str, &FleetRepoSummary> = baseline
+        .repos
+        .iter()
+        .map(|repo| (repo.relative_path.as_str(), repo))
+        .collect();
+    let cur_map: BTreeMap<&str, &FleetRepoSummary> = current
+        .repos
+        .iter()
+        .map(|repo| (repo.relative_path.as_str(), repo))
+        .collect();
+    let error_paths: BTreeSet<&str> = current
+        .errors
+        .iter()
+        .map(|err| err.relative_path.as_str())
+        .collect();
+
+    let mut improved = Vec::new();
+    let mut regressed = Vec::new();
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut scan_errors = Vec::new();
+    let mut unchanged_count = 0usize;
+
+    for cur_repo in &current.repos {
+        if let Some(base_repo) = base_map.get(cur_repo.relative_path.as_str()) {
+            let delta =
+                i16::from(cur_repo.scorecard.overall) - i16::from(base_repo.scorecard.overall);
+            let lost_governance = base_repo.base_managed && !cur_repo.base_managed;
+            let gained_governance = !base_repo.base_managed && cur_repo.base_managed;
+            let entry = FleetRepoDelta {
+                relative_path: cur_repo.relative_path.clone(),
+                baseline_overall: base_repo.scorecard.overall,
+                current_overall: cur_repo.scorecard.overall,
+                delta,
+                baseline_grade: base_repo.scorecard.grade.clone(),
+                current_grade: cur_repo.scorecard.grade.clone(),
+                baseline_managed: base_repo.base_managed,
+                current_managed: cur_repo.base_managed,
+            };
+            if delta < 0 || lost_governance {
+                regressed.push(entry);
+            } else if delta > 0 || gained_governance {
+                improved.push(entry);
+            } else {
+                unchanged_count += 1;
+            }
+        } else {
+            added.push(cur_repo.relative_path.clone());
+        }
+    }
+
+    for base_repo in &baseline.repos {
+        if !cur_map.contains_key(base_repo.relative_path.as_str()) {
+            if error_paths.contains(base_repo.relative_path.as_str()) {
+                scan_errors.push(base_repo.relative_path.clone());
+            } else {
+                removed.push(base_repo.relative_path.clone());
+            }
+        }
+    }
+
+    regressed.sort_by(|a, b| {
+        a.delta
+            .cmp(&b.delta)
+            .then_with(|| a.relative_path.cmp(&b.relative_path))
+    });
+    improved.sort_by(|a, b| {
+        b.delta
+            .cmp(&a.delta)
+            .then_with(|| a.relative_path.cmp(&b.relative_path))
+    });
+    added.sort();
+    removed.sort();
+    scan_errors.sort();
+
+    let overall_delta = i16::from(current.average_overall) - i16::from(baseline.average_overall);
+    let sprawl_delta = i16::from(current.average_sprawl) - i16::from(baseline.average_sprawl);
+    let portability_delta =
+        i16::from(current.average_portability) - i16::from(baseline.average_portability);
+    let governance_delta =
+        i16::from(current.average_governance) - i16::from(baseline.average_governance);
+    let coverage_delta = i16::from(current.coverage_pct) - i16::from(baseline.coverage_pct);
+    let governed_delta = current.governed_count as i64 - baseline.governed_count as i64;
+    let has_regression = !regressed.is_empty() || overall_delta < 0 || coverage_delta < 0;
+
+    FleetDiff {
+        baseline_path: baseline_label.replace('\\', "/"),
+        overall_delta,
+        sprawl_delta,
+        portability_delta,
+        governance_delta,
+        coverage_delta,
+        governed_delta,
+        improved,
+        regressed,
+        added,
+        removed,
+        scan_errors,
+        unchanged_count,
+        has_regression,
     }
 }
 
@@ -3460,5 +4467,219 @@ mod tests {
                 .iter()
                 .any(|d| d.name.starts_with("disabled-hook:"))
         );
+    }
+
+    #[test]
+    fn canonical_scaffolder_lifts_definitions_handles_edge_cases_and_security_rules() {
+        assert_eq!(
+            slugify_canon_id("My Complex: Agent_v2!!").as_deref(),
+            Some("my-complex-agent-v2")
+        );
+        assert_eq!(slugify_canon_id("---"), None);
+
+        let src_dir = tempfile::tempdir().unwrap();
+        let src = src_dir.path();
+        // Agent with colon/quotes/newline YAML traps + comma tools
+        write(
+            &src.join(".claude/agents/api-reviewer.md"),
+            "---\nname: API Reviewer\ndescription: \"Checks: 'REST' & #hashes\"\ntools: Read, Grep\n---\n\nInspect endpoints.\n",
+        );
+        // Generated surface should be skipped automatically
+        write(
+            &src.join(".claude/agents/base-owned.md"),
+            "<!-- generated by base sync -->\n---\nname: base-owned\ndescription: Generated.\n---\n\nBody.\n",
+        );
+        // Skill that collides with existing pipeline `delivery` + sibling resource file
+        write(
+            &src.join(".claude/skills/delivery/SKILL.md"),
+            "---\nname: delivery\ndescription: Release steps.\n---\n\nStep 1: verify artifacts.\n",
+        );
+        write(
+            &src.join(".claude/skills/delivery/scripts/check.sh"),
+            "#!/bin/sh\necho ok\n",
+        );
+        // Duplicate skill in Cursor should deduplicate cleanly
+        write(
+            &src.join(".cursor/skills/delivery/SKILL.md"),
+            "---\nname: delivery\ndescription: Duplicate release steps.\n---\n\nBody.\n",
+        );
+        // Root overlay rule skipped + custom standalone rule lifted
+        write(&src.join("CLAUDE.md"), "# Team Rules\n");
+        write(&src.join(".cursor/rules/base.mdc"), "# Base generated\n");
+        write(
+            &src.join(".cursor/rules/sql-safety.mdc"),
+            "---\ndescription: Parameterize SQL: never concat strings\n---\n\nAlways bind params.\n",
+        );
+        write(
+            &src.join(".claude/settings.json"),
+            r#"{
+  "permissions": {
+    "deny": [
+      "Read(.env*)",
+      "Edit(infra/prod/**)",
+      "Bash(terraform apply *)",
+      "Bash(git push origin main)",
+      "WebFetch(https://example.com)"
+    ]
+  }
+}"#,
+        );
+
+        let ing = ingest(src).unwrap();
+        assert_eq!(
+            ing.config.deny_rules.len(),
+            5,
+            "all permissions.deny rules preserved"
+        );
+
+        let out_dir = tempfile::tempdir().unwrap();
+        let mut options = ScaffoldOptions {
+            out_canon_dir: out_dir.path().to_path_buf(),
+            ..ScaffoldOptions::default()
+        };
+        options.existing_pipeline_ids.insert("delivery".to_owned());
+
+        let report = scaffold_canon(src, &ing, &options).unwrap();
+        assert!(
+            report
+                .created
+                .iter()
+                .any(|i| i.kind == "agent" && i.id == "api-reviewer")
+        );
+        assert!(
+            report
+                .created
+                .iter()
+                .any(|i| i.kind == "skill" && i.id == "delivery-skill")
+        );
+        assert!(
+            report
+                .created
+                .iter()
+                .any(|i| i.kind == "rule" && i.id == "sql-safety")
+        );
+        assert!(
+            out_dir
+                .path()
+                .join("skills/delivery-skill/scripts/check.sh")
+                .is_file()
+        );
+        assert!(!out_dir.path().join("agents/base-owned.md").exists());
+        assert!(!out_dir.path().join("rules/claude-md.md").exists());
+        assert!(!out_dir.path().join("rules/base.md").exists());
+        assert_eq!(report.deduplicated.len(), 1);
+        assert_eq!(report.security_suggestions.deny_read_paths, vec![".env*"]);
+        assert_eq!(
+            report.security_suggestions.protected_paths,
+            vec!["infra/prod/**"]
+        );
+        assert_eq!(
+            report.security_suggestions.deny_commands,
+            vec![vec!["terraform".to_owned(), "apply".to_owned()]]
+        );
+        assert_eq!(
+            report.security_suggestions.unmapped_rules,
+            vec!["WebFetch(https://example.com)"]
+        );
+        // Validate serialized canon directly
+        crate::canon::Canon::load_pack_dir(out_dir.path(), "migration-test").unwrap();
+    }
+
+    #[test]
+    fn fleet_diff_detects_regressions_improvements_and_coverage_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo_a = dir.path().join("alpha");
+        let repo_b = dir.path().join("beta");
+        write(&repo_a.join(".claude/agents/one.md"), "# Agent\n\nBody.\n");
+        write(&repo_b.join(".claude/agents/two.md"), "# Agent\n\nBody.\n");
+        let base_fleet = ingest_fleet(dir.path()).unwrap();
+
+        let snap_path = dir.path().join("baseline.json");
+        fs::write(&snap_path, serde_json::to_vec_pretty(&base_fleet).unwrap()).unwrap();
+        let loaded = load_fleet_baseline(&snap_path).unwrap();
+
+        // Simulate improvement in alpha and regression (sprawl bloat) in beta + repo_c added
+        let mut cur_fleet = loaded.clone();
+        cur_fleet.average_overall = loaded.average_overall.saturating_sub(2);
+        cur_fleet.repos[0].scorecard.overall = 90;
+        cur_fleet.repos[0].scorecard.grade = "A".to_owned();
+        cur_fleet.repos[0].base_managed = true;
+        cur_fleet.repos[1].scorecard.overall = 40;
+        cur_fleet.repos[1].scorecard.grade = "F".to_owned();
+        cur_fleet.repos.push(FleetRepoSummary {
+            name: "gamma".to_owned(),
+            relative_path: "gamma".to_owned(),
+            source_kind: SourceKind::LooseClaude,
+            harnesses: vec!["claude".to_owned()],
+            base_managed: false,
+            summary: Summary::default(),
+            scorecard: Scorecard::default(),
+            cluster_count: 0,
+            top_finding: None,
+        });
+
+        let diff = diff_fleet(&loaded, &cur_fleet, "baseline.json");
+        assert!(diff.has_regression);
+        assert_eq!(diff.improved.len(), 1);
+        assert_eq!(diff.regressed.len(), 1);
+        assert_eq!(diff.regressed[0].relative_path, "beta");
+        assert_eq!(diff.added, vec!["gamma"]);
+        assert!(diff.removed.is_empty());
+
+        // Repo present in baseline that fails to scan is reported in scan_errors, not removed
+        let mut errored_fleet = loaded.clone();
+        errored_fleet.repos.retain(|r| r.relative_path != "beta");
+        errored_fleet.errors.push(FleetRepoError {
+            relative_path: "beta".to_owned(),
+            error: "permission denied".to_owned(),
+        });
+        let err_diff = diff_fleet(&loaded, &errored_fleet, "baseline.json");
+        assert!(err_diff.removed.is_empty());
+        assert_eq!(err_diff.scan_errors, vec!["beta"]);
+
+        // Security rule suggestions handle quotes, wildcards, and non-main default branches cleanly
+        let cfg_sum = ConfigSummary {
+            deny_rules: vec![
+                r#"Bash("git" reset --hard)"#.to_owned(),
+                r#"Bash(python -c "import os")"#.to_owned(),
+                "Bash(rm -rf*)".to_owned(),
+                "Bash(git push origin main)".to_owned(),
+                "Bash(git push origin main-release)".to_owned(),
+            ],
+            ..ConfigSummary::default()
+        };
+        let sug_main = parse_security_suggestions(&cfg_sum, "main");
+        assert!(sug_main.deny_commands.contains(&vec![
+            "git".to_owned(),
+            "reset".to_owned(),
+            "--hard".to_owned()
+        ]));
+        assert!(sug_main.deny_commands.contains(&vec![
+            "git".to_owned(),
+            "push".to_owned(),
+            "origin".to_owned(),
+            "main-release".to_owned()
+        ]));
+        assert!(
+            !sug_main
+                .deny_commands
+                .iter()
+                .any(|c| c == &["git", "push", "origin", "main"])
+        );
+        assert_eq!(
+            sug_main.unmapped_rules,
+            vec![
+                r#"Bash(python -c "import os")"#.to_owned(),
+                "Bash(rm -rf*)".to_owned()
+            ]
+        );
+
+        let sug_trunk = parse_security_suggestions(&cfg_sum, "trunk");
+        assert!(sug_trunk.deny_commands.contains(&vec![
+            "git".to_owned(),
+            "push".to_owned(),
+            "origin".to_owned(),
+            "main".to_owned()
+        ]));
     }
 }
