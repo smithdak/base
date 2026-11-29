@@ -4,7 +4,7 @@
 policies, verifiers, knowledge, and state—and compile it to Claude Code, Codex, GitHub Copilot,
 Cursor, Gemini CLI, and Antigravity without making Base an agent orchestrator.
 
-Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.6
+Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v0.7
 contract.
 
 ## 1. Principles
@@ -136,29 +136,30 @@ completion terminate descendants while pipe handling stays deadline-bounded.
 
 ## 7. The CLI
 
-Rust, single binary, thirteen verbs. Every verb supports `--json`; mutations touch Base-owned files,
+Rust, single binary, fourteen verbs. Every verb supports `--json`; mutations touch Base-owned files,
 managed pack bytes, or manifest-listed generated output.
 
 | Verb | Job |
 |---|---|
 | `base init [--global] [--project] [--packs-only] [--force]` | scaffold the global library/project, or refresh only bundled packs |
-| `base start [--pack] [--no-pack] [--migrate-native] [--force]` | onboard a repository: scaffold the library and project, adopt a pack, validate, and sync |
+| `base start [--pack] [--no-pack] [--migrate-native] [--migrate] [--force]` | onboard a repository: scaffold the library and project, adopt a pack, optionally migrate definitions, validate, and sync |
 | `base canon <new\|list>` | scaffold a canon definition with valid frontmatter, or list composed definitions by source tier |
 | `base sync [--check] [--force]` | compile canon to active targets; stamp or verify generated hashes |
 | `base check [--simulate] [--expect]` | validate composition, report gate/security fidelity, or dry-run simulate a pre-tool call |
 | `base adopt <pack> [--upgrade] [--from] [--ref]` | vendor or safely upgrade an immutable versioned pack from the global library, a local path, or a Git repository |
-| `base ingest <path> [--run] [--report] [--min-score] [--fleet]` | inverse-read one repository or a multi-repo fleet into a portable inventory, governance scorecard, and report |
+| `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet]` | inverse-read one repository or a multi-repo fleet into portable inventory, scaffolded canon, governance scorecards, and baseline regression diffs |
 | `base pack <new\|check>` | scaffold a library pack skeleton or validate a drafted pack before adoption |
 | `base work <list\|new\|show\|move\|board>` | manage folder-backed work items and the kanban board |
 | `base log [<slug>] [--export]` | inspect run history, one run folder, or export a tamper-evident compliance audit packet |
 | `base approve [--deny] [--by] [--note]` | write a create-new operator stage-gate verdict |
 | `base verify <suite> [--run]` | execute typed verifier checks and optionally retain evidence |
 | `base state <show\|set\|clear\|context>` | manage current work and emit portable session context |
+| `base doctor [--fix]` | diagnose Base installation, project health, sync drift, and hook readiness |
 
 `tests/spec.rs` tethers the visible verb set, documented flags, nested verb alternations, global
 `--json` promise, and prose count to the clap definition.
 
-## 8. v0.6 definition of done
+## 8. v0.7 definition of done
 
 1. Versioned packs (local, global library, and pinned remote Git repos via `base adopt --from --ref`)
    compose with deterministic precedence, SHA-256 verification, and safe upgrades.
@@ -168,13 +169,17 @@ managed pack bytes, or manifest-listed generated output.
 3. Declarative `[security]` policies (`protected-paths`, `deny-read-paths`, `deny-commands`, and
    `security.mcp.<server>`) enforce fail-closed pre-tool guardrails across harness hooks with
    defense-in-depth rules and verifiable `base check --simulate [--expect]` dry-run simulation.
-4. Current work, folder-backed verdicts, immutable approval artifacts, retained verifier evidence, and
-   `base log --export` compliance audit packets provide verifiable cross-session delivery proof.
+4. `base ingest --scaffold` and `base start --migrate` lift portable custom agents, skills, rules, and
+   `permissions.deny` rules cleanly into `.base/canon/` and `.base/base.toml` while archiving originals
+   into `.base/native/migrated/`.
 5. `base ingest` audits single repositories and multi-repo `--fleet` trees zero-setup into HTML,
-   Markdown, and JSON scorecards, enforceable in CI via `--min-score` and `action.yml`.
-6. Generated UTF-8 drift is invariant to Git CRLF checkout conversion; non-UTF-8 resources remain
+   Markdown, and JSON scorecards, supports `--baseline` / `--fail-on-regression` diffing in CI and
+   `action.yml`, and `base doctor [--fix]` verifies installation and repository health cleanly.
+6. Current work, folder-backed verdicts, immutable approval artifacts, retained verifier evidence, and
+   `base log --export` compliance audit packets provide verifiable cross-session delivery proof.
+7. Generated UTF-8 drift is invariant to Git CRLF checkout conversion; non-UTF-8 resources remain
    byte-exact.
-7. Format, clippy, cross-platform tests (Linux, macOS, Windows), generated drift checks, and the
+8. Format, clippy, cross-platform tests (Linux, macOS, Windows), generated drift checks, and the
    spec tether pass in Base CI.
 
 ## 9. Non-goals

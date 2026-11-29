@@ -2,6 +2,7 @@ mod adopt;
 mod approve;
 mod canon;
 mod check;
+mod doctor;
 mod hook;
 mod ingest;
 mod init;
@@ -61,10 +62,46 @@ pub fn run(cli: Cli) -> Result<()> {
             if cli.directory.is_some() && args.path.is_relative() {
                 args.path = start.join(&args.path);
             }
+            if cli.directory.is_some()
+                && let Some(baseline) = &args.baseline
+                && baseline.is_relative()
+            {
+                args.baseline = Some(start.join(baseline));
+            }
+            if cli.directory.is_some()
+                && let Some(scaffold) = &args.scaffold
+                && scaffold.is_relative()
+            {
+                args.scaffold = Some(start.join(scaffold));
+            }
+            if cli.directory.is_some()
+                && let Some(report) = &args.report
+                && report.is_relative()
+            {
+                args.report = Some(start.join(report));
+            }
             if args.run.is_some() {
                 let root = find_project_root(&start)?;
                 let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
                 ingest::run(Some(&root), args, cli.json)
+            } else if let Some(scaffold_dir) = &args.scaffold {
+                let project_root = find_project_root(&start)
+                    .ok()
+                    .filter(|r| std::fs::symlink_metadata(r.join(".base/base.toml")).is_ok());
+                let _lock = if let Some(root) = &project_root {
+                    let writes_base = scaffold_writes_base_dir(scaffold_dir, root, &start);
+                    Some(RepositoryLock::project(
+                        root,
+                        if writes_base {
+                            LockMode::Exclusive
+                        } else {
+                            LockMode::Shared
+                        },
+                    )?)
+                } else {
+                    None
+                };
+                ingest::run(project_root.as_deref(), args, cli.json)
             } else {
                 ingest::run(None, args, cli.json)
             }
@@ -124,6 +161,18 @@ pub fn run(cli: Cli) -> Result<()> {
             let _lock = RepositoryLock::project(&root, mode)?;
             state::run(&root, args, cli.json)
         }
+        Command::Doctor(args) => match find_project_root(&start) {
+            Ok(root) if std::fs::symlink_metadata(root.join(".base/base.toml")).is_ok() => {
+                let mode = if args.fix {
+                    LockMode::Exclusive
+                } else {
+                    LockMode::Shared
+                };
+                let _lock = RepositoryLock::project(&root, mode)?;
+                doctor::run(Some(&root), args, cli.json)
+            }
+            _ => doctor::run(None, args, cli.json),
+        },
         Command::Hook(_) => unreachable!("hook handled before project discovery"),
     }
 }
@@ -211,6 +260,15 @@ fn validate_run_slug(slug: &str) -> Result<()> {
     Ok(())
 }
 
+fn scaffold_writes_base_dir(scaffold_dir: &Path, project_root: &Path, cwd: &Path) -> bool {
+    crate::integrity::normalize_repo_path_from_cwd(
+        &scaffold_dir.to_string_lossy(),
+        Some(project_root),
+        Some(cwd),
+    )
+    .is_some_and(|rel| rel == ".base" || rel.starts_with(".base/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +289,36 @@ mod tests {
         ] {
             assert!(validate_run_slug(invalid).is_err(), "{invalid:?}");
         }
+    }
+
+    #[test]
+    fn scaffold_lock_mode_detects_relative_and_canonical_base_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let canon_root = dir.path().canonicalize().unwrap();
+        assert!(scaffold_writes_base_dir(
+            Path::new(".base/canon"),
+            &canon_root,
+            dir.path()
+        ));
+        assert!(scaffold_writes_base_dir(
+            Path::new(".base"),
+            &canon_root,
+            dir.path()
+        ));
+        assert!(scaffold_writes_base_dir(
+            &dir.path().join(".base/canon"),
+            &canon_root,
+            dir.path()
+        ));
+        assert!(!scaffold_writes_base_dir(
+            Path::new("staging-canon"),
+            &canon_root,
+            dir.path()
+        ));
+        assert!(!scaffold_writes_base_dir(
+            Path::new("../outside/.base/canon"),
+            &canon_root,
+            dir.path()
+        ));
     }
 }

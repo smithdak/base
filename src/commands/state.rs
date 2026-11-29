@@ -44,6 +44,10 @@ pub fn run(project_root: &Path, args: StateArgs, json: bool) -> Result<()> {
     }
 }
 
+pub(super) fn validate(project_root: &Path) -> Result<()> {
+    load(project_root).map(|_| ())
+}
+
 fn show(project_root: &Path, json: bool, context: bool) -> Result<()> {
     let report = load(project_root)?;
     if json {
