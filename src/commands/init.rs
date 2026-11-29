@@ -47,7 +47,7 @@ pub(super) fn scaffold(
         let existing =
             fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
         let preserve_state = scope == "project" && relative == ".base/history.jsonl";
-        let preserve_config = scope == "project" && relative == ".base/base.toml" && !force;
+        let preserve_config = scope == "project" && relative == ".base/base.toml";
         if preserve_config {
             let config: crate::config::Config = toml::from_str(&existing)
                 .with_context(|| format!("invalid TOML in {}", path.display()))?;
@@ -71,7 +71,7 @@ pub(super) fn scaffold(
             let existing = fs::read_to_string(&path)
                 .with_context(|| format!("cannot read {}", path.display()))?;
             let preserve_state = scope == "project" && relative == ".base/history.jsonl";
-            let preserve_config = scope == "project" && relative == ".base/base.toml" && !force;
+            let preserve_config = scope == "project" && relative == ".base/base.toml";
             if existing == content || preserve_state || preserve_config {
                 report.unchanged.push(relative);
                 continue;
@@ -111,6 +111,19 @@ pub fn run(start: &Path, args: InitArgs, json: bool) -> Result<()> {
         RepositoryLock::global(&root, LockMode::Exclusive)?
     };
     let scaffolded = scaffold(&root, scope, files, args.force)?;
+    if scope == "project"
+        && scaffolded
+            .created
+            .iter()
+            .any(|path| path == ".base/base.toml")
+        && let Some(detected_branch) = super::start::detect_default_branch(&root)
+    {
+        let mut config = crate::config::Config::load(&root)?;
+        if config.default_branch != detected_branch {
+            config.default_branch = detected_branch;
+            config.save(&root)?;
+        }
+    }
     let report = InitReport {
         scope,
         root: root.display().to_string(),

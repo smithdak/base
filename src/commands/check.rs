@@ -140,7 +140,9 @@ pub fn run(project_root: &Path, args: CheckArgs, json: bool) -> Result<()> {
     for gate in &config.gates {
         for target in &config.targets {
             let mut fidelity = enforcement(gate, *target);
-            if matches!(fidelity, "native-hook" | "hybrid-hook") && !hook_runtime.ready {
+            if matches!(fidelity, "native-hook" | "hybrid-hook" | "partial-hook")
+                && !hook_runtime.ready
+            {
                 fidelity = "assisted";
                 warnings.push(format!(
                     "Base hook runtime is unavailable on PATH ({}), so the {} lifecycle hook for `{}` cannot run; install a compatible Base in the agent environment to restore native-hook fidelity.",

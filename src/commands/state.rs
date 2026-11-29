@@ -92,6 +92,22 @@ fn set(project_root: &Path, id: &str, json: bool) -> Result<()> {
     super::work::validate_work_id(id)?;
     let item = find_item(project_root, id)?;
     validate_handoff_for(project_root, Some(id))?;
+    match crate::integrity::probe_relative_path(project_root, ".base/state")? {
+        crate::integrity::RelativePathState::RegularDir
+        | crate::integrity::RelativePathState::Missing => {}
+        crate::integrity::RelativePathState::LinkOrReparse(at) => {
+            bail!("refusing to write state under symlink/reparse point `{at}`");
+        }
+        crate::integrity::RelativePathState::RegularFile
+        | crate::integrity::RelativePathState::Other => {
+            bail!(".base/state exists and is not a directory");
+        }
+    }
+    if let crate::integrity::RelativePathState::LinkOrReparse(at) =
+        crate::integrity::probe_relative_path(project_root, ".base/state/current-work")?
+    {
+        bail!("refusing to overwrite symlink/reparse point `{at}`");
+    }
     let state = project_root.join(".base/state");
     fs::create_dir_all(&state).with_context(|| format!("cannot create {}", state.display()))?;
     fs::write(state.join("current-work"), format!("{id}\n"))
@@ -131,12 +147,20 @@ fn clear(project_root: &Path, json: bool) -> Result<()> {
 }
 
 fn load(project_root: &Path) -> Result<StateReport> {
-    let pointer = project_root.join(".base/state/current-work");
-    let current_work = if pointer.exists() {
-        let value = fs::read_to_string(&pointer)
-            .with_context(|| format!("cannot read {}", pointer.display()))?;
-        let id = value.trim();
-        super::work::validate_work_id(id)?;
+    let pointer_rel = ".base/state/current-work";
+    if let crate::integrity::RelativePathState::LinkOrReparse(at) =
+        crate::integrity::probe_relative_path(project_root, pointer_rel)?
+    {
+        bail!("{pointer_rel} traverses a symlink or reparse point (`{at}`)");
+    }
+    let current_work = if let Some(bytes) =
+        crate::integrity::read_safe_relative_file(project_root, pointer_rel)?
+    {
+        let raw = String::from_utf8(bytes)
+            .with_context(|| format!("{pointer_rel} must be valid UTF-8"))?;
+        let id = raw.trim();
+        super::work::validate_work_id(id)
+            .map_err(|_| anyhow::anyhow!("{pointer_rel} must contain a valid W-NNNN work id"))?;
         Some(id.to_owned())
     } else {
         None
@@ -165,14 +189,18 @@ fn validate_handoff_for(
     project_root: &Path,
     current_work: Option<&str>,
 ) -> Result<Option<ValidatedHandoff>> {
-    let path = project_root.join(".base/state/handoff.md");
-    if !path.exists() {
-        return Ok(None);
+    let handoff_rel = ".base/state/handoff.md";
+    if let crate::integrity::RelativePathState::LinkOrReparse(at) =
+        crate::integrity::probe_relative_path(project_root, handoff_rel)?
+    {
+        bail!("{handoff_rel} traverses a symlink or reparse point (`{at}`)");
     }
+    let Some(bytes) = crate::integrity::read_safe_relative_file(project_root, handoff_rel)? else {
+        return Ok(None);
+    };
     let current_work = current_work.context(
         ".base/state/handoff.md exists without current work; set its work item or run `base state clear`",
     )?;
-    let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
     if bytes.len() > MAX_HANDOFF_BYTES {
         bail!(
             ".base/state/handoff.md is {} bytes; keep the session handoff at or below {} bytes",
@@ -194,12 +222,20 @@ fn validate_handoff_for(
         );
     }
     super::validate_run_slug(&meta.run)?;
-    let run = project_root.join(".base/runs").join(&meta.run);
-    if !run.is_dir() {
-        bail!(
-            ".base/state/handoff.md references missing run folder .base/runs/{}",
-            meta.run
-        );
+    let run_rel = format!(".base/runs/{}", meta.run);
+    match crate::integrity::probe_relative_path(project_root, &run_rel)? {
+        crate::integrity::RelativePathState::RegularDir => {}
+        crate::integrity::RelativePathState::LinkOrReparse(at) => {
+            bail!(".base/state/handoff.md references symlinked run `{at}`");
+        }
+        crate::integrity::RelativePathState::Missing
+        | crate::integrity::RelativePathState::RegularFile
+        | crate::integrity::RelativePathState::Other => {
+            bail!(
+                ".base/state/handoff.md references missing run folder .base/runs/{}",
+                meta.run
+            );
+        }
     }
     let lines: Vec<&str> = body.lines().collect();
     let has_handoff = lines.iter().any(|line| line.trim() == "# Handoff");
@@ -225,26 +261,53 @@ fn validate_handoff_for(
 }
 
 fn find_item(project_root: &Path, id: &str) -> Result<PathBuf> {
+    if let crate::integrity::RelativePathState::LinkOrReparse(at) =
+        crate::integrity::probe_relative_path(project_root, ".base/work")?
+    {
+        bail!(".base/work traverses a symlink or reparse point (`{at}`)");
+    }
     let work = project_root.join(".base/work");
-    let mut matches = fs::read_dir(&work)
-        .with_context(|| format!("cannot read {}", work.display()))?
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_dir()
-                && path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name == id || name.starts_with(&format!("{id}-")))
-                && path.join("item.md").is_file()
-        });
+    let mut matching_dirs = Vec::new();
+    for entry in fs::read_dir(&work).with_context(|| format!("cannot read {}", work.display()))? {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !(name == id || name.starts_with(&format!("{id}-"))) {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if crate::integrity::is_link_or_reparse_point(&meta) {
+            bail!("work item `{name}` traverses a symlink or reparse point");
+        }
+        if !meta.is_dir() {
+            continue;
+        }
+        let item_path = path.join("item.md");
+        let Ok(item_meta) = fs::symlink_metadata(&item_path) else {
+            continue;
+        };
+        if crate::integrity::is_link_or_reparse_point(&item_meta) {
+            bail!("work item `{name}/item.md` traverses a symlink or reparse point");
+        }
+        if item_meta.is_file() {
+            matching_dirs.push(item_path);
+        }
+    }
+    let mut matches = matching_dirs.into_iter();
     let item = matches
         .next()
         .with_context(|| format!("work item `{id}` not found under .base/work"))?;
     if matches.next().is_some() {
         bail!("work item id `{id}` is ambiguous under .base/work");
     }
-    Ok(item.join("item.md"))
+    Ok(item)
 }
 
 fn relative(project_root: &Path, path: &Path) -> String {

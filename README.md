@@ -41,7 +41,7 @@ brew install smithdak/tap/base
 curl -fsSL https://raw.githubusercontent.com/smithdak/base/main/scripts/install.sh | sh
 
 # Option C: Prebuilt binary via cargo-binstall (no Rust compilation required)
-cargo binstall base-cli
+cargo binstall --git https://github.com/smithdak/base base-cli
 
 # Option D: Build from source (requires Rust 1.93, pinned in rust-toolchain.toml)
 cargo install --path .
@@ -56,7 +56,7 @@ scoop install smithdak/base
 irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex
 ```
 
-See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v1.0.0`)](https://github.com/smithdak/base/releases/tag/v1.0.0). Generate shell completions anytime with `base completions <bash|zsh|fish|powershell|elvish>`.
+See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v1.0.1`)](https://github.com/smithdak/base/releases/tag/v1.0.1). Generate shell completions anytime with `base completions <bash|zsh|fish|powershell|elvish>`.
 
 Then initialize any repository in one command:
 
@@ -211,9 +211,9 @@ Fifteen verbs, one binary. Every command accepts `--json`.
 | `base adopt [<pack>] [--upgrade] [--from <source>] [--ref <ref>] [--check-updates]` | vendor, check upstream updates, or upgrade a versioned pack |
 | `base ingest <path> [--run] [--report <path>] [--scaffold <dir>] [--baseline <file>] [--fail-on-regression] [--min-score <n>] [--fleet]` | audit a repo or org fleet, lift canon definitions, or diff fleet regressions |
 | `base pack <new\|check>` | scaffold or validate a library pack |
-| `base work <list\|new\|show\|move\|board>` | manage work items (`--run`, `--require-verifier` on `move`) and the kanban board |
+| `base work <list\|new\|show\|move\|board>` | manage work items (`--run`, `--require-verifier`, `--key-file` on `move`) and the kanban board |
 | `base state <show\|set\|clear\|context>` | manage current work and session context |
-| `base verify <suite> [--run]` | run verifier checks and retain evidence |
+| `base verify <suite> [--run] [--sign] [--key-file]` | run verifier checks, retain evidence, and optionally sign receipts |
 | `base approve <run> <gate> [--deny] [--by] [--note] [--require-verifier] [--sign] [--key-file]` | record an evidence-bound, optionally signed operator gate verdict |
 | `base log [<slug>] [--export <path>] [--verify] [--key-file <path>] [--require-signed]` | inspect run history, export an audit packet, or verify digests & HMAC signatures |
 | `base doctor [--fix]` | diagnose installation and project health, optionally repairing global home or sync drift |

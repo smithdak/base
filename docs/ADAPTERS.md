@@ -71,8 +71,9 @@ These are adapter-fidelity terms, not security certifications.
   `beforeShellExecution`, `post-tool-use` to `afterShellExecution`, and `session-end` to
   `sessionEnd`, with `failClosed: true` emitted for standing/fail-closed guards. Because
   `beforeShellExecution` and `afterShellExecution` intercept shell execution rather than arbitrary
-  file/MCP tools, `match-tools` policies are `native-hook` only when limited to `Bash`; empty or
-  non-shell matchers are reported as `partial-hook` and retain their prose fallback.
+  file/MCP tools, `match-tools` policies (and `stage-approval` gates) are reported as
+  `partial-hook` unless limited solely to `Bash`, retaining their prose fallback in
+  `.cursor/rules/base.mdc`.
 - **Gemini CLI:** shared `AGENTS.md` (loaded via `context.fileName: ["AGENTS.md", "GEMINI.md"]` in
   `.gemini/settings.json`), `.gemini/agents/<id>.md` subagents (YAML `tools` translated to Gemini tool
   names: `run_shell_command`, `read_file`, `write_file`, `replace`, `grep_search`, `glob`,
@@ -103,8 +104,6 @@ canonical `mcp__<server>__<tool>` globs to single-underscore `mcp_<server>_<tool
 Antigravity adds `call_mcp_tool` alongside `mcp_<server>_<tool>` so wrapped MCP calls are
 inspected at runtime. Copilot MCP server names are not a portable mechanical transform; only the
 current built-in GitHub mapping is first-class.
-
-It is never reported as equivalent to `native-hook`.
 
 Generated Copilot and Codex wrappers probe Base hook protocol 1. Built-in guards and canonical
 `fail-closed: true` guards emit a target-native deny when Base is missing or incompatible;

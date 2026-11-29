@@ -171,6 +171,11 @@ pub fn verify_installed(project_root: &Path, record: &PackRecord) -> Result<()> 
 
 fn validate_pack_path(relative: &str) -> Result<()> {
     crate::integrity::validate_relative_path(relative, "pack file path")?;
+    if relative.split('/').any(|component| {
+        component.eq_ignore_ascii_case(".git") || component.eq_ignore_ascii_case("git~1")
+    }) {
+        bail!("pack file path `{relative}` cannot contain reserved `.git` metadata directories");
+    }
     if relative == "pack.md" {
         return Ok(());
     }

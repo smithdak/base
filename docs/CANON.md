@@ -191,10 +191,12 @@ and atomic config replacement. A multi-file pack upgrade is not a database trans
 or machine crash between pack replacement and config replacement is detected as drift on the next
 load and may require manual recovery from the backup.
 
-The rest of `.base/base.toml` declares active `targets`, `default_branch`, `[[gates]]` (including optional `require-verifier = "<suite>"` on stage-approval gates), and an
+The rest of `.base/base.toml` declares active `targets`, `default_branch`, `[[gates]]` (including optional `require-verifier = "<suite>"` on stage-approval gates, which require an HMAC-signed passing receipt from `base verify --sign` under `--require-signed`), and an
 optional `[security]` section (`protected-paths`, `deny-read-paths`, `deny-commands`, and
 `[security.mcp.<server>]` access modes/globs enforced by `base __hook pre-tool` and testable via
-`base check --simulate`). The `[generated]` table is owned by `base sync` and maps every generated
+`base check --simulate`). Under `mode = "read-only"`, Base rejects common write/destructive MCP verb
+word segments (including camelCase) in addition to non-read prefixes; for untrusted MCP servers,
+prefer `mode = "allowlist"` with an explicit `allow` list. The `[generated]` table is owned by `base sync` and maps every generated
 project-relative path to its canonical SHA-256 hash. UTF-8 generated content is hashed after
 CRLF-to-LF normalization; this makes Windows and Unix Git checkout conversion equivalent without
 taking ownership of a repository's root `.gitattributes`. Non-UTF-8 skill resources remain

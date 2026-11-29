@@ -491,12 +491,18 @@ pub fn split_frontmatter(source: &str) -> Result<(&str, &str)> {
     } else {
         bail!("document must start with `---` on its own line");
     };
-    let end = rest
-        .find(delimiter)
-        .context("frontmatter is missing its closing `---`")?;
-    let frontmatter = &rest[..end];
-    let body = rest[end + delimiter.len()..].trim();
-    Ok((frontmatter, body))
+    if let Some(end) = rest.find(delimiter) {
+        let frontmatter = &rest[..end];
+        let body = rest[end + delimiter.len()..].trim();
+        return Ok((frontmatter, body));
+    }
+    if let Some(frontmatter) = rest
+        .strip_suffix("\r\n---")
+        .or_else(|| rest.strip_suffix("\n---"))
+    {
+        return Ok((frontmatter, ""));
+    }
+    bail!("frontmatter is missing its closing `---`")
 }
 
 trait Identified {

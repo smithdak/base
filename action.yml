@@ -145,11 +145,13 @@ runs:
 
         TAG="$INPUT_VERSION"
         if [ "$TAG" = "latest" ]; then
+          RELEASES_URL="https://api.github.com/repos/smithdak/base/releases?per_page=30"
           if [ -n "$GH_TOKEN" ]; then
-            TAG="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/smithdak/base/releases/latest" | jq -r '.tag_name // empty' | tr -d '\r')"
+            RELEASES_JSON="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$RELEASES_URL")"
           else
-            TAG="$(curl -fsSL -H "Accept: application/vnd.github+json" "https://api.github.com/repos/smithdak/base/releases/latest" | jq -r '.tag_name // empty' | tr -d '\r')"
+            RELEASES_JSON="$(curl -fsSL -H "Accept: application/vnd.github+json" "$RELEASES_URL")"
           fi
+          TAG="$(printf '%s' "$RELEASES_JSON" | jq -r '[.[] | select((.draft | not) and (.prerelease | not) and (.tag_name | test("^v1\\.")))] | .[0].tag_name // empty' | tr -d '\r')"
         fi
         if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
           echo "::error::Could not resolve Base release tag from GitHub Releases API" >&2
@@ -269,7 +271,7 @@ runs:
 
     - name: Verify audit log and export compliance packet
       id: audit
-      if: ${{ inputs.verify-log == 'true' || inputs.audit-packet-path != '' }}
+      if: ${{ inputs.verify-log == 'true' || inputs.require-signed == 'true' || inputs.audit-packet-path != '' }}
       shell: bash
       env:
         BASE_BIN: ${{ steps.resolve.outputs.base_bin }}
@@ -291,7 +293,7 @@ runs:
         ERR_LOG="${WORK_DIR}/audit.err"
 
         ARGS=(--directory "$TARGET_PATH" --json log)
-        if [ "$INPUT_VERIFY_LOG" = "true" ]; then
+        if [ "$INPUT_VERIFY_LOG" = "true" ] || [ "$INPUT_REQUIRE_SIGNED" = "true" ]; then
           ARGS+=(--verify)
         fi
         if [ "$INPUT_REQUIRE_SIGNED" = "true" ]; then
@@ -501,7 +503,7 @@ runs:
                 awk '{ if (len + length($0) + 1 > 64000) { print ""; print "_(Truncated to fit GitHub comment size limit)_"; exit } print; len += length($0) + 1 }' "$SUMMARY_MD" > "${SUMMARY_MD}.trunc"
                 mv "${SUMMARY_MD}.trunc" "$SUMMARY_MD"
               fi
-              EXISTING_ID="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments" --jq '.[] | select((.body // "") | contains("<!-- base-governance-scorecard -->")) | .id' | tr -d '\r' | head -n 1 || true)"
+              EXISTING_ID="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments" --jq '.[] | select((.user.type // "") == "Bot" and ((.body // "") | contains("<!-- base-governance-scorecard -->"))) | .id' | tr -d '\r' | head -n 1 || true)"
               if [ -n "$EXISTING_ID" ]; then
                 gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" --method PATCH -F body=@"$SUMMARY_MD" >/dev/null || echo "::warning::Failed to update PR scorecard comment" >&2
               else

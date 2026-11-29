@@ -95,7 +95,13 @@ pub fn run(project_root: &Path, args: AdoptArgs, json: bool) -> Result<()> {
         bail!("--ref requires `--from <SOURCE>` or an adopted pack with a recorded `source`");
     }
     let effective_ref: Option<String> = if effective_source.is_some() {
-        args.git_ref.clone()
+        args.git_ref.clone().or_else(|| {
+            if args.upgrade {
+                installed_index.and_then(|idx| config.packs[idx].git_ref.clone())
+            } else {
+                None
+            }
+        })
     } else {
         None
     };
@@ -277,7 +283,7 @@ fn check_updates(project_root: &Path, config: &Config, args: &AdoptArgs, json: b
             .as_deref()
             .or(installed.source.as_deref());
         let check_ref = if source_override.is_some() {
-            args.git_ref.as_deref()
+            args.git_ref.as_deref().or(installed.git_ref.as_deref())
         } else {
             None
         };
@@ -476,12 +482,29 @@ fn install_new(
     record: &PackRecord,
     files: &BTreeMap<String, Vec<u8>>,
 ) -> Result<()> {
+    if let crate::integrity::RelativePathState::LinkOrReparse(at) =
+        crate::integrity::probe_relative_path(project_root, ".base/packs")?
+    {
+        bail!("refusing to adopt pack into symlink/reparse point `{at}`");
+    }
     let destination = pack::installed_root(project_root, &record.id);
-    if destination.exists() {
-        bail!(
-            "unmanaged pack directory already exists at {}; move it or add a matching config record deliberately",
-            destination.display()
-        );
+    match fs::symlink_metadata(&destination) {
+        Ok(meta) if crate::integrity::is_link_or_reparse_point(&meta) => {
+            bail!(
+                "refusing to adopt pack over symlink/reparse point at {}",
+                destination.display()
+            );
+        }
+        Ok(_) => {
+            bail!(
+                "unmanaged pack directory already exists at {}; move it or add a matching config record deliberately",
+                destination.display()
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot inspect {}", destination.display()));
+        }
     }
     let staged = stage(project_root, &record.id, files)?;
     fs::rename(&staged, &destination).with_context(|| {
@@ -508,6 +531,11 @@ fn replace(
     record: &PackRecord,
     files: &BTreeMap<String, Vec<u8>>,
 ) -> Result<()> {
+    if let crate::integrity::RelativePathState::LinkOrReparse(at) =
+        crate::integrity::probe_relative_path(project_root, ".base/packs")?
+    {
+        bail!("refusing to upgrade pack inside symlink/reparse point `{at}`");
+    }
     let destination = pack::installed_root(project_root, &record.id);
     let staged = stage(project_root, &record.id, files)?;
     let backup = temporary_path(project_root, &format!("backup-{}", record.id));
@@ -697,8 +725,24 @@ fn find_pack_in_dir(root: &Path, pack_id: &str) -> Option<PathBuf> {
         .find(|dir| dir.join("pack.md").is_file())
 }
 
+fn validate_git_transport_source(source: &str) -> Result<()> {
+    let trimmed = source.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("ext::") {
+        bail!("pack source `{source}` uses disallowed git ext:: transport");
+    }
+    if let Some(idx) = lower.find("://") {
+        let scheme = &lower[..idx];
+        if !matches!(scheme, "https" | "http" | "ssh" | "file" | "git") {
+            bail!("pack source `{source}` uses unsupported git protocol `{scheme}://`");
+        }
+    }
+    Ok(())
+}
+
 fn fetch_git_repo(source: &str, git_ref: Option<&str>, dest: &Path) -> Result<()> {
     validate_pack_provenance(source, "pack source")?;
+    validate_git_transport_source(source)?;
     if let Some(reference) = git_ref {
         validate_pack_provenance(reference, "pack ref")?;
         run_git(&["init", "-q", dest.to_str().context("non-UTF8 temp path")?])?;
@@ -745,9 +789,26 @@ fn fetch_git_repo(source: &str, git_ref: Option<&str>, dest: &Path) -> Result<()
 }
 
 fn run_git(args: &[&str]) -> Result<()> {
-    let output = Command::new("git")
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
+    let mut cmd = Command::new("git");
+    cmd.args([
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "protocol.https.allow=always",
+        "-c",
+        "protocol.http.allow=user",
+        "-c",
+        "protocol.ssh.allow=always",
+        "-c",
+        "protocol.file.allow=always",
+    ])
+    .args(args)
+    .env_remove("BASE_SIGNING_KEY")
+    .env("GIT_TERMINAL_PROMPT", "0");
+    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
+        cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
+    let output = cmd
         .output()
         .context("failed to run `git`; install Git or pass a local pack path")?;
     if !output.status.success() {

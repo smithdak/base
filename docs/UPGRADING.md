@@ -2,14 +2,14 @@
 
 ## Upgrading from Base v0.x to v1.0
 
-Upgrading an existing repository from `v0.2`–`v0.9` to **`v1.0.0`** keeps schema `version = 2` intact and requires **no directory rewrites**. Because Base's own PreToolUse / Copilot hooks check `requires-base` dynamically at runtime, widen the range before installing `1.0.0` so hooks never reject commands mid-upgrade:
+Upgrading an existing repository from `v0.2`–`v0.9` to **`v1.0.1`** (or `v1.0.x`) keeps schema `version = 2` intact and requires **no directory rewrites**. Because Base's own PreToolUse / Copilot hooks check `requires-base` dynamically at runtime, widen the range before installing `1.0.1` so hooks never reject commands mid-upgrade:
 
 1. **Widen the bridge range while your current `0.x` binary is installed.** Edit `.base/base.toml`:
    ```toml
    requires-base = ">=0.9.0, <2.0.0" # replace 0.9.0 with your current minimum 0.x version
    ```
-   Run `base sync` so hook configs accept both `0.x` and `1.0.0`.
-2. **Install Base `1.0.0`** via Homebrew (`brew upgrade smithdak/tap/base`), Scoop (`scoop update base`), `install.sh` / `install.ps1`, or `cargo-binstall`, and confirm `base --version` prints `base 1.0.0`.
+   Run `base sync` so hook configs accept both `0.x` and `1.0.x`.
+2. **Install Base `1.0.1`** via Homebrew (`brew upgrade smithdak/tap/base`), Scoop (`scoop update base`), `install.sh` / `install.ps1`, or `cargo binstall --git https://github.com/smithdak/base base-cli`, and confirm `base --version` prints `base 1.0.1`.
 3. **Lock to the `1.x` contract.** Update `.base/base.toml` to:
    ```toml
    requires-base = ">=1.0.0, <2.0.0"
