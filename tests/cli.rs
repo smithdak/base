@@ -5583,7 +5583,7 @@ fn assert_hook_denied(output: &Output, target: &str) {
     }
 }
 
-fn setup_git_repo(dir: &Path, branch: &str) {
+fn setup_git_repo_with_message(dir: &Path, branch: &str, message: &str) {
     let run = |args: &[&str]| {
         let out = Command::new("git")
             .current_dir(dir)
@@ -5599,7 +5599,11 @@ fn setup_git_repo(dir: &Path, branch: &str) {
     run(&["init", "-b", branch]);
     run(&["config", "user.name", "Test User"]);
     run(&["config", "user.email", "test@example.com"]);
-    run(&["commit", "--allow-empty", "-m", "initial"]);
+    run(&["commit", "--allow-empty", "-m", message]);
+}
+
+fn setup_git_repo(dir: &Path, branch: &str) {
+    setup_git_repo_with_message(dir, branch, "initial");
 }
 
 #[test]
@@ -6839,7 +6843,7 @@ fn v1_0_1_adversarial_round3_comments_replay_keyfile_and_matchers() {
     // Replay into unrelated repo_b (same relative path, different HEAD commit) must fail both work move & log --verify.
     let repo_b = TempDir::new().unwrap();
     let home_b = TempDir::new().unwrap();
-    setup_git_repo(repo_b.path(), "main");
+    setup_git_repo_with_message(repo_b.path(), "main", "repo-b-distinct");
     success(repo_b.path(), home_b.path(), &["init", "--project"]);
     success(repo_b.path(), home_b.path(), &["sync"]);
     success(
