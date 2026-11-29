@@ -51,6 +51,8 @@ pub enum SourceKind {
     LooseCursor,
     LooseCopilot,
     LooseCodex,
+    LooseGemini,
+    LooseAntigravity,
     MultiHarness,
 }
 
@@ -600,13 +602,18 @@ fn is_fleet_candidate(dir: &Path) -> bool {
         ".cursor",
         ".cursorrules",
         ".codex",
+        ".gemini",
         ".github/agents",
         ".github/prompts",
         ".github/hooks",
         ".github/copilot-instructions.md",
         ".agents/skills",
+        ".agents/hooks.json",
+        ".agents/rules",
+        ".agents/plugins",
         "CLAUDE.md",
         "AGENTS.md",
+        "GEMINI.md",
     ];
     MARKERS
         .iter()
@@ -639,6 +646,7 @@ fn resolve_roots(path: &Path) -> (PathBuf, PathBuf, bool) {
         ".base",
         ".cursor",
         ".codex",
+        ".gemini",
         ".github",
         ".agents",
         "Cargo.toml",
@@ -756,14 +764,30 @@ pub fn ingest(path: &Path) -> Result<Ingestion> {
         if read_cursor_surfaces(&project_root, &mut definitions)? {
             push_unique(&mut harnesses, "cursor".to_owned());
         }
-        if read_codex_surfaces(&project_root, &mut definitions)? {
+        let codex_scan = read_codex_surfaces(&project_root, &mut definitions)?;
+        if codex_scan.codex_dir_found {
             push_unique(&mut harnesses, "codex".to_owned());
         }
         if read_copilot_surfaces(&project_root, &mut definitions)? {
             push_unique(&mut harnesses, "copilot".to_owned());
         }
+        if read_gemini_surfaces(&project_root, &mut definitions)? {
+            push_unique(&mut harnesses, "gemini".to_owned());
+        }
+        if read_antigravity_surfaces(&project_root, &mut definitions)? {
+            push_unique(&mut harnesses, "antigravity".to_owned());
+        }
         if read_shared_agent_skills(&project_root, &mut definitions)?
-            && !harnesses.iter().any(|h| h == "codex" || h == "copilot")
+            && !harnesses
+                .iter()
+                .any(|h| matches!(h.as_str(), "codex" | "copilot" | "gemini" | "antigravity"))
+        {
+            push_unique(&mut harnesses, "codex".to_owned());
+        }
+        if codex_scan.agents_md_found
+            && !harnesses
+                .iter()
+                .any(|h| matches!(h.as_str(), "codex" | "gemini" | "antigravity"))
         {
             push_unique(&mut harnesses, "codex".to_owned());
         }
@@ -787,6 +811,8 @@ pub fn ingest(path: &Path) -> Result<Ingestion> {
             Some("cursor") => SourceKind::LooseCursor,
             Some("copilot") => SourceKind::LooseCopilot,
             Some("codex") => SourceKind::LooseCodex,
+            Some("gemini") => SourceKind::LooseGemini,
+            Some("antigravity") => SourceKind::LooseAntigravity,
             _ => SourceKind::LooseClaude,
         }
     };
@@ -1062,7 +1088,7 @@ fn improvements() -> Vec<String> {
         "runs + append-only history ledger",
         "typed verifiers (pass | fail | inconclusive), never assumed success",
         "durable handoff + pickup for cross-session continuity",
-        "cross-harness output — compile once to Claude Code, Codex, GitHub Copilot, and Cursor",
+        "cross-harness output — compile once to Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity",
     ]
     .iter()
     .map(|item| (*item).to_owned())
@@ -1284,76 +1310,163 @@ fn read_settings(
     Ok(())
 }
 
+const GEMINI_HOOK_EVENTS: &[(&str, &str)] = &[
+    ("SessionStart", "session-start"),
+    ("BeforeTool", "pre-tool-use"),
+    ("AfterTool", "post-tool-use"),
+    ("SessionEnd", "session-end"),
+];
+
 fn parse_hooks(relative: &str, value: &serde_json::Value, out: &mut Vec<Artifact>) {
+    parse_grouped_hooks(relative, value, MAPPABLE_HOOK_EVENTS, &BTreeSet::new(), out);
+}
+
+fn parse_gemini_hooks(relative: &str, value: &serde_json::Value, out: &mut Vec<Artifact>) {
+    if value
+        .pointer("/hooksConfig/enabled")
+        .and_then(|v| v.as_bool())
+        == Some(false)
+        || value.pointer("/hooks/enabled").and_then(|v| v.as_bool()) == Some(false)
+        || value
+            .pointer("/tools/enableHooks")
+            .and_then(|v| v.as_bool())
+            == Some(false)
+    {
+        return;
+    }
+    let disabled: BTreeSet<String> = [
+        value.pointer("/hooksConfig/disabled"),
+        value.pointer("/hooks/disabled"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|v| v.as_array())
+    .flatten()
+    .filter_map(|v| v.as_str().map(str::to_owned))
+    .collect();
+    parse_grouped_hooks(relative, value, GEMINI_HOOK_EVENTS, &disabled, out);
+}
+
+fn parse_grouped_hooks(
+    relative: &str,
+    value: &serde_json::Value,
+    event_map: &[(&str, &str)],
+    disabled: &BTreeSet<String>,
+    out: &mut Vec<Artifact>,
+) {
     let Some(hooks) = value.get("hooks").and_then(|value| value.as_object()) else {
         return;
     };
     for (event, groups) in hooks {
-        if event == "disableAllHooks" {
+        if matches!(event.as_str(), "disableAllHooks" | "enabled" | "disabled") {
             continue;
         }
-        let mapped = MAPPABLE_HOOK_EVENTS
-            .iter()
-            .find(|(name, _)| name == event)
-            .map(|(_, canon)| *canon);
         let Some(groups) = groups.as_array() else {
             continue;
         };
-        let mut seq = 0;
-        for group in groups.iter() {
-            let matcher = group.get("matcher").and_then(|v| v.as_str()).unwrap_or("");
-            for hook in group
-                .get("hooks")
-                .and_then(|v| v.as_array())
-                .into_iter()
-                .flatten()
-            {
-                let index = seq;
-                seq += 1;
-                let hook_type = hook
-                    .get("type")
+        parse_grouped_event(relative, event, groups, event_map, "", disabled, out);
+    }
+}
+
+fn parse_grouped_event(
+    relative: &str,
+    event: &str,
+    groups: &[serde_json::Value],
+    event_map: &[(&str, &str)],
+    name_prefix: &str,
+    disabled: &BTreeSet<String>,
+    out: &mut Vec<Artifact>,
+) {
+    let mapped = event_map
+        .iter()
+        .find(|(name, _)| *name == event)
+        .map(|(_, canon)| *canon);
+    let mut seq = 0;
+    for group in groups {
+        let matcher = group.get("matcher").and_then(|v| v.as_str()).unwrap_or("");
+        for hook in group
+            .get("hooks")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if hook
+                .get("name")
+                .and_then(|v| v.as_str())
+                .is_some_and(|name| disabled.contains(name))
+                || hook
+                    .get("command")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("command");
-                let (target, fidelity, note) = match (mapped, hook_type) {
-                    (Some(canon_event), "command") => (
-                        Some(CanonKind::Policy),
-                        Fidelity::Partial,
-                        format!(
-                            "event {event} → {canon_event}; author mode, argv command, failure posture"
-                        ),
-                    ),
-                    (Some(_), other) => (
-                        None,
-                        Fidelity::Manual,
-                        format!("hook type `{other}` has no canon equivalent"),
-                    ),
-                    (None, _) => (
-                        None,
-                        Fidelity::Manual,
-                        format!(
-                            "event {event} is outside the four canon lifecycle events; reproduce as tooling if needed"
-                        ),
-                    ),
-                };
-                let mut artifact = Artifact {
-                    source: relative.to_owned(),
-                    name: format!("{event}[{index}]"),
-                    target,
-                    fidelity,
-                    description: None,
-                    tools: Vec::new(),
-                    notes: vec![note],
-                    claude_only_fields: Vec::new(),
-                };
-                if !matcher.is_empty() {
-                    artifact
-                        .notes
-                        .push(format!("matcher `{matcher}` → match-tools glob"));
-                }
-                out.push(artifact);
+                    .is_some_and(|command| disabled.contains(command))
+            {
+                continue;
             }
+            let index = seq;
+            seq += 1;
+            push_hook_handler(
+                relative,
+                event,
+                index,
+                hook,
+                matcher,
+                mapped,
+                name_prefix,
+                out,
+            );
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_hook_handler(
+    relative: &str,
+    event: &str,
+    index: usize,
+    hook: &serde_json::Value,
+    matcher: &str,
+    mapped: Option<&str>,
+    name_prefix: &str,
+    out: &mut Vec<Artifact>,
+) {
+    let hook_type = hook
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("command");
+    let (target, fidelity, note) = match (mapped, hook_type) {
+        (Some(canon_event), "command") => (
+            Some(CanonKind::Policy),
+            Fidelity::Partial,
+            format!("event {event} → {canon_event}; author mode, argv command, failure posture"),
+        ),
+        (Some(_), other) => (
+            None,
+            Fidelity::Manual,
+            format!("hook type `{other}` has no canon equivalent"),
+        ),
+        (None, _) => (
+            None,
+            Fidelity::Manual,
+            format!(
+                "event {event} is outside the four canon lifecycle events; reproduce as tooling if needed"
+            ),
+        ),
+    };
+    let mut artifact = Artifact {
+        source: relative.to_owned(),
+        name: format!("{name_prefix}{event}[{index}]"),
+        target,
+        fidelity,
+        description: None,
+        tools: Vec::new(),
+        notes: vec![note],
+        claude_only_fields: Vec::new(),
+    };
+    if !matcher.is_empty() {
+        artifact
+            .notes
+            .push(format!("matcher `{matcher}` → match-tools glob"));
+    }
+    out.push(artifact);
 }
 
 fn summarize_permissions(relative: &str, value: &serde_json::Value, config: &mut ConfigSummary) {
@@ -1574,11 +1687,19 @@ fn parse_cursor_hooks(relative: &str, value: &serde_json::Value, out: &mut Vec<A
     }
 }
 
-fn read_codex_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<bool> {
-    let mut found = false;
+struct CodexScan {
+    codex_dir_found: bool,
+    agents_md_found: bool,
+}
+
+fn read_codex_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<CodexScan> {
+    let mut scan = CodexScan {
+        codex_dir_found: false,
+        agents_md_found: false,
+    };
     let agents_md = project_root.join("AGENTS.md");
     if is_regular_file_no_link(&agents_md) {
-        found = true;
+        scan.agents_md_found = true;
         out.push(Artifact::definition(
             "AGENTS.md".to_owned(),
             "AGENTS.md".to_owned(),
@@ -1589,7 +1710,7 @@ fn read_codex_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<b
     let codex_dir = project_root.join(".codex");
     if is_regular_dir_no_link(&codex_dir) {
         for path in files_with_ext(project_root, &codex_dir.join("agents"), &["toml"]) {
-            found = true;
+            scan.codex_dir_found = true;
             let Some(source) = read_safe_subfile(project_root, &path) else {
                 continue;
             };
@@ -1615,13 +1736,13 @@ fn read_codex_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<b
         }
         let hooks_path = codex_dir.join("hooks.json");
         if let Some(source) = read_safe_subfile(project_root, &hooks_path) {
-            found = true;
+            scan.codex_dir_found = true;
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&source) {
                 parse_hooks(&rel_file(project_root, &hooks_path), &value, out);
             }
         }
         for path in files_with_ext(project_root, &codex_dir.join("rules"), &["rules"]) {
-            found = true;
+            scan.codex_dir_found = true;
             out.push(Artifact::definition(
                 rel_file(project_root, &path),
                 file_stem(&path),
@@ -1630,7 +1751,7 @@ fn read_codex_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<b
             ));
         }
     }
-    Ok(found)
+    Ok(scan)
 }
 
 fn read_copilot_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<bool> {
@@ -1703,6 +1824,179 @@ fn read_copilot_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result
         }
     }
     Ok(found)
+}
+
+fn read_gemini_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<bool> {
+    let mut found = false;
+    let gemini_md = project_root.join("GEMINI.md");
+    if is_regular_file_no_link(&gemini_md) {
+        found = true;
+        out.push(Artifact::definition(
+            "GEMINI.md".to_owned(),
+            "GEMINI.md".to_owned(),
+            CanonKind::Rule,
+            Fidelity::Manual,
+        ));
+    }
+    let gemini_dir = project_root.join(".gemini");
+    if is_regular_dir_no_link(&gemini_dir) {
+        for path in files_with_ext(project_root, &gemini_dir.join("agents"), &["md"]) {
+            found = true;
+            let Some(source) = read_safe_subfile(project_root, &path) else {
+                continue;
+            };
+            let front = parse_front(&source);
+            let tools = front
+                .extra
+                .get("tools")
+                .map(yaml_string_list)
+                .unwrap_or_default();
+            let mut artifact = Artifact::definition(
+                rel_file(project_root, &path),
+                front.name.unwrap_or_else(|| file_stem(&path)),
+                CanonKind::Agent,
+                Fidelity::Native,
+            );
+            artifact.description = front.description;
+            artifact.tools = tools;
+            out.push(artifact);
+        }
+        if read_skill_dir(&gemini_dir.join("skills"), project_root, out)? {
+            found = true;
+        }
+        let settings_path = gemini_dir.join("settings.json");
+        if let Some(source) = read_safe_subfile(project_root, &settings_path)
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&source)
+        {
+            if value.get("hooks").is_some()
+                || value.get("context").is_some()
+                || value.get("mcpServers").is_some()
+            {
+                found = true;
+            }
+            parse_gemini_hooks(&rel_file(project_root, &settings_path), &value, out);
+        }
+    }
+    Ok(found)
+}
+
+fn read_antigravity_surfaces(project_root: &Path, out: &mut Vec<Artifact>) -> Result<bool> {
+    let mut found = false;
+    let agents_dir = project_root.join(".agents");
+    if !is_regular_dir_no_link(&agents_dir) {
+        return Ok(false);
+    }
+
+    let hooks_path = agents_dir.join("hooks.json");
+    if let Some(source) = read_safe_subfile(project_root, &hooks_path)
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&source)
+    {
+        found = true;
+        parse_antigravity_hooks(&rel_file(project_root, &hooks_path), &value, out);
+    }
+
+    for path in files_with_ext(project_root, &agents_dir.join("rules"), &["md"]) {
+        found = true;
+        let Some(source) = read_safe_subfile(project_root, &path) else {
+            continue;
+        };
+        let front = parse_front(&source);
+        let mut artifact = Artifact::definition(
+            rel_file(project_root, &path),
+            front.name.unwrap_or_else(|| file_stem(&path)),
+            CanonKind::Rule,
+            Fidelity::Native,
+        );
+        artifact.description = front.description;
+        out.push(artifact);
+    }
+
+    let plugins_dir = agents_dir.join("plugins");
+    if is_safe_subdir(project_root, &plugins_dir)
+        && let Ok(entries) = fs::read_dir(&plugins_dir)
+    {
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            if !is_regular_dir_no_link(&entry_path) {
+                continue;
+            }
+            let manifest_path = entry_path.join("plugin.json");
+            let Some(source) = read_safe_subfile(project_root, &manifest_path) else {
+                continue;
+            };
+            found = true;
+            let parsed = serde_json::from_str::<serde_json::Value>(&source).ok();
+            let dir_name = entry.file_name().to_string_lossy().into_owned();
+            let name = parsed
+                .as_ref()
+                .and_then(|v| v.get("name").and_then(|n| n.as_str()))
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+                .unwrap_or(dir_name);
+            let mut artifact = Artifact::definition(
+                rel_file(project_root, &manifest_path),
+                name,
+                CanonKind::PackManifest,
+                Fidelity::Native,
+            );
+            artifact.description = parsed
+                .as_ref()
+                .and_then(|v| v.get("description").and_then(|d| d.as_str()))
+                .map(str::to_owned);
+            out.push(artifact);
+        }
+    }
+
+    Ok(found)
+}
+
+fn parse_antigravity_hooks(relative: &str, value: &serde_json::Value, out: &mut Vec<Artifact>) {
+    let Some(root_obj) = value.as_object() else {
+        return;
+    };
+    for (hook_name, cfg) in root_obj {
+        let Some(cfg_obj) = cfg.as_object() else {
+            continue;
+        };
+        if cfg_obj.get("enabled").and_then(|v| v.as_bool()) == Some(false) {
+            continue;
+        }
+        let prefix = format!("{hook_name}:");
+        for (event, val) in cfg_obj {
+            if event == "enabled" {
+                continue;
+            }
+            let Some(arr) = val.as_array() else {
+                continue;
+            };
+            match event.as_str() {
+                "PreToolUse" | "PostToolUse" => {
+                    parse_grouped_event(
+                        relative,
+                        event,
+                        arr,
+                        MAPPABLE_HOOK_EVENTS,
+                        &prefix,
+                        &BTreeSet::new(),
+                        out,
+                    );
+                }
+                "SessionStart" | "PreInvocation" | "PostInvocation" | "Stop" => {
+                    let mapped = if event == "SessionStart" {
+                        Some("session-start")
+                    } else {
+                        None
+                    };
+                    for (index, handler) in arr.iter().enumerate() {
+                        push_hook_handler(
+                            relative, event, index, handler, "", mapped, &prefix, out,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn read_shared_agent_skills(project_root: &Path, out: &mut Vec<Artifact>) -> Result<bool> {
@@ -3060,6 +3354,111 @@ mod tests {
             !ing.definitions.iter().any(|d| d.name == "parent-leak"),
             "unmarked dir with commands/ must not escape to parent .claude: {:?}",
             ing.definitions
+        );
+    }
+
+    #[test]
+    fn gemini_and_antigravity_surfaces_are_discovered_and_deduplicated() {
+        // 1. Standalone Gemini CLI repo sharing AGENTS.md should report LooseGemini (not Codex).
+        let gem_dir = tempfile::tempdir().unwrap();
+        let gem = gem_dir.path();
+        write(&gem.join("AGENTS.md"), "# Shared Rules\n");
+        write(
+            &gem.join(".gemini/agents/reviewer.md"),
+            "---\nname: reviewer\ndescription: Review code\ntools: [\"read_file\", \"run_shell_command\"]\n---\n\nCheck.\n",
+        );
+        write(
+            &gem.join(".gemini/settings.json"),
+            r#"{"context":{"fileName":["AGENTS.md","GEMINI.md"]},"hooksConfig":{"enabled":true,"disabled":["ignored-hook","echo unnamed-disabled"]},"hooks":{"BeforeTool":[{"matcher":"run_shell_command","hooks":[{"name":"active-hook","type":"command","command":"echo hi"},{"type":"command","command":"echo unnamed-disabled"}]}],"AfterTool":[{"matcher":"run_shell_command","hooks":[{"name":"ignored-hook","type":"command","command":"echo nope"}]}]}}"#,
+        );
+        let gem_ing = ingest(gem).unwrap();
+        assert_eq!(gem_ing.harnesses, vec!["gemini"]);
+        assert_eq!(gem_ing.source_kind, SourceKind::LooseGemini);
+        assert!(
+            gem_ing
+                .definitions
+                .iter()
+                .any(|d| d.name == "reviewer" && d.target == Some(CanonKind::Agent))
+        );
+        assert_eq!(
+            gem_ing
+                .definitions
+                .iter()
+                .filter(|d| d.target == Some(CanonKind::Policy))
+                .count(),
+            1
+        );
+        assert!(
+            gem_ing
+                .definitions
+                .iter()
+                .any(|d| d.name == "BeforeTool[0]" && d.target == Some(CanonKind::Policy))
+        );
+        assert!(
+            !gem_ing
+                .definitions
+                .iter()
+                .any(|d| d.name.starts_with("AfterTool"))
+        );
+
+        let gem_disabled_dir = tempfile::tempdir().unwrap();
+        write(
+            &gem_disabled_dir.path().join(".gemini/settings.json"),
+            r#"{"tools":{"enableHooks":false},"hooksConfig":{"enabled":false},"hooks":{"BeforeTool":[{"matcher":"run_shell_command","hooks":[{"name":"disabled-hook","type":"command","command":"echo hi"}]}]}}"#,
+        );
+        let gem_disabled_ing = ingest(gem_disabled_dir.path()).unwrap();
+        assert!(
+            !gem_disabled_ing
+                .definitions
+                .iter()
+                .any(|d| d.target == Some(CanonKind::Policy))
+        );
+
+        // 2. Standalone Antigravity workspace should skip disabled hooks and report LooseAntigravity.
+        let agy_dir = tempfile::tempdir().unwrap();
+        let agy = agy_dir.path();
+        write(&agy.join("AGENTS.md"), "# Shared Rules\n");
+        write(
+            &agy.join(".agents/rules/style.md"),
+            "---\nname: style\n---\n\nStay clean.\n",
+        );
+        write(
+            &agy.join(".agents/plugins/demo/plugin.json"),
+            "{\"name\":\"demo-plugin\",\"description\":\"Demo.\"}\n",
+        );
+        write(
+            &agy.join(".agents/hooks.json"),
+            r#"{
+  "active": {
+    "SessionStart": [{"type":"command","command":"echo hi"}],
+    "PreToolUse": [{"matcher":"run_command","hooks":[{"type":"command","command":"echo check"}]}]
+  },
+  "disabled-hook": {
+    "enabled": false,
+    "PreToolUse": [{"matcher":"*","hooks":[{"type":"command","command":"echo ignored"}]}]
+  }
+}"#,
+        );
+        let agy_ing = ingest(agy).unwrap();
+        assert_eq!(agy_ing.harnesses, vec!["antigravity"]);
+        assert_eq!(agy_ing.source_kind, SourceKind::LooseAntigravity);
+        assert!(
+            agy_ing
+                .definitions
+                .iter()
+                .any(|d| d.name == "demo-plugin" && d.target == Some(CanonKind::PackManifest))
+        );
+        assert!(
+            agy_ing
+                .definitions
+                .iter()
+                .any(|d| d.name.starts_with("active:SessionStart"))
+        );
+        assert!(
+            !agy_ing
+                .definitions
+                .iter()
+                .any(|d| d.name.starts_with("disabled-hook:"))
         );
     }
 }

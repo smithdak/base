@@ -124,7 +124,7 @@ pub struct AdoptArgs {
 
 #[derive(Debug, Args)]
 pub struct IngestArgs {
-    /// Path to the source repository or harness directory (Claude Code, Cursor, Codex, or Copilot).
+    /// Path to the source repository or harness directory (Claude Code, Codex, Copilot, Cursor, Gemini CLI, or Antigravity).
     pub path: PathBuf,
 
     /// Record the inventory and mapping report under this existing run folder.

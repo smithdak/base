@@ -1,5 +1,5 @@
 name: "Base Governance & Scorecard"
-description: "Validate canonical AI agent governance, verify harness sync across Claude Code, Codex, Copilot, and Cursor, and gate CI on the Base scorecard."
+description: "Validate canonical AI agent governance, verify harness sync across Claude Code, Codex, Copilot, Cursor, Gemini CLI, and Antigravity, and gate CI on the Base scorecard."
 author: "smithdak"
 branding:
   icon: "shield"
@@ -7,7 +7,7 @@ branding:
 
 inputs:
   version:
-    description: "Base release tag (e.g. v0.4.0), 'latest', or 'local' to reuse an existing binary."
+    description: "Base release tag (e.g. v0.5.0), 'latest', or 'local' to reuse an existing binary."
     required: false
     default: "latest"
   base-bin:

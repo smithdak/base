@@ -16,7 +16,7 @@ fragmentation; the human approves an architecture; the agent authors the pack. L
 `knowledge/migration-architecture.md` before designing.
 
 Use the task supplied alongside this explicitly invoked skill.
-Record the actual runtime, `codex` or `copilot`, as `harness` in the run ledger.
+Record the actual runtime (`codex`, `copilot`, `gemini`, or `antigravity`) as `harness` in the run ledger.
 
 ## 1. Migrate Inventory
 

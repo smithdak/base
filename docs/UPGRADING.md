@@ -36,16 +36,20 @@ v0.2 binary must be invoked explicitly until it is confirmed on `PATH`.
 ## Native migration overlays
 
 Base owns generated target files, but existing project-specific configuration can be kept under
-`.base/native/` at one of six mirrored paths:
+`.base/native/` at any of ten mirrored paths:
 
-| Overlay path | Composes into |
-|---|---|
-| `.base/native/CLAUDE.md` | `CLAUDE.md` |
-| `.base/native/AGENTS.md` | `AGENTS.md` |
-| `.base/native/.github/copilot-instructions.md` | `.github/copilot-instructions.md` |
-| `.base/native/.claude/settings.json` | `.claude/settings.json` |
-| `.base/native/.codex/hooks.json` | `.codex/hooks.json` |
-| `.base/native/.github/hooks/base.json` | `.github/hooks/base.json` |
+| Overlay path | Composes into | Targets |
+|---|---|---|
+| `.base/native/CLAUDE.md` | `CLAUDE.md` | `claude` |
+| `.base/native/AGENTS.md` | `AGENTS.md` | `codex`, `gemini`, `antigravity` |
+| `.base/native/.github/copilot-instructions.md` | `.github/copilot-instructions.md` | `copilot` |
+| `.base/native/.cursor/rules/base.mdc` | `.cursor/rules/base.mdc` | `cursor` |
+| `.base/native/.claude/settings.json` | `.claude/settings.json` | `claude` |
+| `.base/native/.codex/hooks.json` | `.codex/hooks.json` | `codex` |
+| `.base/native/.github/hooks/base.json` | `.github/hooks/base.json` | `copilot` |
+| `.base/native/.cursor/hooks.json` | `.cursor/hooks.json` | `cursor` |
+| `.base/native/.gemini/settings.json` | `.gemini/settings.json` | `gemini` |
+| `.base/native/.agents/hooks.json` | `.agents/hooks.json` | `antigravity` |
 
 Markdown supplements are appended to Base output after a visible source marker. JSON inputs must be
 objects: recursive object keys compose, overlay arrays run **before** Base arrays, and Base wins
