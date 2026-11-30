@@ -7634,3 +7634,455 @@ fn v1_0_1_adversarial_round7_all_findings_fixed() {
         check_claude_bash(cmd);
     }
 }
+
+#[test]
+fn v1_1_keygen_and_attest_zero_config_round_trip() {
+    let repo = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    setup_git_repo_with_message(repo.path(), "main", "base-commit");
+    fs::write(repo.path().join("src.rs"), "pub fn a() -> i32 { 1 }\n").unwrap();
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} failed");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    run_git(&["add", "src.rs"]);
+    run_git(&["commit", "-m", "feat: add a"]);
+    fs::write(repo.path().join("src.rs"), "pub fn a() -> i32 { 2 }\n").unwrap();
+    run_git(&["add", "src.rs"]);
+    let head_sha = {
+        run_git(&["commit", "-m", "feat: update a"]);
+        run_git(&["rev-parse", "HEAD"])
+    };
+
+    // Confirm no `.base/` directory exists anywhere in this repo.
+    assert!(!repo.path().join(".base").exists());
+
+    let key_dir = TempDir::new().unwrap();
+    let secret_path = key_dir.path().join("ci.key");
+    let pub_path = key_dir.path().join("ci.key.pub");
+    let kg = success(
+        repo.path(),
+        home.path(),
+        &[
+            "--json",
+            "keygen",
+            "--out",
+            secret_path.to_str().unwrap(),
+            "--label",
+            "ci-signer",
+        ],
+    );
+    let kg_json: serde_json::Value = serde_json::from_slice(&kg.stdout).unwrap();
+    assert!(
+        kg_json["public_key"]
+            .as_str()
+            .unwrap()
+            .starts_with("base-ed25519-public-v1:")
+    );
+    assert!(pub_path.is_file());
+
+    let receipt_path = key_dir.path().join("pr12.dsse.json");
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "attest",
+            "create",
+            "--base",
+            "HEAD~1",
+            "--head",
+            "HEAD",
+            "--tier",
+            "ci-issued",
+            "--key-file",
+            secret_path.to_str().unwrap(),
+            "--merge-group",
+            &head_sha,
+            "--pr",
+            "12",
+            "--repo-name",
+            "github.com/acme/demo",
+            "--harness",
+            "claude-code",
+            "--model",
+            "claude-opus-4-5",
+            "--approver",
+            "alice",
+            "--approval-source",
+            "scm-pr",
+            "--check-result",
+            "tests=pass",
+            "--out",
+            receipt_path.to_str().unwrap(),
+        ],
+    );
+
+    let vr = success(
+        repo.path(),
+        home.path(),
+        &[
+            "--json",
+            "attest",
+            "verify",
+            receipt_path.to_str().unwrap(),
+            "--public-key",
+            pub_path.to_str().unwrap(),
+            "--require-tier",
+            "ci-issued",
+            "--base",
+            "HEAD~1",
+            "--head",
+            "HEAD",
+            "--expected-merge-group",
+            &head_sha,
+            "--require-approval",
+            "--max-age-hours",
+            "24",
+        ],
+    );
+    let vr_json: serde_json::Value = serde_json::from_slice(&vr.stdout).unwrap();
+    assert_eq!(vr_json["passed"], true);
+    assert_eq!(vr_json["attestationResult"]["signature"], "affirming");
+    assert_eq!(vr_json["attestationResult"]["subjectBinding"], "affirming");
+    assert_eq!(vr_json["attestationResult"]["approvals"], "affirming");
+    assert_eq!(vr_json["attestationResult"]["verification"], "affirming");
+    assert_eq!(vr_json["attestationResult"]["modelIdentity"], "none");
+
+    let vec_out = success(repo.path(), home.path(), &["--json", "attest", "vectors"]);
+    let vec_json: serde_json::Value = serde_json::from_slice(&vec_out.stdout).unwrap();
+    assert_eq!(vec_json["count"], 5);
+}
+
+#[test]
+fn v1_1_attest_negative_security_suite() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as B64;
+
+    let repo = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    setup_git_repo_with_message(repo.path(), "main", "root");
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} failed");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+
+    fs::write(repo.path().join("app.txt"), "v1\n").unwrap();
+    run_git(&["add", "app.txt"]);
+    run_git(&["commit", "-m", "c1"]);
+    let tree_base = run_git(&["rev-parse", "HEAD^{tree}"]);
+
+    fs::write(repo.path().join("app.txt"), "v2\n").unwrap();
+    run_git(&["add", "app.txt"]);
+    run_git(&["commit", "-m", "c2"]);
+    let head_tree = run_git(&["rev-parse", "HEAD^{tree}"]);
+
+    let key_dir = TempDir::new().unwrap();
+    let sk_path = key_dir.path().join("dev.key");
+    let pk_path = key_dir.path().join("dev.key.pub");
+    success(
+        repo.path(),
+        home.path(),
+        &["keygen", "--out", sk_path.to_str().unwrap()],
+    );
+
+    // 1. Self-asserted unsigned receipt fails local-signed / ci-issued gates.
+    let self_path = key_dir.path().join("self.json");
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "attest",
+            "create",
+            "--base",
+            "HEAD~1",
+            "--head",
+            "HEAD",
+            "--tier",
+            "self-asserted",
+            "--out",
+            self_path.to_str().unwrap(),
+        ],
+    );
+    let reject_self = base(
+        repo.path(),
+        home.path(),
+        &[
+            "attest",
+            "verify",
+            self_path.to_str().unwrap(),
+            "--require-tier",
+            "local-signed",
+        ],
+    );
+    assert!(!reject_self.status.success());
+
+    // Create ci-issued receipt with scm-pr approval + self-asserted model claim.
+    let ci_path = key_dir.path().join("ci.json");
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "attest",
+            "create",
+            "--base",
+            "HEAD~1",
+            "--head",
+            "HEAD",
+            "--tier",
+            "ci-issued",
+            "--key-file",
+            sk_path.to_str().unwrap(),
+            "--pr",
+            "7",
+            "--harness",
+            "cursor",
+            "--model",
+            "gpt-5",
+            "--approver",
+            "dana",
+            "--approval-source",
+            "scm-pr",
+            "--out",
+            ci_path.to_str().unwrap(),
+        ],
+    );
+
+    // 2. --require-passkey rejects scm-pr approval; default --require-approval accepts scm-pr.
+    let reject_passkey = base(
+        repo.path(),
+        home.path(),
+        &[
+            "attest",
+            "verify",
+            ci_path.to_str().unwrap(),
+            "--public-key",
+            pk_path.to_str().unwrap(),
+            "--require-passkey",
+        ],
+    );
+    assert!(!reject_passkey.status.success());
+
+    // 3. --require-model-attested fails honestly because model identity is self_asserted.
+    let reject_model = base(
+        repo.path(),
+        home.path(),
+        &[
+            "attest",
+            "verify",
+            ci_path.to_str().unwrap(),
+            "--public-key",
+            pk_path.to_str().unwrap(),
+            "--require-model-attested",
+        ],
+    );
+    assert!(!reject_model.status.success());
+
+    // 4. Cross-change diff/tree mismatch rejected.
+    let mismatch = base(
+        repo.path(),
+        home.path(),
+        &[
+            "attest",
+            "verify",
+            ci_path.to_str().unwrap(),
+            "--public-key",
+            pk_path.to_str().unwrap(),
+            "--expected-tree",
+            &tree_base,
+        ],
+    );
+    assert!(!mismatch.status.success());
+
+    // 5. Squash merge onto another branch rewrites commit SHA (with spoofed author) yet preserves tree + canonical diff.
+    run_git(&["checkout", "-b", "squash-branch", "HEAD~1"]);
+    fs::write(repo.path().join("app.txt"), "v2\n").unwrap();
+    run_git(&["add", "app.txt"]);
+    run_git(&[
+        "-c",
+        "user.name=SpoofedAgent",
+        "commit",
+        "-m",
+        "squashed\n\nCo-authored-by: FakeBot <fake@example.com>",
+    ]);
+    let squash_tree = run_git(&["rev-parse", "HEAD^{tree}"]);
+    assert_eq!(squash_tree, head_tree);
+    let ok_squash = success(
+        repo.path(),
+        home.path(),
+        &[
+            "--json",
+            "attest",
+            "verify",
+            ci_path.to_str().unwrap(),
+            "--public-key",
+            pk_path.to_str().unwrap(),
+            "--base",
+            "HEAD~1",
+            "--head",
+            "HEAD",
+            "--require-approval",
+        ],
+    );
+    let ok_sq_json: serde_json::Value = serde_json::from_slice(&ok_squash.stdout).unwrap();
+    assert_eq!(ok_sq_json["passed"], true);
+    assert_eq!(ok_sq_json["attestationResult"]["modelIdentity"], "none");
+
+    // 6. Future signedAt rejected even in freshly signed envelope.
+    let env_val: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&ci_path).unwrap()).unwrap();
+    let payload_raw = B64.decode(env_val["payload"].as_str().unwrap()).unwrap();
+    let mut stmt: serde_json::Value = serde_json::from_slice(&payload_raw).unwrap();
+    stmt["predicate"]["trust"]["signedAt"] = serde_json::json!("2260-01-01T00:00:00Z");
+    let sk = base_cli::attest::load_secret_key(Some(&sk_path)).unwrap();
+    let parsed_stmt: base_cli::attest::InTotoStatement = serde_json::from_value(stmt).unwrap();
+    let future_env = base_cli::attest::sign_statement(&sk, &parsed_stmt).unwrap();
+    let future_path = key_dir.path().join("future.json");
+    fs::write(
+        &future_path,
+        serde_json::to_string_pretty(&future_env).unwrap(),
+    )
+    .unwrap();
+    let reject_future = base(
+        repo.path(),
+        home.path(),
+        &[
+            "attest",
+            "verify",
+            future_path.to_str().unwrap(),
+            "--public-key",
+            pk_path.to_str().unwrap(),
+        ],
+    );
+    assert!(!reject_future.status.success());
+
+    // 7. Reconcile offline snapshot detects unmatched merges and bypass gaps.
+    let receipts_dir = key_dir.path().join("receipts");
+    fs::create_dir_all(&receipts_dir).unwrap();
+    fs::copy(&ci_path, receipts_dir.join("pr7.json")).unwrap();
+
+    let snap_gap_path = key_dir.path().join("snap-gap.json");
+    fs::write(
+        &snap_gap_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "repo": "acme/demo",
+            "default_branch": "main",
+            "window_days": 90,
+            "generated_at": "2026-11-29T18:00:00Z",
+            "protection": {
+                "source": "github-ruleset",
+                "protection_active": true,
+                "bypass_allowed": false,
+                "bypass_actors": [],
+                "required_approving_review_count": 1,
+                "dismiss_stale_reviews": true,
+                "require_code_owner_reviews": false,
+                "required_status_checks": ["CI"],
+                "ruleset_names": ["Protect main"]
+            },
+            "merged_prs": [
+                {
+                    "number": 7,
+                    "title": "Matched PR",
+                    "merged_at": "2026-11-29T17:00:00Z",
+                    "head_tree_sha": head_tree
+                },
+                {
+                    "number": 8,
+                    "title": "Unmatched rogue PR",
+                    "merged_at": "2026-11-29T17:30:00Z",
+                    "head_tree_sha": tree_base
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let rec_gap_fail = base(
+        repo.path(),
+        home.path(),
+        &[
+            "--json",
+            "attest",
+            "reconcile",
+            "--input",
+            snap_gap_path.to_str().unwrap(),
+            "--receipts",
+            receipts_dir.to_str().unwrap(),
+            "--public-key",
+            pk_path.to_str().unwrap(),
+            "--fail-on-gaps",
+        ],
+    );
+    assert!(!rec_gap_fail.status.success());
+
+    // Removing the unmatched merge produces affirming populationCompleteness + valid HTML packet.
+    let snap_ok_path = key_dir.path().join("snap-ok.json");
+    let packet_html = key_dir.path().join("packet.html");
+    fs::write(
+        &snap_ok_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "repo": "acme/demo",
+            "default_branch": "main",
+            "window_days": 90,
+            "generated_at": "2026-11-29T18:00:00Z",
+            "protection": {
+                "source": "github-ruleset",
+                "protection_active": true,
+                "bypass_allowed": false,
+                "bypass_actors": [],
+                "required_approving_review_count": 1,
+                "dismiss_stale_reviews": true,
+                "require_code_owner_reviews": false,
+                "required_status_checks": ["CI"],
+                "ruleset_names": ["Protect main"]
+            },
+            "merged_prs": [
+                {
+                    "number": 7,
+                    "title": "Matched PR",
+                    "merged_at": "2026-11-29T17:00:00Z",
+                    "head_tree_sha": head_tree
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let rec_ok = success(
+        repo.path(),
+        home.path(),
+        &[
+            "--json",
+            "attest",
+            "reconcile",
+            "--input",
+            snap_ok_path.to_str().unwrap(),
+            "--receipts",
+            receipts_dir.to_str().unwrap(),
+            "--public-key",
+            pk_path.to_str().unwrap(),
+            "--out",
+            packet_html.to_str().unwrap(),
+            "--fail-on-gaps",
+        ],
+    );
+    let rec_json: serde_json::Value = serde_json::from_slice(&rec_ok.stdout).unwrap();
+    assert_eq!(rec_json["populationCompleteness"], "affirming");
+    assert_eq!(rec_json["matchedVerified"], 1);
+    assert_eq!(rec_json["unmatchedMerges"], 0);
+    let html_body = fs::read_to_string(&packet_html).unwrap();
+    assert!(html_body.contains("CC8.1"));
+    assert!(html_body.contains("self_asserted"));
+}

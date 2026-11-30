@@ -1,3 +1,4 @@
+pub mod attest;
 pub mod canon;
 pub mod cli;
 pub mod commands;

@@ -146,8 +146,8 @@ completion terminate descendants while pipe handling stays deadline-bounded.
 
 ## 7. The CLI
 
-Rust, single binary, fifteen verbs. Every verb supports `--json`; mutations touch Base-owned files,
-managed pack bytes, or manifest-listed generated output.
+Rust, single binary, seventeen verbs. Every verb supports `--json`; mutations touch Base-owned files,
+managed pack bytes, manifest-listed generated output, or explicitly requested key/receipt artifacts.
 
 | Verb | Job |
 |---|---|
@@ -166,6 +166,8 @@ managed pack bytes, or manifest-listed generated output.
 | `base state <show\|set\|clear\|context>` | manage current work and emit portable session context |
 | `base doctor [--fix]` | diagnose Base installation, project health, sync drift, and hook readiness |
 | `base completions <shell>` | generate shell completion scripts for bash, elvish, fish, powershell, or zsh |
+| `base keygen [--out] [--label] [--force]` | generate an Ed25519 keypair for asymmetric DSSE change receipts |
+| `base attest <create\|verify\|reconcile\|vectors>` | create, offline-verify, or SCM-reconcile zero-config DSSE agent-change receipts |
 
 `tests/spec.rs` tethers the visible verb set, documented flags, nested verb alternations, global
 `--json` promise, and prose count to the clap definition.
