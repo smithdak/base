@@ -103,6 +103,10 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// Generate shell completion scripts for base.
     Completions(CompletionsArgs),
+    /// Generate an Ed25519 attestation signing keypair.
+    Keygen(KeygenArgs),
+    /// Create, verify, or reconcile zero-config signed agent-change receipts.
+    Attest(AttestArgs),
     /// Internal harness-hook entrypoint.
     #[command(name = "__hook", hide = true)]
     Hook(HookArgs),
@@ -497,4 +501,200 @@ pub enum HookCommand {
         #[arg(long, default_value = "main")]
         default_branch: String,
     },
+}
+
+#[derive(Debug, Args)]
+pub struct KeygenArgs {
+    /// Output secret key file path (also writes `<PATH>.pub`). Omit to print to stdout.
+    #[arg(long, value_name = "PATH")]
+    pub out: Option<PathBuf>,
+
+    /// Optional signer principal or label embedded in JSON output.
+    #[arg(long, value_name = "LABEL")]
+    pub label: Option<String>,
+
+    /// Overwrite existing key files at `--out`.
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ReceiptTierArg {
+    #[value(name = "self-asserted")]
+    SelfAsserted,
+    #[value(name = "local-signed")]
+    LocalSigned,
+    #[value(name = "ci-issued")]
+    CiIssued,
+}
+
+#[derive(Debug, Args)]
+pub struct AttestArgs {
+    #[command(subcommand)]
+    pub command: AttestCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AttestCommand {
+    /// Create and optionally sign an in-toto/DSSE receipt for a git diff.
+    Create(AttestCreateArgs),
+    /// Offline-verify a DSSE change receipt and emit per-axis AR4SI output.
+    Verify(AttestVerifyArgs),
+    /// Reconcile GitHub merged PR history and rulesets against signed change receipts.
+    Reconcile(AttestReconcileArgs),
+    /// Print and validate the five canonical diff SHA-256 test vectors.
+    Vectors,
+}
+
+#[derive(Debug, Args)]
+pub struct AttestCreateArgs {
+    /// Git base ref for the change diff (defaults to `HEAD~1`, or empty tree on root commits).
+    #[arg(long, default_value = "HEAD~1", value_name = "REF")]
+    pub base: String,
+
+    /// Git head ref for the change diff.
+    #[arg(long, default_value = "HEAD", value_name = "REF")]
+    pub head: String,
+
+    /// Ed25519 secret key file (or set BASE_ATTEST_KEY env var).
+    #[arg(long = "key-file", value_name = "PATH")]
+    pub key_file: Option<PathBuf>,
+
+    /// Issuer trust tier (`self-asserted`, `local-signed`, or `ci-issued`).
+    #[arg(long, value_enum, default_value_t = ReceiptTierArg::LocalSigned)]
+    pub tier: ReceiptTierArg,
+
+    /// Optional GitHub merge-commit or merge-group SHA bound into subject digests.
+    #[arg(long = "merge-group", value_name = "SHA")]
+    pub merge_group: Option<String>,
+
+    /// Optional merge strategy annotation (`squash`, `rebase`, or `merge`).
+    #[arg(long = "merge-strategy", value_name = "STRATEGY")]
+    pub merge_strategy: Option<String>,
+
+    /// Optional pull request number associated with the change.
+    #[arg(long, value_name = "NUMBER")]
+    pub pr: Option<u64>,
+
+    /// Override repository identifier (`owner/repo` or `host/owner/repo`).
+    #[arg(long = "repo-name", value_name = "REPO")]
+    pub repo_name: Option<String>,
+
+    /// Coding harness name (`claude-code`, `cursor`, `codex`, `copilot`, `gemini-cli`, `antigravity`).
+    #[arg(long, value_name = "NAME")]
+    pub harness: Option<String>,
+
+    /// Self-asserted model identifier (always marked `self_asserted`).
+    #[arg(long, value_name = "MODEL")]
+    pub model: Option<String>,
+
+    /// Approving human reviewer identifier.
+    #[arg(long, value_name = "HUMAN")]
+    pub approver: Option<String>,
+
+    /// Approval credential source (`scm-pr`, `passkey`, or `manual`).
+    #[arg(
+        long = "approval-source",
+        default_value = "scm-pr",
+        value_name = "CREDENTIAL"
+    )]
+    pub approval_source: String,
+
+    /// Signer principal label.
+    #[arg(long, value_name = "ID")]
+    pub principal: Option<String>,
+
+    /// Observed CI check result (`<id>=<exit_code_or_pass|fail>`), repeatable.
+    #[arg(long = "check-result", value_name = "ID=RESULT")]
+    pub check_result: Vec<String>,
+
+    /// Write DSSE JSON receipt to this file path.
+    #[arg(long, value_name = "PATH")]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct AttestVerifyArgs {
+    /// Path to the DSSE receipt JSON file.
+    #[arg(value_name = "FILE")]
+    pub file: PathBuf,
+
+    /// Trusted Ed25519 public key file path or inline `base-ed25519-public-v1:...` string.
+    #[arg(long = "public-key", value_name = "PATH_OR_KEY")]
+    pub public_keys: Vec<String>,
+
+    /// Require at least this issuer tier (`local-signed` or `ci-issued`).
+    #[arg(long = "require-tier", value_enum)]
+    pub require_tier: Option<ReceiptTierArg>,
+
+    /// Recompute expected tree/diff from git using `--base` and `--head`.
+    #[arg(long, value_name = "REF")]
+    pub base: Option<String>,
+
+    /// Head git ref paired with `--base`.
+    #[arg(long, value_name = "REF")]
+    pub head: Option<String>,
+
+    /// Explicit expected `gitTree` SHA to verify against the receipt subject.
+    #[arg(long = "expected-tree", value_name = "SHA")]
+    pub expected_tree: Option<String>,
+
+    /// Explicit expected canonical `diffSha256` to verify against the receipt subject.
+    #[arg(long = "expected-diff", value_name = "SHA256")]
+    pub expected_diff: Option<String>,
+
+    /// Explicit expected `mergeGroup` SHA to verify against the receipt subject.
+    #[arg(long = "expected-merge-group", value_name = "SHA")]
+    pub expected_merge_group: Option<String>,
+
+    /// Require at least one valid, non-expired approval matching `diffSha256`.
+    #[arg(long = "require-approval")]
+    pub require_approval: bool,
+
+    /// Require a WebAuthn/passkey-credential approval (`credential == "passkey"`).
+    #[arg(long = "require-passkey")]
+    pub require_passkey: bool,
+
+    /// Require vendor/TEE-attested model identity (fails honestly while harnesses are self-asserted).
+    #[arg(long = "require-model-attested")]
+    pub require_model_attested: bool,
+
+    /// Maximum accepted receipt age in hours.
+    #[arg(long = "max-age-hours", value_name = "HOURS")]
+    pub max_age_hours: Option<u64>,
+}
+
+#[derive(Debug, Args)]
+pub struct AttestReconcileArgs {
+    /// GitHub repository (`owner/repo`) to query via `gh api`.
+    #[arg(long, value_name = "OWNER/REPO")]
+    pub repo: Option<String>,
+
+    /// Offline SCM snapshot JSON file (alternative to `--repo`).
+    #[arg(long, value_name = "JSON")]
+    pub input: Option<PathBuf>,
+
+    /// Target branch name (defaults to repository default branch).
+    #[arg(long, value_name = "BRANCH")]
+    pub branch: Option<String>,
+
+    /// Lookback window in days for merged PR reconciliation.
+    #[arg(long, default_value_t = 90, value_name = "DAYS")]
+    pub days: u32,
+
+    /// Directory of `*.json` DSSE receipts to match against merged PRs.
+    #[arg(long, value_name = "DIR")]
+    pub receipts: Option<PathBuf>,
+
+    /// Trusted Ed25519 public key file path or inline string for verifying receipts.
+    #[arg(long = "public-key", value_name = "PATH_OR_KEY")]
+    pub public_keys: Vec<String>,
+
+    /// Write rendered packet to `.html`, `.md`, or `.json`.
+    #[arg(long, value_name = "PATH")]
+    pub out: Option<PathBuf>,
+
+    /// Exit non-zero unless populationCompleteness is `affirming`.
+    #[arg(long = "fail-on-gaps")]
+    pub fail_on_gaps: bool,
 }

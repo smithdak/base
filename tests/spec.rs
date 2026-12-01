@@ -126,15 +126,35 @@ fn spec_section_7_matches_the_clap_definition() {
     );
 
     // "…, five verbs in v1" — keep the prose count honest when verbs change.
-    const COUNT_WORDS: [&str; 16] = [
-        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-        "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+    const COUNT_WORDS: [&str; 21] = [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
     ];
-    if let Some(word) = COUNT_WORDS.get(actual.len()) {
-        assert!(
-            section.contains(&format!("{word} verbs")),
-            "SPEC §7 should say \"{word} verbs\" to match the {} visible subcommands",
-            actual.len()
-        );
-    }
+    let word = COUNT_WORDS
+        .get(actual.len())
+        .unwrap_or_else(|| panic!("COUNT_WORDS needs an entry for {} verbs", actual.len()));
+    assert!(
+        section.contains(&format!("{word} verbs")),
+        "SPEC §7 should say \"{word} verbs\" to match the {} visible subcommands",
+        actual.len()
+    );
 }

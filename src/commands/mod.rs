@@ -1,5 +1,6 @@
 mod adopt;
 mod approve;
+mod attest;
 mod canon;
 mod check;
 mod completions;
@@ -7,9 +8,10 @@ mod doctor;
 mod hook;
 mod ingest;
 mod init;
+mod keygen;
 mod log;
 mod pack;
-mod start;
+pub(crate) mod start;
 mod state;
 mod sync;
 mod verify;
@@ -201,6 +203,8 @@ pub fn run(cli: Cli) -> Result<()> {
         },
         Command::Completions(_) => unreachable!("completions handled before project discovery"),
         Command::Hook(_) => unreachable!("hook handled before project discovery"),
+        Command::Keygen(args) => keygen::run(&start, args, cli.json),
+        Command::Attest(args) => attest::run(&start, args, cli.json),
     }
 }
 
