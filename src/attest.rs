@@ -9,7 +9,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -522,7 +521,9 @@ pub fn key_id_for_verifying_key(verifying_key: &VerifyingKey) -> String {
 }
 
 pub fn generate_keypair(label: Option<String>) -> GeneratedKeypair {
-    let signing_key = SigningKey::generate(&mut OsRng);
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).expect("OS CSPRNG unavailable");
+    let signing_key = SigningKey::from_bytes(&seed);
     let verifying_key = signing_key.verifying_key();
     let key_id = key_id_for_verifying_key(&verifying_key);
     GeneratedKeypair {
