@@ -33,7 +33,7 @@ generated-surfaces). Evidence:
 
 ## Still open
 
-- `W-0049` needs a human `pass|fail` verdict (blocks `W-0051`).
+- `W-0049` passed with the remote-CI and live-SCM gaps noted; `W-0051` is now unblocked and needs baseline timings plus three-OS CI proof.
 - Registry field score deferred to v3.1 (D-054).
 
 Resume with `base state context`, `base work board`, `git log --oneline -3`.
