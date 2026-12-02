@@ -1,0 +1,47 @@
+# Approval request — G1 contract freeze
+
+Freeze the Base v3.0 interface contract at revision 2 and authorize Phase 0 implementation to fan
+out against it.
+
+## Frozen artifacts
+
+| Artifact | Digest |
+|---|---|
+| `docs/v3/CONTRACT.md` | `sha256:83b7720fd3e3c8afd01574677fbfcd9f1c19a553026d3e8a9862f1cb5d8d1356` |
+| `docs/v3/SPEC-DELTA.md` | `sha256:d47bb3869a5eb5653610822d60098e3f1093e03fc4f6a864a79e4801bb52c525` |
+| `docs/DECISIONS.md` (D-049–D-054) | `sha256:786c87fa7eda7b08928910b6991efcd1d9500fa40c0635e18b471ce68edc0201` |
+
+## What this approves
+
+- The interfaces in CONTRACT §1–§9: adapter classes and `canon export`, `base.event/v1`,
+  `base.metrics/v1`, `base.runner/v1`, `base.registry/v1`, config v4, the CLI surface, the
+  compatibility matrix, and security invariants I1–I11.
+- The test commitment in CONTRACT §10: C1–C8, each assigned to the item that owns its surface,
+  green before G5.
+- Decisions D-049 through D-054.
+
+## Review evidence
+
+An independent reviewer audited revision 1 against `SPEC.md`, `ADAPTERS.md`, `src/cli.rs`, and
+`src/config.rs` and found **7 blockers and 5 major defects**. Revision 2 resolves all twelve and D-054
+records the changes:
+
+- G1 bar reframed as a test commitment (the old bar required tests for unbuilt code).
+- `upgrade --to 4` rewrites `requires-base`; compatibility matrix made explicit (the old matrix would
+  have made every v2/v3 repo unreadable).
+- `session.tool.path` added and `truncated` moved to a reserved envelope field (the closed attribute
+  set contradicted mandatory path redaction and truncation).
+- Metric-bearing events now require a resolvable signed receipt; observe spool introduced (unsigned
+  events could fabricate `verified_change_rate`).
+- DSSE scope pinned (PAE, payload types, `keyid`) and index rollback protection added.
+- Runner descriptor unified on `[run.runners.<name>]`; exit codes mapped; `[budget]` single-source.
+- `approval.request` added; grouped metric descriptors; `work_item` required on run/verifier/approval
+  events.
+- RFC 8785 JCS for event ids; backfill ordering permitted.
+- Field-proven registry score deferred to v3.1 (it required central aggregation); `W-0073` leaves v3.0.
+- Retention enforced only by an explicit `observe prune`; rollups carry a schema id and watermark.
+
+## What this does not approve
+
+Implementation quality, spend beyond the Phase 0 budget, or any decision gate after G1 (G2–G5 each
+require their own approval). Contract changes after this point require an ADR and Lead sign-off.

@@ -21,6 +21,36 @@ id = "never-push-default-branch"
 kind = "standing-denial"
 description = "Never push directly to the repository default branch."
 
+[[gates]]
+id = "contract-freeze"
+kind = "stage-approval"
+description = "Freeze the v3.0 interface contract before implementation fans out."
+satisfied-by = "approvals/contract-freeze.md"
+
+[[gates]]
+id = "observe-proof"
+kind = "stage-approval"
+description = "Prove outcome metrics agree with a human audit before they gate anything."
+satisfied-by = "approvals/observe-proof.md"
+
+[[gates]]
+id = "fleet-safety"
+kind = "stage-approval"
+description = "Prove fleet scan and remediation are plan-first, capped, scoped, and receipted."
+satisfied-by = "approvals/fleet-safety.md"
+
+[[gates]]
+id = "runtime-safety"
+kind = "stage-approval"
+description = "Prove supervised runs respect budget caps and the kill switch."
+satisfied-by = "approvals/runtime-safety.md"
+
+[[gates]]
+id = "release"
+kind = "stage-approval"
+description = "Release v3.0.0 only with S1-S10 green and audit dispositions recorded."
+satisfied-by = "approvals/release.md"
+
 [security]
 deny-read-paths = [
     ".env",

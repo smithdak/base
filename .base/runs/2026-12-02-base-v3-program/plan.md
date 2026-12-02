@@ -29,7 +29,7 @@ contract, on an integration branch, with independent verification and a standing
 
 | | |
 |---|---|
-| Work items | 37 (`W-0050`–`W-0086`) across 6 epics |
+| Work items | 36 active (`W-0050`–`W-0086`; `W-0073` deferred to v3.1) across 6 epics |
 | Calendar | 6.5 weeks of agent time at 6–10 concurrent agents |
 | Budget | **$750–900** ceiling; base estimate $610–800 |
 | Human gates | 6 (`G0` plan, `G1` contract, `G2` observe, `G3` fleet, `G4` runtime, `G5` release) |
@@ -49,7 +49,7 @@ tether, drift checks) and an inert feedback channel (`session.jsonl` from Hook P
 highest-leverage dollar is the one that closes that loop. Breadth without feedback produces a
 beautiful, over-engineered CLI; feedback produces a product.
 
-**What the money buys.** Roughly 37 work items of the size that took Base from `0.1` to `2.0` —
+**What the money buys.** Roughly 36 work items of the size that took Base from `0.1` to `2.0` —
 another full major version plus an ecosystem — provided the work is aimed at the loops that
 compound. This plan aims it there and refuses the two traps: adapter breadth for its own sake, and
 governance theater that measures hygiene instead of outcomes.
@@ -213,7 +213,7 @@ handled by rollups and streaming scans, not by an embedded DB (proven at 1M even
 |---|---|---|
 | `base.event/v1` | envelope `{schema,id,ts,type,session,run,work_item,harness,attrs}`; types `session.tool`, `run.start`, `run.end`, `verifier.result`, `approval`, `work.move`, `cost.tick` | Architect |
 | `base.metrics/v1` | named metrics with unit, window, formula id, `status: ok\|inconclusive` | Observe |
-| `base.runner/v1` | descriptor TOML `{name,argv,env,event_source,capabilities,version}`; NDJSON events; exit codes | Runtime |
+| `base.runner/v1` | `[run.runners.<name>]` authoritative, `.base/runners/<name>.toml` identical; `{command, args, cwd, env(names), event-source, event-file, heartbeat-seconds, capabilities}`; NDJSON events; mapped exit codes | Runtime |
 | `base.registry/v1` | `pack.md` v2 frontmatter: `schema`, `requires-base`, `capabilities`, `dependencies`, `provenance`, `checksum` | Registry |
 | Adapter class | `render` (static output) · `hook` (lifecycle binding) · `runtime` (harness executes Base directly) | Architect |
 | Config v4 | `[observe] [fleet] [run] [budget] [registry]`, unknown fields rejected | Architect |
@@ -284,6 +284,7 @@ against the adapter treadmill consuming the program budget.
 | **D-051** | Supervisor mode amends D-006: Base may supervise a delivery loop it does not own; inference stays with the harness. | `base run` is in scope; guardrails and budget become runtime controls. |
 | **D-052** | Schema v4 and the adapter-class taxonomy (`render`/`hook`/`runtime`). | Additive migration; DSH as first runtime target; explicit rule against hand-written adapters. |
 | **D-053** | Verification-first release gates: mutation, fuzzing, differential conformance, and benchmarks are required at G5, not optional. | Raises cost per item; raises the ceiling on everything agents can safely change. |
+| **D-054** | Contract revision 2 after independent review: test commitment, `requires-base` rewrite, event authenticity, registry anti-rollback, unified runner descriptor, JCS ids, field score deferred. | Frozen contract at G1 reflects the review; `W-0073` leaves v3.0. |
 
 Alternatives considered and rejected: a hosted SaaS control plane (breaks portability and trust);
 SQLite event store (dependency + opaque diffs); eighth and ninth render adapters (maintenance
@@ -344,7 +345,7 @@ before anyone fans out.
 - **Persistent squads** are subagents with their own worktrees, messaged through `send_message`.
   They keep context across items within a phase.
 - **`workflow` fan-out** handles the embarrassingly parallel work: auditing all seven adapter
-  surfaces, reviewing 37 item outcomes for evidence, sweeping docs for drift, triaging red-team
+  surfaces, reviewing 36 item outcomes for evidence, sweeping docs for drift, triaging red-team
   findings, and generating migration fixtures. Fan out, then aggregate.
 - **Parallel independent verification**: every item gets a second agent that did not write it, run
   as a separate workflow stage so the reviewer cannot see the author's reasoning.
@@ -378,7 +379,7 @@ before anyone fans out.
 | **E0** | Foundation & verification uplift | 0 | 7 | contract, fuzzing, mutation, fixtures, DSH target |
 | **E1** | Observe | 1 | 7 | outcome metrics an operator trusts |
 | **E2** | Fleet | 2a | 6 | org-scale posture and remediation |
-| **E3** | Registry | 2b | 5 | signed, discoverable, proven packs |
+| **E3** | Registry | 2b | 4 | signed, discoverable packs |
 | **E4** | Run | 3 | 6 | supervised delivery with budget + evidence |
 | **E5** | Harden & release | 4 | 6 | v3.0.0, audited, documented, shipped |
 
@@ -409,7 +410,7 @@ before anyone fans out.
 | W-0070 | Pack manifest v2 (capabilities, deps, provenance, checksum) | Registry | W-0055 | 2b |
 | W-0071 | `base registry index` / `--verify`, git-backed, offline | Registry | W-0070 | 2b |
 | W-0072 | `base registry publish` (sign, provenance, dry-run) | Registry | W-0071 | 2b |
-| W-0073 | Field-proven score (opt-in, k-anonymity ≥ 5) + trust badges | Registry / Observe | W-0072, W-0058 | 2b |
+| W-0073 | Deferred — field-proven registry score (requires central aggregation; v3.1) | — | — | post-3.0 |
 | W-0074 | Migrate the 5 official packs to manifest v2 | Registry / Docs | W-0070 | 2b |
 | W-0075 | Runner protocol v1 + harness descriptors + fake-runner conformance | Runtime | W-0055 | 3 |
 | W-0076 | `base run start/status/abort` | Runtime | W-0075 | 3 |
@@ -438,7 +439,7 @@ W-0052/53/54 ──────────┴─► W-0081 ─► W-0083 ─►
 ```
 
 Phases 2a (Fleet) and 2b (Registry) run concurrently on separate squads. Phase 1 (Observe) is the
-gating dependency for `W-0077` and `W-0073`, so it must not slip.
+gating dependency for `W-0077`, so it must not slip.
 
 ### 8.4 Phases and exit criteria
 
@@ -451,7 +452,7 @@ Exit: G2 — a human reviews an outcome report over this repo's historical corpu
 synthetic fixture repos and agrees with ≥ 90% of a 20-change sample; every uncertain value is
 `inconclusive`, not guessed.
 
-**Phase 2 — Fleet + Registry (weeks 2.5–4.5, 11 items, $180–230).**
+**Phase 2 — Fleet + Registry (weeks 2.5–4.5, 10 items, $180–230).**
 Exit: G3 — a synthetic org (generated fixture fleet) is scanned, a remediation plan is reviewed, and
 exactly one PR is opened against a sandbox repo with a receipt; registry verifies offline with 10
 signed packs.
@@ -512,10 +513,10 @@ attestation is created with `base attest create`.
 |---|---|---|---|---|
 | 0 Foundation | 1 | 7 | 6 | $90–120 |
 | 1 Observe | 1 | 7 | 6–8 | $120–160 |
-| 2 Fleet + Registry | 2 | 11 | 8–10 | $180–230 |
+| 2 Fleet + Registry | 2 | 10 | 8–10 | $180–230 |
 | 3 Run | 1 | 6 | 8–10 | $130–170 |
 | 4 Harden + Release | 1 | 6 | 6–8 | $90–120 |
-| **Total** | **6.5** | **37** | | **$610–800** |
+| **Total** | **6.5** | **36** | | **$610–800** |
 | Ceiling incl. 15% reserve | | | | **$750–900** |
 
 Assumptions: ~$16–22 of agent time per work item at the observed item size, scaled for the higher
@@ -550,7 +551,7 @@ trustworthy measurement layer.
 
 ## 13. Definition of done
 
-- [ ] All 37 items closed with evidence and independent reviewer verdicts
+- [ ] All 36 active items closed with evidence and independent reviewer verdicts
 - [ ] S1–S10 green, reproducible from a clean clone
 - [ ] `v3` merged to `main`; `3.0.0` tagged; action `@v3` live
 - [ ] Schema v4 documented; v2/v3 repos upgrade with zero manual edits

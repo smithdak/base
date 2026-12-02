@@ -76,6 +76,11 @@ Native Cursor subagents are available under `.cursor/agents/`.
 
 - **plan-approval** (`partial-hook`): Do not execute until the user explicitly approves the written plan.
 - **never-push-default-branch** (`native-hook`): Never push directly to the repository default branch.
+- **contract-freeze** (`partial-hook`): Freeze the v3.0 interface contract before implementation fans out.
+- **observe-proof** (`partial-hook`): Prove outcome metrics agree with a human audit before they gate anything.
+- **fleet-safety** (`partial-hook`): Prove fleet scan and remediation are plan-first, capped, scoped, and receipted.
+- **runtime-safety** (`partial-hook`): Prove supervised runs respect budget caps and the kill switch.
+- **release** (`partial-hook`): Release v3.0.0 only with S1-S10 green and audit dispositions recorded.
 - The repository default branch is `main`.
 
 ## Security Policy

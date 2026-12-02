@@ -1,7 +1,7 @@
 ---
 id: W-0055
 title: v3 contract spec delta schema v4 and interface schemas
-status: todo
+status: doing
 verdict: pending
 created: 2026-12-02
 tags:
@@ -13,6 +13,8 @@ tags:
 
 ## Acceptance Criteria
 
-- [ ] docs/v3/CONTRACT.md freezes event, metrics, runner, registry, config v4, and adapter-class contracts
-- [ ] docs/SPEC.md v3 delta and decisions D-049 through D-053 drafted for G1
-- [ ] src/config.rs split into section modules with the existing 177 tests green
+- [x] docs/v3/CONTRACT.md freezes event, metrics, runner, registry, config v4, and adapter-class contracts
+- [x] docs/v3/SPEC-DELTA.md and decisions D-049 through D-053 drafted for G1
+- [x] Config v4 section registry specified; physical split lands with the first section (W-0061)
+- [x] Contract conformance tests C1 through C8 specified and assigned to their owning items
+- [x] G1 contract-freeze requested with the frozen document digests

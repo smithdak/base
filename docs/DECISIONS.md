@@ -713,3 +713,45 @@ to. Newest entries at the bottom.
 - **Context:** Local `never-push-default-branch` hooks cannot enforce server-side Git branch protection, and enterprise fleet operators need actionable remediation plans and multi-repo population completeness proofs without standing up a hosted database.
 - **Decision:** Add declarative `[scm]` contracts to `.base/base.toml` plus `base scm export` (compiling GitHub Repository Ruleset JSON) and `base scm check [--repo | --snapshot]` (drift-checking branch protection, bypass actors, required reviews, stale review dismissal, code owners, and required status checks). Extend `base ingest --fleet` with `--remediate` (prioritized GitOps command plans) and `base attest reconcile` with `--fleet <DIR>` (org-wide population reconciliation packets in JSON/Markdown/HTML), and update `action.yml` to `v2`.
 - **Commits us to:** Keeping server-side SCM governance and multi-repo compliance proofs zero-server, offline-testable via snapshots, and honestly reported.
+
+## D-049: Outcomes become the fourth pillar, with git-native telemetry
+
+- **Status:** proposed (2026-12-02, pending G1)
+- **Context:** v2.0 measures conformance — sprawl, portability, governance — but nothing answers whether agent-assisted delivery actually worked, what it cost, or whether the operating model is improving. Hook Protocol `2` already records secret-free `session.jsonl`, and nothing reads it back. Adoption also stalls without evidence of value: a governance scorecard proves tidiness, not delivery.
+- **Decision:** Add **Outcomes** as the fourth pillar and make `base.event/v1` telemetry first-class and git-native. Events are append-only NDJSON under `.base/observe/`, aggregated into deterministic rollups, and reported through `base observe` as `base.metrics/v1` descriptors that are `ok` or `inconclusive`. Events are deny-by-default: no content, prompts, command strings, output, secrets, or absolute paths. New repositories created by `base start`/`init --project` default `[observe].enabled = true`; upgraded repositories default `false` and require explicit opt-in. Until an external fleet exists, outcome studies are repository-local (this repository plus synthetic fixtures) and labelled as such.
+- **Commits us to:** Content-free event schemas enforced by a redaction corpus, fail-closed redaction, no hosted dependency for telemetry, `inconclusive` over guessed values, and outcome metrics that never gate a release before the G2 agreement study.
+
+## D-050: The fleet control plane is optional, self-hosted, and git-backed
+
+- **Status:** proposed (2026-12-02, pending G1)
+- **Context:** `base ingest --fleet` can walk a local directory, but organizations need posture across repositories they do not have cloned, trend over time, and remediation that lands as reviewable pull requests. A hosted database would break Base's portability and trust model — the same property that makes the proof graph credible.
+- **Decision:** `base fleet` reads organizations through the GitHub API (via `gh` when present, otherwise a scoped token), caches locally, and commits signed snapshots for trend. Remediation is plan-first: `--plan` emits a machine-readable campaign, and `--apply` requires an explicit flag, a PR cap, a scoped token, and produces a receipt. Org policy is a versioned pack adopted by pinned reference, compared with `base fleet policy --check`; there is no hidden central state. A hosted dashboard, if ever offered, is a read-only projection of git artifacts.
+- **Commits us to:** No required server, tokens read only from the environment, read-only fleet mode by default, dry-run remediation by default, and every fleet write cryptographically receipted.
+
+## D-051: Supervisor mode amends D-006 — Base may supervise a loop it does not own
+
+- **Status:** proposed (2026-12-02, pending G1) — amends D-006
+- **Context:** D-006 correctly established that the harness owns model inference and Base is plumbing. But gates, budgets, and evidence cannot be enforced from outside a loop that Base does not control, and v2.0's hook protocol, session state, and runner-agnostic CLI make supervision practical. The product gap is not inference; it is enforced, measured delivery.
+- **Decision:** Add `base run`, a **supervisor** that spawns a declared runner (`base.runner/v1`), streams `base.event/v1`, applies gates and risk tiers, enforces `[budget]` caps, and writes a receipt. Base MUST NOT contain model inference, prompt construction, or provider integrations. A run cannot start without at least one budget cap; the kill switch is mandatory and always produces an `aborted` receipt. Harness adapters stay replaceable, including DSH as the reference runner.
+- **Commits us to:** No model code in Base, budget-capped runs only, kill and stall always receipted, resume idempotent by event id, and the harness remaining a swappable dependency rather than a platform lock-in.
+
+## D-052: Schema v4 and the adapter-class taxonomy (`render` / `hook` / `runtime`)
+
+- **Status:** proposed (2026-12-02, pending G1)
+- **Context:** v3.0 adds five config sections, and the seventh target (DSH) is not a file-rendering harness: it can read canon at execution time. Treating every target as a render target invites a maintenance treadmill — six adapters already account for the largest volatile surface in the codebase.
+- **Decision:** Introduce schema `version = 4` with `[observe]`, `[fleet]`, `[run]`, `[budget]`, and `[registry]`, additive and optional, `requires-base = ">=3.0.0, <4.0.0"`. Classify adapters as `render` (compile to managed files), `hook` (lifecycle binding), or `runtime` (harness consumes `base canon export --json` with a rendered fallback). Forbid hand-written adapters for new targets: a target must pass the conformance suite for its declared class.
+- **Commits us to:** Additive atomic migration via `base upgrade --to 4`, schema v3 repositories remaining valid, honest per-surface fidelity for every class, and a hard gate against adapter sprawl.
+
+## D-053: Verification-first release gates
+
+- **Status:** proposed (2026-12-02, pending G1)
+- **Context:** Autonomous improvement is bounded by the strength of the verifier, and v2.0's strongest surfaces are also its least adversarially tested: a 5,800-line hook parser with no fuzzing, six adapters with no differential fixtures, and an ingest scorer with no calibration. Shipping v3.0 on the existing 177 tests alone would let agent throughput outrun the checks.
+- **Decision:** Make verification strength a release gate: mutation score ≥ 80% on `config`, `capability`, `integrity`, and `pack`; 100k fuzz executions with zero crashes for pre-tool and observe hooks; golden conformance fixtures for all seven targets; explicit performance budgets; and the eight contract conformance tests C1–C8 **committed at G1 and green before G5**. Every fixed bypass becomes a permanent regression seed.
+- **Commits us to:** No release below the mutation threshold, a fuzz corpus that only grows, conformance fixtures stamped with a verified-as-of date, and benchmark regressions treated as failures rather than observations.
+
+## D-054: Contract revision 2 after independent adversarial review
+
+- **Status:** accepted (2026-12-02), pre-G1
+- **Context:** An independent reviewer audited contract rev 1 against `SPEC.md`, `ADAPTERS.md`, `src/cli.rs`, and `src/config.rs` and found seven blockers and five major defects: a G1 bar that required tests for code not yet built; a `requires-base` trap that made every v2/v3 repository unreadable under Base 3.0; closed attribute sets that contradicted mandatory path normalization and truncation; unsigned metric events that let a supervised agent fabricate `verified_change_rate`; three conflicting runner descriptor field sets; ambiguous DSSE scope with no anti-rollback; a metric with no request event and an unrepresentable grouped metric; and an export schema that would have broken the spec tether.
+- **Decision:** Revise the contract to rev 2: reframe §10 as a test commitment (frozen at G1, green before G5); rewrite `requires-base` in `upgrade --to 4` and make the compatibility matrix explicit; add `session.tool.path` and a reserved `truncated` envelope field; gate metric-bearing events on resolvable signed receipts and introduce the observe spool; pin DSSE PAE/payload types/`keyid` and add `index_version`/`previous_sha256` anti-rollback; add `approval.request`, grouped metric descriptors, and required `work_item` on run/verifier/approval events; unify the runner descriptor on `[run.runners.<name>]` with kebab-case keys, map runner exit codes to `base run`'s 0/1/2, and make `[budget]` the single cap source; adopt RFC 8785 JCS for ids and permit backfill ordering; and defer the field-proven registry score to v3.1 because it requires central aggregation.
+- **Commits us to:** Frozen contract rev 2 at G1, `W-0073` deferred out of v3.0, C1–C8 ownership recorded in the contract, and every future contract change carrying its own ADR and tests.

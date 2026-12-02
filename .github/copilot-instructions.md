@@ -71,6 +71,11 @@ Native GitHub Copilot custom agents are available under `.github/agents/`.
 
 - **plan-approval** (`hybrid-hook`): Do not execute until the user explicitly approves the written plan.
 - **never-push-default-branch** (`native-hook`): Never push directly to the repository default branch.
+- **contract-freeze** (`hybrid-hook`): Freeze the v3.0 interface contract before implementation fans out.
+- **observe-proof** (`hybrid-hook`): Prove outcome metrics agree with a human audit before they gate anything.
+- **fleet-safety** (`hybrid-hook`): Prove fleet scan and remediation are plan-first, capped, scoped, and receipted.
+- **runtime-safety** (`hybrid-hook`): Prove supervised runs respect budget caps and the kill switch.
+- **release** (`hybrid-hook`): Release v3.0.0 only with S1-S10 green and audit dispositions recorded.
 - The repository default branch is `main`.
 
 ## Security Policy
