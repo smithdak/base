@@ -16,6 +16,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   replacing the vendored copy and rehashing the lockfile.
 - Regression tests: `tests/hardening.rs`, `tests/pack_migrate.rs`.
 
+### Performance
+
+- Observe ingest batches per partition instead of opening the file per event: 1,000,000 synthetic
+  events now ingest in **10.6 s** on the reference machine (was 904 s in v3.0.0), with the same
+  redaction, dedupe, spool-drain, and reparse assertions.
+
 ## [3.0.0] - 2026-12-02
 
 The fourth pillar: **outcomes**. Base now records what a repository actually delivered and what a

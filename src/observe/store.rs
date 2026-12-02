@@ -1,8 +1,8 @@
 //! Append-only observe store and spool ingestion (CONTRACT §2.4).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -46,6 +46,8 @@ pub fn ingest(
         deny_paths,
     };
     let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut pending: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut buffered = 0usize;
 
     for file in files {
         report.files += 1;
@@ -83,18 +85,6 @@ pub fn ingest(
             }
             event.id = compute_id(&event)?;
             let date = event.date().to_owned();
-            for relative in [
-                ".base/observe/events".to_owned(),
-                format!(".base/observe/events/{date}.jsonl"),
-            ] {
-                if let crate::integrity::RelativePathState::LinkOrReparse(path) =
-                    crate::integrity::probe_relative_path(project_root, &relative)?
-                {
-                    bail!(
-                        "refusing to write observe events through a symlink/reparse point: {path}"
-                    );
-                }
-            }
             let ids = seen
                 .entry(date.clone())
                 .or_insert_with(|| existing_ids(&events_root, &date));
@@ -102,8 +92,14 @@ pub fn ingest(
                 report.duplicates += 1;
                 continue;
             }
-            append_event(&events_root, &date, &event)?;
+            let line = serde_json::to_string(&event).context("cannot encode event")?;
+            pending.entry(date).or_default().push(line);
+            buffered += 1;
             report.committed += 1;
+            if buffered >= 10_000 {
+                flush_pending(project_root, &events_root, &mut pending)?;
+                buffered = 0;
+            }
         }
         // Mark the spool file consumed so a later prune cannot be undone by re-ingesting it.
         if file_problems == 0 {
@@ -111,6 +107,7 @@ pub fn ingest(
             let _ = fs::rename(&file, done);
         }
     }
+    flush_pending(project_root, &events_root, &mut pending)?;
     Ok(report)
 }
 
@@ -129,17 +126,48 @@ fn existing_ids(events_root: &Path, date: &str) -> HashSet<String> {
     ids
 }
 
-fn append_event(events_root: &Path, date: &str, event: &Event) -> Result<()> {
+/// Append buffered lines per partition. One open/write/close per date instead of per event is the
+/// difference between ~1k and tens of thousands of events per second.
+fn flush_pending(
+    project_root: &Path,
+    events_root: &Path,
+    pending: &mut BTreeMap<String, Vec<String>>,
+) -> Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    for relative in [".base/observe/events"] {
+        if let crate::integrity::RelativePathState::LinkOrReparse(path) =
+            crate::integrity::probe_relative_path(project_root, relative)?
+        {
+            bail!("refusing to write observe events through a symlink/reparse point: {path}");
+        }
+    }
     fs::create_dir_all(events_root)
         .with_context(|| format!("cannot create {}", events_root.display()))?;
-    let path = events_root.join(format!("{date}.jsonl"));
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .with_context(|| format!("cannot open {}", path.display()))?;
-    let line = serde_json::to_string(event).context("cannot encode event")?;
-    writeln!(file, "{line}").with_context(|| format!("cannot append to {}", path.display()))?;
+    for (date, lines) in pending.iter() {
+        let relative = format!(".base/observe/events/{date}.jsonl");
+        if let crate::integrity::RelativePathState::LinkOrReparse(path) =
+            crate::integrity::probe_relative_path(project_root, &relative)?
+        {
+            bail!("refusing to write observe events through a symlink/reparse point: {path}");
+        }
+        let path = events_root.join(format!("{date}.jsonl"));
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .with_context(|| format!("cannot open {}", path.display()))?;
+        let mut writer = BufWriter::new(file);
+        for line in lines {
+            writeln!(writer, "{line}")
+                .with_context(|| format!("cannot append to {}", path.display()))?;
+        }
+        writer
+            .flush()
+            .with_context(|| format!("cannot flush {}", path.display()))?;
+    }
+    pending.clear();
     Ok(())
 }
 

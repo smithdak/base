@@ -104,12 +104,12 @@ in the run folder.
 | Surface | Fixture | Result |
 |---|---|---|
 | Fleet scan | 1,000 repos (800 governed / 150 legacy / 50 unmanaged) | cold 1.0 s, warm 0.11 s, 0 errors, 1,000 cache hits |
-| Observe ingest | 1,000,000 events (221 MB spool) | 904 s (~1,100 events/s), 1,000,000 committed, 0 duplicates |
+| Observe ingest | 1,000,000 events (221 MB spool) | 10.6 s (~94,000 events/s), 1,000,000 committed, 0 duplicates |
 | Sync | second run | 0 files written, 25 unchanged, `AGENTS.md` mtime unchanged |
 
-These are single-machine Windows measurements, not service-level guarantees. The 1M ingest rate is
-slow enough to matter for very large corpora and is recorded as a v3.1 performance follow-up rather
-than smoothed over.
+These are single-machine Windows measurements, not service-level guarantees. v3.0.0 ingested the same
+1M-event corpus in 904 s (~1,100 events/s) because it opened the partition file per event; v3.0.1
+batches per partition and measures 10.6 s, roughly 85× faster, with the same assertions.
 
 ## Not covered
 

@@ -1,0 +1,11 @@
+{
+  "binary": "target\\release\\base.exe",
+  "host": "nt",
+  "observe": {
+    "events": 200000,
+    "spool_mb": 44.2,
+    "ingest_seconds": 1.487,
+    "committed": 200000,
+    "duplicates": 0
+  }
+}
