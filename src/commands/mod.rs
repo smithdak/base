@@ -69,7 +69,12 @@ pub fn run(cli: Cli) -> Result<()> {
         }
         Command::Observe(args) => {
             let root = find_project_root(&start)?;
-            let _lock = RepositoryLock::project(&root, LockMode::Exclusive)?;
+            let mode = match &args.command {
+                crate::cli::ObserveCommand::Ingest { .. } => LockMode::Exclusive,
+                crate::cli::ObserveCommand::Report { .. }
+                | crate::cli::ObserveCommand::Attribution { .. } => LockMode::Shared,
+            };
+            let _lock = RepositoryLock::project(&root, mode)?;
             observe::run(&root, args, cli.json)
         }
         Command::Adopt(mut args) => {

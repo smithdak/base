@@ -63,7 +63,67 @@ pub fn run(project_root: &Path, args: ObserveArgs, json: bool) -> Result<()> {
                 }
             }
         }
+        ObserveCommand::Attribution { rule } => {
+            let config = crate::config::Config::load(project_root)?;
+            let canon = crate::canon::Canon::load(&crate::base_home()?, project_root, &config)?;
+            let window = resolve_window(None)?;
+            let events = metrics::load_events(project_root)?;
+            let generated_at = chrono::Utc::now()
+                .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                .to_string();
+            let report = crate::observe::attribution::compute(
+                &canon,
+                &events,
+                &window,
+                rule.as_deref(),
+                generated_at,
+            )?;
+            if json {
+                return print_json(&report);
+            }
+            print_attribution(&report);
+            Ok(())
+        }
     }
+}
+
+fn print_attribution(report: &crate::observe::attribution::AttributionReport) {
+    println!(
+        "Base observe attribution — {} → {} ({} tool events)",
+        report.window.from, report.window.to, report.tool_events
+    );
+    println!();
+    println!(
+        "{:<40} {:<12} {:>8} {:>8} {:>8} {:>10}",
+        "RULE", "SCOPE", "TOKENS", "DENIALS", "/100", "TOK/DENY"
+    );
+    for rule in &report.rules {
+        println!(
+            "{:<40} {:<12} {:>8} {:>8} {:>8} {:>10}",
+            rule.id,
+            rule.scope,
+            rule.tokens,
+            rule.denials,
+            format_option(rule.deny_per_100_tool_events),
+            format_option(rule.tokens_per_deny)
+        );
+    }
+    if report.rules.iter().all(|rule| !rule.fired) {
+        println!();
+        println!("no rule denials in this window");
+    }
+    println!();
+    println!("skills (usage not instrumented in base.event/v1):");
+    for skill in &report.skills {
+        println!(
+            "  {:<30} {:>6} tokens  {} resource(s)",
+            skill.id, skill.tokens, skill.resources
+        );
+    }
+}
+
+fn format_option(value: Option<f64>) -> String {
+    value.map_or_else(|| "-".to_owned(), |value| format!("{value}"))
 }
 
 fn resolve_window(since: Option<&str>) -> Result<Window> {

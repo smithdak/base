@@ -555,6 +555,12 @@ pub enum ObserveCommand {
         #[arg(long, value_name = "PATH")]
         repo: Option<PathBuf>,
     },
+    /// Attribute rule and skill context cost against observed denials.
+    Attribution {
+        /// Restrict the report to one rule id.
+        #[arg(long, value_name = "ID")]
+        rule: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
