@@ -41,3 +41,21 @@ cargo mutants --re '^src/capability\.rs' --cargo-test-arg --lib --jobs 4 --timeo
 cargo mutants --timeout 120 --output mutants.out
 python3 scripts/mutation_gate.py mutants.out --min-score 0.80
 ```
+
+## WSL attempt (round 6)
+
+WSL (`agents`, Ubuntu 24.04) already had Rust 1.93 at `~/.cargo/bin`. `cargo-mutants 27.1.0` was
+installed there (the Linux release build itself took ~35 minutes on this host).
+
+A scoped run of `capability.rs` (25 mutants) was copied to `~/base-mut` and started with
+`--jobs 8`. The sandboxed baseline build — the same fresh-target compile that stalled on Windows —
+**exceeded 25 minutes without reaching a single mutant** and was stopped. No score was produced.
+
+## Conclusion
+
+Mutation execution is not viable on this host in either environment. The gate must run on a native
+Linux CI runner (the scheduled workflow), where the build is cached and the runner is not
+I/O-bound. This is an **infrastructure proof gap**, not a code or design gap: the config, the
+workflow, and the score gate are in place and the gate logic is proved against synthetic reports.
+
+Do not claim the mutation gate until a real CI artifact exists.
