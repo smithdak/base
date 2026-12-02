@@ -192,6 +192,15 @@ seals it; running it again re-seals without changing content. Migrate a whole ca
 for d in packs/*/; do base pack seal "$d" --to-v2; done
 ```
 
+An **already-adopted** v1 pack can move to v2 at the same version (versions are otherwise immutable):
+
+```console
+base adopt <id> --upgrade --from <library-dir> --force
+```
+
+`--force` replaces the vendored copy and rehashes `.base/base.lock`; without it, same-version content
+changes are refused. Review `git diff .base/packs/<id>` before committing the migration.
+
 `base adopt` copies the entire pack into `.base/packs/<id>/`, validates any declared `capabilities`
 against observed policy/verifier commands, verifies optional `pack.dsse.json` Ed25519 DSSE
 signatures (`base pack sign`), and records the pack's semantic version, signature provenance, and

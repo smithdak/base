@@ -134,6 +134,11 @@ pub struct AdoptArgs {
     #[arg(long)]
     pub upgrade: bool,
 
+    /// With `--upgrade`: allow replacing an adopted pack whose bytes changed at the same version
+    /// (the v1 -> v2 manifest migration). Review the diff before committing.
+    #[arg(long)]
+    pub force: bool,
+
     /// Adopt directly from a local directory or Git repository URL instead of BASE_HOME.
     #[arg(long, value_name = "SOURCE")]
     pub from: Option<String>,

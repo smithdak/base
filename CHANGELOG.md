@@ -12,7 +12,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Registry `vendor`, `verify`, and lock writes refuse symlink/reparse redirection under
   `.base/registry`.
 - `base pack check` and `base adopt` reject a pack whose `requires-base` excludes the running binary.
-- Regression tests: `tests/hardening.rs`.
+- `base adopt <id> --upgrade --force` migrates an already-adopted v1 pack to v2 at the same version,
+  replacing the vendored copy and rehashing the lockfile.
+- Regression tests: `tests/hardening.rs`, `tests/pack_migrate.rs`.
 
 ## [3.0.0] - 2026-12-02
 

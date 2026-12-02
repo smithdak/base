@@ -221,18 +221,32 @@ pub fn run(project_root: &Path, args: AdoptArgs, json: bool) -> Result<()> {
             }
             if new == old {
                 if incoming.files != installed.files {
-                    bail!(
-                        "pack `{}` version {} changed content; versions are immutable — publish a newer version",
-                        pack_id,
-                        new
-                    );
+                    if !args.force {
+                        bail!(
+                            "pack `{}` version {} changed content; versions are immutable — publish a newer version, or pass --force to migrate a v1 pack to v2 at the same version",
+                            pack_id,
+                            new
+                        );
+                    }
+                    replace(project_root, &mut config, index, &incoming, &files)?;
+                    (
+                        "reinstalled",
+                        vec![
+                            "same-version replacement; review the pack diff and project overrides"
+                                .to_owned(),
+                            "run `base check && base sync`".to_owned(),
+                            "commit the migrated pack, config, and regenerated surfaces together"
+                                .to_owned(),
+                        ],
+                    )
+                } else {
+                    incoming.source = installed.source;
+                    incoming.git_ref = installed.git_ref;
+                    (
+                        "unchanged",
+                        vec!["installed pack already matches the library version".to_owned()],
+                    )
                 }
-                incoming.source = installed.source;
-                incoming.git_ref = installed.git_ref;
-                (
-                    "unchanged",
-                    vec!["installed pack already matches the library version".to_owned()],
-                )
             } else {
                 replace(project_root, &mut config, index, &incoming, &files)?;
                 (
