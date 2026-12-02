@@ -288,6 +288,31 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
 
     let parent = artifact.parent().expect("approval artifact has parent");
     fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
+    let dsse_staged = if let Some(env) = dsse_envelope {
+        let rel_dsse = format!(
+            ".base/runs/{}/{}.dsse.json",
+            args.run,
+            relative.trim_end_matches(".md")
+        );
+        let dsse_dest = project_root.join(&rel_dsse);
+        let dsse_bytes = serde_json::to_vec_pretty(&env)?;
+        let mut dsse_tmp = tempfile::NamedTempFile::new_in(parent).with_context(|| {
+            format!(
+                "cannot reserve temporary DSSE file under {}",
+                parent.display()
+            )
+        })?;
+        std::io::Write::write_all(&mut dsse_tmp, &dsse_bytes)
+            .with_context(|| format!("cannot write {}", dsse_dest.display()))?;
+        dsse_tmp
+            .as_file()
+            .sync_all()
+            .with_context(|| format!("cannot sync {}", dsse_dest.display()))?;
+        Some((rel_dsse, dsse_dest, dsse_tmp))
+    } else {
+        None
+    };
+
     let mut tmp = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("cannot reserve temporary file under {}", parent.display()))?;
     std::io::Write::write_all(&mut tmp, record.as_bytes())
@@ -305,14 +330,11 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
         return Err(err.error).with_context(|| format!("cannot write {}", artifact.display()));
     }
 
-    let dsse_path = if let Some(env) = dsse_envelope {
-        let rel_dsse = format!(
-            ".base/runs/{}/{}.dsse.json",
-            args.run,
-            relative.trim_end_matches(".md")
-        );
-        let dsse_bytes = serde_json::to_vec_pretty(&env)?;
-        let _ = fs::write(project_root.join(&rel_dsse), dsse_bytes);
+    let dsse_path = if let Some((rel_dsse, dsse_dest, dsse_tmp)) = dsse_staged {
+        dsse_tmp
+            .persist_noclobber(&dsse_dest)
+            .map_err(|err| err.error)
+            .with_context(|| format!("cannot publish DSSE sidecar {}", dsse_dest.display()))?;
         Some(rel_dsse)
     } else {
         None

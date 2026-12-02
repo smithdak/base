@@ -252,14 +252,26 @@ pub fn verify_pack_signature(
     let actual_files = collect_hashes(root)?;
     let actual_tree = pack_tree_digest(&actual_files);
 
-    let payload_bytes = if trusted_keys.is_empty() {
-        B64.decode(envelope.payload.trim())
-            .context("invalid base64 payload in pack.dsse.json")?
-    } else {
-        let (_kid, bytes) = verify_dsse_envelope(&envelope, trusted_keys).with_context(|| {
-            format!("pack `{}` DSSE signature verification failed", manifest.id)
+    let (verified_key_id, payload_bytes) = if trusted_keys.is_empty() {
+        let first_sig = envelope.signatures.first().ok_or_else(|| {
+            anyhow::anyhow!(
+                "pack.dsse.json for `{}` contains no signatures",
+                manifest.id
+            )
         })?;
-        bytes
+        if first_sig.sig.trim().is_empty() || first_sig.keyid.trim().is_empty() {
+            bail!(
+                "pack.dsse.json for `{}` contains malformed signature metadata (empty keyid or sig)",
+                manifest.id
+            );
+        }
+        let bytes = B64
+            .decode(envelope.payload.trim())
+            .context("invalid base64 payload in pack.dsse.json")?;
+        (first_sig.keyid.trim().to_owned(), bytes)
+    } else {
+        verify_dsse_envelope(&envelope, trusted_keys)
+            .with_context(|| format!("pack `{}` DSSE signature verification failed", manifest.id))?
     };
 
     let stmt: serde_json::Value = serde_json::from_slice(&payload_bytes)
@@ -310,11 +322,7 @@ pub fn verify_pack_signature(
         );
     }
 
-    let key_id = envelope
-        .signatures
-        .first()
-        .map(|s| s.keyid.clone())
-        .unwrap_or_default();
+    let key_id = verified_key_id;
     if trusted_keys.is_empty() {
         Ok(PackSignatureStatus::UnverifiedNoKey { key_id })
     } else {

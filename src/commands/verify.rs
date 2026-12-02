@@ -241,6 +241,28 @@ pub fn run(project_root: &Path, args: VerifyArgs, json: bool) -> Result<()> {
                 report.signature = Some(sig);
             }
 
+            let dsse_staged =
+                if let (Some(env), Some(dsse_rel)) = (dsse_envelope, &report.dsse_path) {
+                    let dsse_dest = project_root.join(dsse_rel);
+                    let dsse_bytes = serde_json::to_vec_pretty(&env)?;
+                    let mut dsse_tmp = tempfile::NamedTempFile::new_in(&target.directory)
+                        .with_context(|| {
+                            format!(
+                                "cannot create temp DSSE sidecar in {}",
+                                target.directory.display()
+                            )
+                        })?;
+                    std::io::Write::write_all(&mut dsse_tmp, &dsse_bytes).with_context(|| {
+                        format!("cannot write temp DSSE sidecar for {}", dsse_dest.display())
+                    })?;
+                    dsse_tmp.as_file().sync_all().with_context(|| {
+                        format!("cannot sync temp DSSE sidecar for {}", dsse_dest.display())
+                    })?;
+                    Some((dsse_dest, dsse_tmp))
+                } else {
+                    None
+                };
+
             let source = serde_json::to_vec_pretty(&report)?;
             let mut tmp =
                 tempfile::NamedTempFile::new_in(&target.directory).with_context(|| {
@@ -257,10 +279,13 @@ pub fn run(project_root: &Path, args: VerifyArgs, json: bool) -> Result<()> {
             })?;
             match tmp.persist_noclobber(&dest_path) {
                 Ok(_) => {
-                    if let (Some(env), Some(dsse_rel)) = (dsse_envelope, &report.dsse_path) {
-                        let dsse_dest = project_root.join(dsse_rel);
-                        let dsse_bytes = serde_json::to_vec_pretty(&env)?;
-                        let _ = fs::write(&dsse_dest, dsse_bytes);
+                    if let Some((dsse_dest, dsse_tmp)) = dsse_staged {
+                        dsse_tmp
+                            .persist_noclobber(&dsse_dest)
+                            .map_err(|err| err.error)
+                            .with_context(|| {
+                                format!("cannot publish DSSE sidecar {}", dsse_dest.display())
+                            })?;
                     }
                     break;
                 }

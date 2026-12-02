@@ -8621,6 +8621,22 @@ fn v2_0_signed_packs_and_capability_enforcement() {
         .status
         .success()
     );
+
+    // Malformed pack.dsse.json with empty signatures array -> `pack check` fails fast even without --public-key
+    let sig_file = pack_dir.join("pack.dsse.json");
+    let mut env_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&sig_file).unwrap()).unwrap();
+    env_json["signatures"] = serde_json::json!([]);
+    fs::write(&sig_file, serde_json::to_vec_pretty(&env_json).unwrap()).unwrap();
+    assert!(
+        !base(
+            repo.path(),
+            home.path(),
+            &["pack", "check", pack_dir.to_str().unwrap()]
+        )
+        .status
+        .success()
+    );
 }
 
 #[test]
