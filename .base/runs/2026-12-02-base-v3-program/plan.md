@@ -29,7 +29,7 @@ contract, on an integration branch, with independent verification and a standing
 
 | | |
 |---|---|
-| Work items | 36 active (`W-0050`–`W-0073`, `W-0075`–`W-0086`) across 6 epics; `W-0074` unused |
+| Work items | 36 active (`W-0050`–`W-0085`) across 6 epics |
 | Calendar | 6.5 weeks of agent time at 6–10 concurrent agents |
 | Budget | **$750–900** ceiling; base estimate $610–800 |
 | Human gates | 6 (`G0` plan, `G1` contract, `G2` observe, `G3` fleet, `G4` runtime, `G5` release) |
@@ -113,7 +113,7 @@ v3.0 ships only when every row is green and re-runnable from a clean clone.
 > With no external fleet available at G0, S1 is proven **repository-locally**: this repo's 20
 > historical runs plus three synthetic fixture repos generated from real harness payloads. That is
 > repository-local proof, not production proof, and it is labelled as such everywhere it appears.
-> The adoption campaign in `W-0086` closes the gap after release; until then, outcome metrics ship
+> The adoption campaign in `W-0085` closes the gap after release; until then, outcome metrics ship
 > advisory and never gate a release.
 
 ---
@@ -205,7 +205,7 @@ src/
 - No SQLite, no daemon state, no hidden directory outside `.base/`.
 
 Rationale: a single binary, offline operation, reviewable diffs, and no C dependency. Scale is
-handled by rollups and streaming scans, not by an embedded DB (proven at 1M events in `W-0081`).
+handled by rollups and streaming scans, not by an embedded DB (proven at 1M events in `W-0080`).
 
 ### 5.3 Contracts introduced in Phase 0 (frozen at G1)
 
@@ -412,18 +412,18 @@ before anyone fans out.
 | W-0072 | `base registry publish` (sign, provenance, dry-run) | Registry | W-0071 | 2b |
 | — | Deferred — field-proven registry score (requires central aggregation; v3.1, no item) | — | — | post-3.0 |
 | W-0073 | Migrate packs to manifest v2 (bundled + upgrade path) | Registry / Docs | W-0070 | 2b |
-| W-0075 | Runner protocol v1 + harness descriptors + fake-runner conformance | Runtime | W-0055 | 3 |
-| W-0076 | `base run start/status/abort` | Runtime | W-0075 | 3 |
-| W-0077 | Budget enforcement + cost meter | Runtime | W-0076, W-0058 | 3 |
-| W-0078 | Risk-tiered approval policy | Runtime | W-0076 | 3 |
-| W-0079 | `base run resume` + crash-safe handoff | Runtime | W-0076 | 3 |
-| W-0080 | DSH runner + end-to-end delivery proof (S5) | Runtime / Platform | W-0075, W-0076, W-0077 | 3 |
-| W-0081 | Performance and scale: 1k-repo fleet, 1M observe events, incremental sync | Platform | W-0065, W-0076 | 4 |
-| W-0082 | Schema v4 migration (`base upgrade --to 4`) + compat fixtures | Architect | W-0055 | 4 |
-| W-0083 | Adversarial audit #2 across the full surface | Red team | all | 4 |
-| W-0084 | Docs, website, changelog, migration guide for v3 | Docs | all | 4 |
-| W-0085 | Release v3.0.0: action `@v3`, installers, packages, provenance, attestation | Release | W-0083, W-0084 | 4 |
-| W-0086 | Post-release dogfood on 3 external repos; friction → backlog or v3.0.1 | Lead / Skeptic | W-0085 | 4 |
+| W-0074 | Runner protocol v1 + harness descriptors + fake-runner conformance | Runtime | W-0055 | 3 |
+| W-0075 | `base run start/status/abort` | Runtime | W-0074 | 3 |
+| W-0076 | Budget enforcement + cost meter | Runtime | W-0075, W-0058 | 3 |
+| W-0077 | Risk-tiered approval policy | Runtime | W-0075 | 3 |
+| W-0078 | `base run resume` + crash-safe handoff | Runtime | W-0075 | 3 |
+| W-0079 | DSH runner + end-to-end delivery proof (S5) | Runtime / Platform | W-0074, W-0075, W-0076 | 3 |
+| W-0080 | Performance and scale: 1k-repo fleet, 1M observe events, incremental sync | Platform | W-0065, W-0075 | 4 |
+| W-0081 | Schema v4 migration (`base upgrade --to 4`) + compat fixtures | Architect | W-0055 | 4 |
+| W-0082 | Adversarial audit #2 across the full surface | Red team | all | 4 |
+| W-0083 | Docs, website, changelog, migration guide for v3 | Docs | all | 4 |
+| W-0084 | Release v3.0.0: action `@v3`, installers, packages, provenance, attestation | Release | W-0082, W-0083 | 4 |
+| W-0085 | Post-release dogfood on 3 external repos; friction → backlog or v3.0.1 | Lead / Skeptic | W-0084 | 4 |
 
 ### 8.3 Critical path
 
@@ -432,14 +432,14 @@ W-0055 contract
    │
    ├─► W-0057 ─► W-0058 ─► W-0059 ─► W-0063        (Observe)
    ├─► W-0064 ─► W-0065 ─► W-0066 ─► W-0067        (Fleet)
-   ├─► W-0075 ─► W-0076 ─► W-0077 ─► W-0080        (Run)
+   ├─► W-0074 ─► W-0075 ─► W-0076 ─► W-0079        (Run)
    └─► W-0070 ─► W-0071 ─► W-0072                  (Registry, parallel)
                        │
-W-0052/53/54 ──────────┴─► W-0081 ─► W-0083 ─► W-0085 ─► W-0086
+W-0052/53/54 ──────────┴─► W-0080 ─► W-0082 ─► W-0084 ─► W-0085
 ```
 
 Phases 2a (Fleet) and 2b (Registry) run concurrently on separate squads. Phase 1 (Observe) is the
-gating dependency for `W-0077`, so it must not slip.
+gating dependency for `W-0076`, so it must not slip.
 
 ### 8.4 Phases and exit criteria
 

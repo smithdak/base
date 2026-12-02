@@ -14,6 +14,7 @@ pub mod pack;
 pub(crate) mod process;
 pub mod registry;
 pub mod render;
+pub mod run;
 pub mod templates;
 
 use std::path::{Path, PathBuf};
