@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "__hook",
+              "observe",
+              "--target",
+              "claude"
+            ],
+            "command": "base",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "__hook",
+              "pre-tool",
+              "--target",
+              "claude",
+              "--default-branch",
+              "main"
+            ],
+            "command": "base",
+            "onFailure": "block",
+            "statusMessage": "Checking base gates",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:Bash)$"
+      },
+      {
+        "hooks": [
+          {
+            "args": [
+              "__hook",
+              "pre-tool",
+              "--target",
+              "claude",
+              "--default-branch",
+              "main"
+            ],
+            "command": "base",
+            "onFailure": "block",
+            "statusMessage": "Checking base gates",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:Edit|MultiEdit|Write|NotebookEdit)$"
+      },
+      {
+        "hooks": [
+          {
+            "args": [
+              "__hook",
+              "pre-tool",
+              "--target",
+              "claude",
+              "--default-branch",
+              "main"
+            ],
+            "command": "base",
+            "onFailure": "block",
+            "statusMessage": "Checking base gates",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:mcp__github__.*)$"
+      },
+      {
+        "hooks": [
+          {
+            "args": [
+              "__hook",
+              "pre-tool",
+              "--target",
+              "claude",
+              "--default-branch",
+              "main"
+            ],
+            "command": "base",
+            "onFailure": "block",
+            "statusMessage": "Checking base gates",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:mcp__plugin_.*_github__.*)$"
+      },
+      {
+        "hooks": [
+          {
+            "args": [
+              "__hook",
+              "policy",
+              "guard-shell",
+              "--target",
+              "claude"
+            ],
+            "command": "base",
+            "onFailure": "block",
+            "statusMessage": "Running base policy guard-shell",
+            "timeout": 12,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:Bash)$"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "__hook",
+              "policy",
+              "session-context",
+              "--target",
+              "claude"
+            ],
+            "command": "base",
+            "statusMessage": "Running base policy session-context",
+            "timeout": 12,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Bash(git push * main*)",
+      "Bash(git push * HEAD:main*)"
+    ]
+  }
+}

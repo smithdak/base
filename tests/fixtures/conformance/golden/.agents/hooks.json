@@ -1,0 +1,75 @@
+{
+  "base": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "base __hook observe --target antigravity",
+            "timeout": 5,
+            "type": "command"
+          }
+        ],
+        "matcher": "*"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "base __hook pre-tool --target antigravity --default-branch main",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:run_command)$"
+      },
+      {
+        "hooks": [
+          {
+            "command": "base __hook pre-tool --target antigravity --default-branch main",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:edit_file|replace_file_content|multi_replace_file_content|write_file|write_to_file|create_file)$"
+      },
+      {
+        "hooks": [
+          {
+            "command": "base __hook pre-tool --target antigravity --default-branch main",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:mcp_github_.*|call_mcp_tool)$"
+      },
+      {
+        "hooks": [
+          {
+            "command": "base __hook pre-tool --target antigravity --default-branch main",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:mcp_plugin_.*_github_.*|call_mcp_tool)$"
+      },
+      {
+        "hooks": [
+          {
+            "command": "base __hook policy guard-shell --target antigravity",
+            "timeout": 12,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(?:run_command)$"
+      }
+    ],
+    "SessionStart": [
+      {
+        "command": "base __hook policy session-context --target antigravity",
+        "timeout": 12,
+        "type": "command"
+      }
+    ]
+  }
+}
