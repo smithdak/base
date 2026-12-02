@@ -4,10 +4,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
+use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
-use crate::attest::{DsseEnvelope, load_public_keys, verify_dsse_envelope};
+use crate::attest::{
+    DsseEnvelope, DsseSignature, dsse_pae, key_id_for_verifying_key, load_public_keys,
+    verify_dsse_envelope,
+};
 use crate::integrity::digest;
 
 pub const INDEX_SCHEMA: &str = "base.registry/v1";
@@ -343,5 +349,149 @@ fn write_lock(directory: &Path, lock: &IndexLock) -> Result<()> {
     }
     let text = serde_json::to_string_pretty(lock).context("cannot encode index lock")?;
     fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(())
+}
+
+#[derive(Debug, Serialize)]
+pub struct PublishReport {
+    pub schema: &'static str,
+    pub pack: String,
+    pub version: String,
+    pub digest: String,
+    pub index_version: u64,
+    pub key_id: String,
+    pub dry_run: bool,
+    pub pack_path: String,
+}
+
+pub const PUBLISH_SCHEMA: &str = "base.registry.publish/v1";
+
+pub fn publish(
+    pack_root: &Path,
+    index_dir: &Path,
+    key: &SigningKey,
+    dry_run: bool,
+) -> Result<PublishReport> {
+    let manifest = crate::pack::read_manifest(pack_root)?;
+    if manifest.schema.as_deref() != Some(crate::pack::PACK_SCHEMA_V2) {
+        bail!(
+            "pack `{}` must use `{}` before publishing",
+            manifest.id,
+            crate::pack::PACK_SCHEMA_V2
+        );
+    }
+    let digest = crate::pack::tree_checksum(pack_root)?;
+    match &manifest.checksum {
+        Some(checksum) if *checksum == digest => {}
+        Some(_) => bail!(
+            "pack `{}` checksum does not match its tree; run `base pack seal`",
+            manifest.id
+        ),
+        None => bail!("pack `{}` is not sealed; run `base pack seal`", manifest.id),
+    }
+
+    let index_path = index_dir.join("index.json");
+    let mut index: RegistryIndex = if index_path.is_file() {
+        let bytes = fs::read(&index_path)
+            .with_context(|| format!("cannot read {}", index_path.display()))?;
+        let parsed: RegistryIndex =
+            serde_json::from_slice(&bytes).context("invalid existing index.json")?;
+        validate_index(&parsed)?;
+        parsed
+    } else {
+        RegistryIndex {
+            schema: INDEX_SCHEMA.to_owned(),
+            index_version: 0,
+            updated_at: String::new(),
+            packs: Vec::new(),
+        }
+    };
+
+    let pack_path = format!("packs/{}/{}", manifest.id, manifest.version);
+    let entry = IndexVersion {
+        version: manifest.version.clone(),
+        path: pack_path.clone(),
+        digest: digest.clone(),
+        requires_base: manifest.requires_base.clone(),
+    };
+    match index.packs.iter_mut().find(|pack| pack.id == manifest.id) {
+        Some(pack) => match pack
+            .versions
+            .iter_mut()
+            .find(|version| version.version == manifest.version)
+        {
+            Some(existing) => *existing = entry,
+            None => pack.versions.push(entry),
+        },
+        None => index.packs.push(IndexPack {
+            id: manifest.id.clone(),
+            versions: vec![entry],
+        }),
+    }
+    index.packs.sort_by(|left, right| left.id.cmp(&right.id));
+    index.index_version += 1;
+    index.updated_at = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+
+    let bytes = serde_json::to_vec_pretty(&index).context("cannot encode index")?;
+    let envelope = sign_index(&bytes, key)?;
+
+    if !dry_run {
+        let target = index_dir.join(&pack_path);
+        if target.exists() {
+            fs::remove_dir_all(&target)
+                .with_context(|| format!("cannot replace {}", target.display()))?;
+        }
+        copy_tree(pack_root, &target)?;
+        fs::create_dir_all(index_dir)?;
+        fs::write(&index_path, &bytes)
+            .with_context(|| format!("cannot write {}", index_path.display()))?;
+        let signature_path = index_dir.join("index.json.dsse");
+        let signature = serde_json::to_vec_pretty(&envelope).context("cannot encode signature")?;
+        fs::write(&signature_path, signature)
+            .with_context(|| format!("cannot write {}", signature_path.display()))?;
+    }
+
+    Ok(PublishReport {
+        schema: PUBLISH_SCHEMA,
+        pack: manifest.id,
+        version: manifest.version,
+        digest,
+        index_version: index.index_version,
+        key_id: key_id_for_verifying_key(&key.verifying_key()),
+        dry_run,
+        pack_path,
+    })
+}
+
+fn sign_index(bytes: &[u8], key: &SigningKey) -> Result<DsseEnvelope> {
+    let pae = dsse_pae(INDEX_PAYLOAD_TYPE, bytes);
+    let signature = key.sign(&pae);
+    Ok(DsseEnvelope {
+        payload_type: INDEX_PAYLOAD_TYPE.to_owned(),
+        payload: B64.encode(bytes),
+        signatures: vec![DsseSignature {
+            keyid: key_id_for_verifying_key(&key.verifying_key()),
+            sig: B64.encode(signature.to_bytes()),
+        }],
+    })
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    for entry in WalkDir::new(from) {
+        let entry = entry?;
+        let relative = entry.path().strip_prefix(from)?;
+        let destination = to.join(relative);
+        if entry.file_type().is_dir() {
+            fs::create_dir_all(&destination)?;
+        } else if entry.file_type().is_file() {
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(entry.path(), &destination)
+                .with_context(|| format!("cannot copy {}", entry.path().display()))?;
+        }
+    }
     Ok(())
 }

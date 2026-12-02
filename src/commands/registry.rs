@@ -65,6 +65,37 @@ pub fn run(directory: &Path, args: RegistryArgs, json: bool) -> Result<()> {
             }
             Ok(())
         }
+        RegistryCommand::Publish {
+            pack,
+            index,
+            key_file,
+            dry_run,
+        } => {
+            let index_dir = index.unwrap_or_else(|| directory.join(".base/registry/index"));
+            let key = crate::attest::load_secret_key(key_file.as_deref())?;
+            let report = crate::registry::publish(&pack, &index_dir, &key, dry_run)?;
+            if json {
+                return print_json(&report);
+            }
+            println!(
+                "{} pack {}@{} into index v{} ({}), key {}",
+                if report.dry_run {
+                    "would publish"
+                } else {
+                    "published"
+                },
+                report.pack,
+                report.version,
+                report.index_version,
+                report.digest,
+                report.key_id
+            );
+            println!("  pack path: {}", report.pack_path);
+            if report.dry_run {
+                println!("  dry run: nothing was written");
+            }
+            Ok(())
+        }
     }
 }
 

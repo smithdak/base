@@ -682,6 +682,24 @@ pub enum RegistryCommand {
         #[arg(long = "public-key", value_name = "PATH_OR_KEY")]
         public_keys: Vec<String>,
     },
+    /// Publish a sealed pack into a registry index and sign it.
+    Publish {
+        /// Path to the pack root (the directory containing pack.md).
+        #[arg(long, value_name = "PATH")]
+        pack: PathBuf,
+
+        /// Index directory (defaults to `.base/registry/index`).
+        #[arg(long, value_name = "DIR")]
+        index: Option<PathBuf>,
+
+        /// Path to an Ed25519 secret key file (or set `BASE_ATTEST_KEY`).
+        #[arg(long = "key-file", value_name = "PATH")]
+        key_file: Option<PathBuf>,
+
+        /// Print the planned change without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Args)]
