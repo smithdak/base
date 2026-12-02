@@ -18,6 +18,9 @@ pub const SECRET_KEY_PREFIX: &str = "base-ed25519-secret-v1:";
 pub const PUBLIC_KEY_PREFIX: &str = "base-ed25519-public-v1:";
 pub const IN_TOTO_STATEMENT_TYPE: &str = "https://in-toto.io/Statement/v1";
 pub const AGENT_CHANGE_PREDICATE_TYPE: &str = "https://base.dev/attestation/agent-change/v1";
+pub const VERIFIER_PREDICATE_TYPE: &str = "https://base.dev/attestation/verifier/v2";
+pub const APPROVAL_PREDICATE_TYPE: &str = "https://base.dev/attestation/approval/v2";
+pub const PACK_PREDICATE_TYPE: &str = "https://base.dev/attestation/pack/v2";
 pub const DSSE_PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
 pub const SCHEMA_VERSION: &str = "base.agent-change/v1";
 pub const EMPTY_GIT_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -712,18 +715,139 @@ pub fn sign_statement(
     signing_key: &SigningKey,
     statement: &InTotoStatement,
 ) -> Result<DsseEnvelope> {
-    let payload_bytes = serde_json::to_vec(statement)?;
-    let pae = dsse_pae(DSSE_PAYLOAD_TYPE, &payload_bytes);
+    sign_dsse_json(signing_key, DSSE_PAYLOAD_TYPE, statement)
+}
+
+pub fn sign_dsse_json(
+    signing_key: &SigningKey,
+    payload_type: &str,
+    value: &impl Serialize,
+) -> Result<DsseEnvelope> {
+    let payload_bytes = serde_json::to_vec(value)?;
+    let pae = dsse_pae(payload_type, &payload_bytes);
     let sig = signing_key.sign(&pae);
     let key_id = key_id_for_verifying_key(&signing_key.verifying_key());
     Ok(DsseEnvelope {
-        payload_type: DSSE_PAYLOAD_TYPE.to_owned(),
+        payload_type: payload_type.to_owned(),
         payload: B64.encode(&payload_bytes),
         signatures: vec![DsseSignature {
             keyid: key_id,
             sig: B64.encode(sig.to_bytes()),
         }],
     })
+}
+
+pub fn verify_dsse_envelope(
+    envelope: &DsseEnvelope,
+    trusted_keys: &[TrustedKey],
+) -> Result<(String, Vec<u8>)> {
+    let payload_bytes = B64
+        .decode(envelope.payload.trim())
+        .context("invalid base64 DSSE payload")?;
+    let pae = dsse_pae(&envelope.payload_type, &payload_bytes);
+    if envelope.signatures.is_empty() {
+        bail!("DSSE envelope contains no signatures");
+    }
+    if trusted_keys.is_empty() {
+        bail!("no trusted Ed25519 public keys supplied for DSSE verification");
+    }
+    for sig_entry in &envelope.signatures {
+        let Ok(sig_bytes) = B64.decode(sig_entry.sig.trim()) else {
+            continue;
+        };
+        let Ok(sig_arr): Result<[u8; 64], _> = sig_bytes.try_into() else {
+            continue;
+        };
+        let sig = Signature::from_bytes(&sig_arr);
+        for tk in trusted_keys {
+            if (!sig_entry.keyid.is_empty() && sig_entry.keyid != tk.key_id)
+                || tk.verifying_key.verify(&pae, &sig).is_err()
+            {
+                continue;
+            }
+            return Ok((tk.key_id.clone(), payload_bytes));
+        }
+    }
+    bail!("DSSE signature verification failed against all provided trusted public keys")
+}
+
+/// Detect whether the provided `--key-file` or `BASE_ATTEST_KEY` holds an Ed25519 signing key.
+/// Returns `Ok(None)` when the key file holds a symmetric HMAC secret or no Ed25519 key is set.
+pub fn try_load_ed25519_secret_key(key_file: Option<&Path>) -> Result<Option<SigningKey>> {
+    match key_file {
+        Some(path) => {
+            let content = read_to_string_no_link(path)?;
+            let trimmed = content.trim();
+            let looks_ed25519 = trimmed.starts_with(SECRET_KEY_PREFIX)
+                || (trimmed.starts_with('{') && trimmed.contains(SECRET_KEY_PREFIX));
+            if looks_ed25519 {
+                Ok(Some(parse_secret_key(trimmed)?))
+            } else {
+                Ok(None)
+            }
+        }
+        None => match std::env::var("BASE_ATTEST_KEY") {
+            Ok(val) if !val.trim().is_empty() => Ok(Some(parse_secret_key(&val)?)),
+            _ => Ok(None),
+        },
+    }
+}
+
+pub fn sign_ed25519_bytes(signing_key: &SigningKey, payload: &[u8]) -> (String, String) {
+    let sig = signing_key.sign(payload);
+    let key_id = key_id_for_verifying_key(&signing_key.verifying_key());
+    (key_id, B64.encode(sig.to_bytes()))
+}
+
+pub fn verify_ed25519_bytes(
+    payload: &[u8],
+    sig_b64: &str,
+    signer_key_id: Option<&str>,
+    trusted_keys: &[TrustedKey],
+) -> std::result::Result<String, String> {
+    let sig_bytes = B64
+        .decode(sig_b64.trim())
+        .map_err(|_| "invalid base64 Ed25519 signature".to_owned())?;
+    let sig_arr: [u8; 64] = sig_bytes
+        .try_into()
+        .map_err(|_| "Ed25519 signature must be exactly 64 bytes".to_owned())?;
+    let sig = Signature::from_bytes(&sig_arr);
+    for tk in trusted_keys {
+        if signer_key_id.is_some_and(|kid| !kid.is_empty() && kid != tk.key_id) {
+            continue;
+        }
+        if tk.verifying_key.verify(payload, &sig).is_ok() {
+            return Ok(tk.key_id.clone());
+        }
+    }
+    Err("Ed25519 signature did not verify against any trusted public key".to_owned())
+}
+
+/// Merge repo-configured `[trust]` public keys (resolving relative paths under `project_root`)
+/// with explicit CLI `--public-key` inputs.
+pub fn load_project_trusted_keys(
+    project_root: &Path,
+    configured: &[String],
+    cli_keys: &[String],
+) -> Result<Vec<TrustedKey>> {
+    let mut resolved = Vec::new();
+    for item in configured.iter().chain(cli_keys.iter()) {
+        let trimmed = item.trim();
+        if trimmed.is_empty() || trimmed.starts_with("sha256:") {
+            continue;
+        }
+        if trimmed.starts_with(PUBLIC_KEY_PREFIX) || trimmed.starts_with('{') {
+            resolved.push(trimmed.to_owned());
+        } else {
+            let p = Path::new(trimmed);
+            if p.is_relative() {
+                resolved.push(project_root.join(p).to_string_lossy().into_owned());
+            } else {
+                resolved.push(trimmed.to_owned());
+            }
+        }
+    }
+    load_public_keys(&resolved)
 }
 
 pub fn unsigned_envelope(statement: &InTotoStatement) -> Result<DsseEnvelope> {

@@ -671,3 +671,45 @@ to. Newest entries at the bottom.
   3. **Three-pass project discovery, default-branch detection, & hardening:** Prefer enclosing `.base/base.toml` and `.base/` over nested `.git` directories, auto-detect repository default branches (`origin/HEAD`, local branch, `init.defaultBranch`) on fresh init/start, warn on mismatch in `base doctor`, normalize Windows ADS (`:stream`) and trailing dots/spaces without panicking on UTF-8 boundaries, preserve `[[packs]].ref` on `--upgrade` while restricting `git` protocols to HTTPS/SSH/file/HTTP(user) in batch mode, and downgrade Cursor's shell-only artifact gate to `partial-hook`.
   4. **Supply-chain & Action hardening:** Pin GitHub Actions to full commit SHAs, add release `verify` + build provenance attestations (`actions/attest-build-provenance`), resolve `version: latest` in `action.yml` to the `v1.*` major release track, and enforce `require-signed` implies `verify-log`.
 - **Commits us to:** Signed verifier receipts (`base-verifier-v1`) under `--require-signed`, fail-closed pre-tool hook error containment across targets, honest `partial-hook` Cursor stage-gate reporting, and strict non-regression across all `v1.0.x` adversarial regression suites.
+
+## D-043: Condense external and spec positioning onto three pillars — workflows, guardrails, and proof
+
+- **Status:** accepted (2026-12-02)
+- **Context:** Top-level messaging across `README.md`, `docs/SPEC.md`, `docs/README.md`, and `website/index.html` listed 6–8 internal canon nouns (`rules, agents, skills, pipelines, policies, verifiers, knowledge, and state`) with inconsistent subsets across files. Mixing abstraction levels made the mental model harder to grasp and caused drift whenever new capabilities (`[security]`, `attest`, `[mcp]`, `[scm]`) landed.
+- **Decision:** Standardize top-level positioning onto three outcome-oriented pillars — **workflows** (agents, skills, pipelines, knowledge, multi-session work & handoff state), **guardrails** (rules, `[security]`, `[mcp]`, sandboxes, `[scm]` rulesets, lifecycle hooks, approval gates), and **proof** (verifiers, session flight recorder, signed approvals, in-toto/DSSE change receipts, population reconciliation) — while preserving the exact eight canon kinds in reference docs (`docs/CANON.md`, `docs/SPEC.md §3`).
+- **Commits us to:** Consistent three-pillar framing across `README.md`, `docs/SPEC.md`, `docs/README.md`, `website/index.html`, `Cargo.toml`, and `action.yml`.
+
+## D-044: Schema `version = 3` separates authored intent (`.base/base.toml`) from machine hashes (`.base/base.lock`)
+
+- **Status:** accepted (2026-12-02)
+- **Context:** In schema `version = 2`, machine-written SHA-256 maps (`[packs.files]` and `[generated]`) occupied the majority of `.base/base.toml`, causing frequent merge conflicts across branches whenever teams synced generated surfaces or upgraded packs.
+- **Decision:** Introduce schema `version = 3` (`requires-base = ">=2.0.0, <3.0.0"`), keeping `.base/base.toml` strictly human-authored intent (`targets`, `default_branch`, `gates`, `[security]`, `[trust]`, `[mcp]`, `[scm]`, `[context]`, and `[[packs]]` declarations) and storing all pack file digests, pack signature provenance, and generated surface hashes in an atomically written, control-plane-protected `.base/base.lock` (`version = 1`). Keep legacy `version = 2` repositories readable and provide `base upgrade [--check] [--dry-run]` to migrate atomically.
+- **Commits us to:** Rejecting inline `[generated]` or `[packs.files]` in `version = 3` `base.toml`, protecting `.base/base.lock` in `base __hook pre-tool`, auditing lockfiles in `base log` and `base ingest`, and maintaining a clean `v1.x -> v2.0` upgrade path.
+
+## D-045: Canonical Capability IR, path-scoped rules, context budgets, declarative MCP, and sandbox compilation
+
+- **Status:** accepted (2026-12-02)
+- **Context:** Hardcoding volatile harness tool strings across `render.rs`, `check.rs`, and `hook.rs` created adapter sprawl; always-on root instruction files risked context-window bloat as packs stacked; teams duplicated MCP server configs across six harnesses despite Base already enforcing `[security.mcp]`; and local shell-parsing hooks alone cannot substitute for OS/harness sandboxes.
+- **Decision:** Introduce a canonical Capability IR (`src/capability.rs`: `fs.read`, `fs.write`, `shell.exec`, `git.push`, `mcp.call`, `net.fetch`, `web.search`) and declarative adapter profiles; add optional `paths:` globs on canonical rules compiling natively to `.claude/rules/<id>.md`, `.cursor/rules/<id>.mdc`, and `.github/instructions/<id>.instructions.md` (with honest advisory scope on `AGENTS.md`); audit always-on context token budgets in `base check` against `[context].max-always-on-tokens`; amend `D-015` to allow secret-free declarative `[mcp.<server>]` definitions (`env-vars` names only, never literal secrets) compiled across Claude, Cursor, Copilot/VS Code, Gemini CLI, and Codex; and compile `[security.sandbox]` postures natively to Claude settings and Codex `config.toml`.
+- **Commits us to:** Rejecting literal secrets in `[mcp]` configs, reporting honest `native` vs. `advisory` fidelity per target for scoped rules/MCP/sandboxes, and never emitting MCP/Codex config files unless declared.
+
+## D-046: Hook Protocol `2` session flight recorder and multi-worktree/session state
+
+- **Status:** accepted (2026-12-02)
+- **Context:** Single-slot `.base/state/current-work` assumed one active agent stream per checkout, creating friction for parallel worktrees and subagent swarms, while creating DSSE change receipts required manually passing harness and check flags.
+- **Decision:** Bump hook capabilities to protocol `2` (`["pre-tool", "policy", "observe", "trust-v2"]`) and add fail-open `base __hook observe --target <target>` wired to `PostToolUse`/`AfterTool`/`afterShellExecution` on schema v3 repos with active hooks, appending secret-free tool/capability/path telemetry to `.base/runs/<slug>/session.jsonl`. Extend `base state` with `--session <ID>` (or `BASE_SESSION`), `base state set <id> --run <slug>`, and `base state list`, storing isolated sessions under `.base/state/sessions/<id>/` while preserving the default slot.
+- **Commits us to:** Zero-secret flight-recorder logs, strictly fail-open post-tool observation, symlink-safe session directories, and backward compatibility with protocol `1` probes.
+
+## D-047: Unified asymmetric Ed25519 DSSE proof graph and signed capability-checked packs
+
+- **Status:** accepted (2026-12-02)
+- **Context:** Having symmetric HMAC-SHA256 for `.base/runs/` approvals/verifiers alongside asymmetric Ed25519 DSSE for `base attest` created two disconnected trust models, and vendored packs could execute hook/verifier commands without declared capability manifests or cryptographic signatures.
+- **Decision:** Unify `base verify --sign`, `base approve --sign`, `base log --verify`, and `base attest` on asymmetric Ed25519 in-toto/DSSE (`ed25519-dsse` with companion `.dsse.json` statements, auto-detected alongside legacy `hmac-sha256`), scrub `BASE_ATTEST_KEY` from verifier child environments, add `base attest create --run <slug>` to auto-harvest verifiers/approvals/`session.jsonl`, and introduce declarative `[trust]` policy in `.base/base.toml`. Add optional `capabilities` declarations in `pack.md`, `base pack sign` (`pack.dsse.json`), `base pack check --public-key --require-signed`, and `base adopt` capability + signature enforcement recorded in `.base/base.lock`.
+- **Commits us to:** Cryptographic identity separation between verifier issuers, approvers, and pack authors, offline verification via `[trust].trusted-keys`, and strict rejection of undeclared pack executables or post-signing pack modifications.
+
+## D-048: Forge/SCM ruleset compilation, drift checking, and fleet GitOps/reconciliation
+
+- **Status:** accepted (2026-12-02)
+- **Context:** Local `never-push-default-branch` hooks cannot enforce server-side Git branch protection, and enterprise fleet operators need actionable remediation plans and multi-repo population completeness proofs without standing up a hosted database.
+- **Decision:** Add declarative `[scm]` contracts to `.base/base.toml` plus `base scm export` (compiling GitHub Repository Ruleset JSON) and `base scm check [--repo | --snapshot]` (drift-checking branch protection, bypass actors, required reviews, stale review dismissal, code owners, and required status checks). Extend `base ingest --fleet` with `--remediate` (prioritized GitOps command plans) and `base attest reconcile` with `--fleet <DIR>` (org-wide population reconciliation packets in JSON/Markdown/HTML), and update `action.yml` to `v2`.
+- **Commits us to:** Keeping server-side SCM governance and multi-repo compliance proofs zero-server, offline-testable via snapshots, and honestly reported.

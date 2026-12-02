@@ -77,6 +77,8 @@ pub enum Command {
     Init(InitArgs),
     /// Onboard a repository: scaffold, adopt a pack, validate, and sync.
     Start(StartArgs),
+    /// Upgrade a legacy schema v2 repository to schema v3 (`.base/base.toml` + `.base/base.lock`).
+    Upgrade(UpgradeArgs),
     /// Compile canon into active harness surfaces.
     Sync(SyncArgs),
     /// Validate canon and report gate enforcement fidelity.
@@ -106,7 +108,9 @@ pub enum Command {
     /// Generate an Ed25519 attestation signing keypair.
     Keygen(KeygenArgs),
     /// Create, verify, or reconcile zero-config signed agent-change receipts.
-    Attest(AttestArgs),
+    Attest(Box<AttestArgs>),
+    /// Export or drift-check authoritative Forge/SCM branch protection rulesets against `.base/base.toml`.
+    Scm(ScmArgs),
     /// Internal harness-hook entrypoint.
     #[command(name = "__hook", hide = true)]
     Hook(HookArgs),
@@ -133,6 +137,14 @@ pub struct AdoptArgs {
     /// Check whether installed pack(s) have newer versions in their upstream/library source without modifying disk.
     #[arg(long = "check-updates", conflicts_with = "upgrade")]
     pub check_updates: bool,
+
+    /// Require a valid Ed25519 DSSE pack signature (`pack.dsse.json`) against `[trust]` or `--public-key`.
+    #[arg(long = "require-signed")]
+    pub require_signed: bool,
+
+    /// Trusted Ed25519 public key file path or inline string for verifying `pack.dsse.json`.
+    #[arg(long = "public-key", value_name = "PATH_OR_KEY")]
+    pub public_keys: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -174,6 +186,10 @@ pub struct IngestArgs {
     /// Scan a directory of repositories and aggregate an org-wide Fleet Governance Scorecard.
     #[arg(long)]
     pub fleet: bool,
+
+    /// Emit prioritized per-repository GitOps remediation commands for a `--fleet` audit.
+    #[arg(long, requires = "fleet")]
+    pub remediate: bool,
 }
 
 #[derive(Debug, Args)]
@@ -230,10 +246,24 @@ pub enum PackCommand {
         /// Pack ID (folder name under BASE_HOME/canon/packs/).
         id: String,
     },
-    /// Validate a drafted pack's manifest, paths, and canonical frontmatter before adoption.
+    /// Validate a drafted pack's manifest, capabilities, paths, canonical frontmatter, and optional DSSE signature.
     Check {
         /// Path to the pack root (the directory containing pack.md).
         path: PathBuf,
+        /// Trusted Ed25519 public key file path or inline string for verifying `pack.dsse.json`.
+        #[arg(long = "public-key", value_name = "PATH_OR_KEY")]
+        public_keys: Vec<String>,
+        /// Fail unless `pack.dsse.json` exists and verifies against a trusted public key.
+        #[arg(long = "require-signed")]
+        require_signed: bool,
+    },
+    /// Sign a pack directory with an Ed25519 keypair, writing `pack.dsse.json`.
+    Sign {
+        /// Path to the pack root (the directory containing pack.md).
+        path: PathBuf,
+        /// Path to an Ed25519 secret key file (or set `BASE_ATTEST_KEY`).
+        #[arg(long = "key-file", value_name = "PATH")]
+        key_file: Option<PathBuf>,
     },
 }
 
@@ -290,6 +320,10 @@ pub struct VerifyArgs {
 
 #[derive(Debug, Args)]
 pub struct StateArgs {
+    /// Optional session or worktree identifier (falls back to `BASE_SESSION` env var; omit for default slot).
+    #[arg(long, global = true, value_name = "SESSION")]
+    pub session: Option<String>,
+
     #[command(subcommand)]
     pub command: StateCommand,
 }
@@ -298,12 +332,19 @@ pub struct StateArgs {
 pub enum StateCommand {
     /// Show current work and the durable handoff.
     Show,
-    /// Point current-work at an existing work item.
-    Set { id: String },
+    /// Point current-work at an existing work item (and optionally bind an active run slug).
+    Set {
+        id: String,
+        /// Optional active run slug under `.base/runs/` bound to this session for flight recording.
+        #[arg(long, value_name = "RUN")]
+        run: Option<String>,
+    },
     /// Clear the current-work pointer without deleting the work item.
     Clear,
     /// Emit concise context suitable for a session-start hook.
     Context,
+    /// List the default slot and all active named/worktree sessions.
+    List,
 }
 
 #[derive(Debug, Args)]
@@ -439,7 +480,11 @@ pub struct LogArgs {
     #[arg(long = "key-file", value_name = "PATH")]
     pub key_file: Option<PathBuf>,
 
-    /// Fail verification if any stage-approval artifact is unsigned or cannot be verified with a key.
+    /// Trusted Ed25519 public key file path or inline string for verifying DSSE approvals & verifiers (merged with `[trust].trusted-keys`).
+    #[arg(long = "public-key", value_name = "PATH_OR_KEY")]
+    pub public_keys: Vec<String>,
+
+    /// Fail verification if any stage-approval or bound verifier artifact is unsigned or cannot be verified with a key.
     #[arg(long = "require-signed")]
     pub require_signed: bool,
 }
@@ -492,6 +537,12 @@ pub enum HookCommand {
     Policy {
         id: String,
 
+        #[arg(long)]
+        target: crate::config::Target,
+    },
+    /// Hook Protocol v2 fail-open post-tool session flight recorder.
+    #[command(name = "observe")]
+    Observe {
         #[arg(long)]
         target: crate::config::Target,
     },
@@ -608,6 +659,10 @@ pub struct AttestCreateArgs {
     #[arg(long = "check-result", value_name = "ID=RESULT")]
     pub check_result: Vec<String>,
 
+    /// Harvest verifiers, approvals, and session flight-recorder evidence automatically from `.base/runs/<RUN>/`.
+    #[arg(long, value_name = "RUN")]
+    pub run: Option<String>,
+
     /// Write DSSE JSON receipt to this file path.
     #[arg(long, value_name = "PATH")]
     pub out: Option<PathBuf>,
@@ -674,6 +729,10 @@ pub struct AttestReconcileArgs {
     #[arg(long, value_name = "JSON")]
     pub input: Option<PathBuf>,
 
+    /// Reconcile a directory of per-repository SCM snapshot + receipt bundles into an org-wide fleet rollup.
+    #[arg(long, value_name = "DIR")]
+    pub fleet: Option<PathBuf>,
+
     /// Target branch name (defaults to repository default branch).
     #[arg(long, value_name = "BRANCH")]
     pub branch: Option<String>,
@@ -697,4 +756,47 @@ pub struct AttestReconcileArgs {
     /// Exit non-zero unless populationCompleteness is `affirming`.
     #[arg(long = "fail-on-gaps")]
     pub fail_on_gaps: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct UpgradeArgs {
+    /// Fail non-zero if the repository still needs a schema upgrade without modifying disk.
+    #[arg(long)]
+    pub check: bool,
+
+    /// Preview the v2 -> v3 schema & lockfile migration without modifying disk.
+    #[arg(long = "dry-run")]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ScmArgs {
+    #[command(subcommand)]
+    pub command: ScmCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ScmCommand {
+    /// Export an authoritative GitHub Repository Ruleset JSON compiled from `.base/base.toml`.
+    Export(ScmExportArgs),
+    /// Drift-check live or snapshot SCM branch protection against `.base/base.toml`'s `[scm]` contract.
+    Check(ScmCheckArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ScmExportArgs {
+    /// Write compiled GitHub Ruleset JSON to this path (defaults to stdout).
+    #[arg(long, value_name = "PATH")]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct ScmCheckArgs {
+    /// GitHub repository (`owner/repo`) to query via `gh api`.
+    #[arg(long, value_name = "OWNER/REPO")]
+    pub repo: Option<String>,
+
+    /// Offline SCM snapshot or BranchProtectionPosture JSON file (alternative to `--repo`).
+    #[arg(long, value_name = "JSON")]
+    pub snapshot: Option<PathBuf>,
 }

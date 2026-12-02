@@ -17,7 +17,7 @@ hyphens. Except for skill resources and knowledge, definitions are Markdown with
 
 | Kind | Location | Required frontmatter | Optional frontmatter |
 |---|---|---|---|
-| rule | `rules/*.md` | `id` | `description` |
+| rule | `rules/*.md` | `id` | `description`, `paths` |
 | agent | `agents/*.md` | `id`, `description` | `tools`, `skills`, `access` |
 | skill | `skills/<id>/SKILL.md` | `id`, `description` | none |
 | stage | `pipelines/stages/*.md` | `id` | `description` |
@@ -172,15 +172,34 @@ folders. Its manifest is:
 id: software-delivery
 version: 1.2.0
 description: Reusable evidence-led software delivery operating model.
+capabilities:
+  hooks: true
+  verifiers: true
+  commands: [base]
+  network: false
 ---
 ```
 
-`base adopt` copies the entire pack into `.base/packs/<id>/` and records its semantic version and
-per-file SHA-256 hashes in ordered `[[packs]]` entries. Installed pack drift fails load. Upgrade
-requires a clean installed copy and a strictly newer version; changed bytes under the same version
-are rejected. Put all project changes in `.base/canon/` overrides. Packs are trusted repository
-code: inspect policy and verifier commands before adoption or upgrade because generated lifecycle
-hooks can execute them in a developer or cloud-agent environment.
+`base adopt` copies the entire pack into `.base/packs/<id>/`, validates any declared `capabilities`
+against observed policy/verifier commands, verifies optional `pack.dsse.json` Ed25519 DSSE
+signatures (`base pack sign`), and records the pack's semantic version, signature provenance, and
+per-file SHA-256 hashes in `.base/base.lock` (schema `version = 3`). Installed pack drift fails
+load. Upgrade requires a clean installed copy and a strictly newer version; changed bytes under the
+same version are rejected. Put all project changes in `.base/canon/` overrides. Packs are trusted
+repository code: inspect policy and verifier commands before adoption or upgrade because generated
+lifecycle hooks can execute them in a developer or cloud-agent environment.
+
+### Schema v3 `.base/base.toml` sections (intent) & `.base/base.lock` (hashes)
+
+In schema `version = 3`, `.base/base.toml` stores pure authored intent — `targets`,
+`default_branch`, `[[gates]]`, `[security]` (including optional `[security.sandbox]`), `[trust]`
+(`trusted-keys`, `require-tier`, `require-approval`, `require-verifier-signature`,
+`require-signed-packs`, `allowed-pack-signers`), `[mcp.<server>]` (secret-free `command`/`args` or
+`url` plus `env-vars` names only), `[scm]` (authoritative branch-protection ruleset contract),
+`[context]` (`max-always-on-tokens`), and ordered `[[packs]]` declarations — while `.base/base.lock`
+(`version = 1`) stores machine-owned pack file hashes, pack signature metadata, and `[generated]`
+surface SHA-256 digests. Legacy `version = 2` repositories remain readable and migrate atomically via
+`base upgrade`.
 
 `base init --global --packs-only --force` refreshes bundled pack bytes without touching personal
 seed rules, agents, or stages. Full global `--force` remains a scaffold replacement operation, not

@@ -1,12 +1,19 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
-use crate::canon::split_frontmatter;
+use crate::attest::{
+    DSSE_PAYLOAD_TYPE, DsseEnvelope, IN_TOTO_STATEMENT_TYPE, PACK_PREDICATE_TYPE, TrustedKey,
+    key_id_for_verifying_key, sign_dsse_json, verify_dsse_envelope,
+};
+use crate::canon::{Canon, split_frontmatter};
 use crate::config::{PackRecord, validate_id};
 use crate::integrity::digest;
 
@@ -20,12 +27,52 @@ const CANON_ROOTS: &[&str] = &[
     "verifiers",
 ];
 
+pub const PACK_SIGNATURE_FILE: &str = "pack.dsse.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PackCapabilities {
+    #[serde(default)]
+    pub hooks: bool,
+    #[serde(default)]
+    pub verifiers: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<String>,
+    #[serde(default)]
+    pub network: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PackManifest {
     pub id: String,
     pub version: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<PackCapabilities>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SignedPackInfo {
+    pub pack: String,
+    pub version: String,
+    pub key_id: String,
+    pub signature_path: String,
+    pub tree_digest: String,
+    pub files_signed: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub enum PackSignatureStatus {
+    Unsigned,
+    UnverifiedNoKey {
+        key_id: String,
+    },
+    Verified {
+        key_id: String,
+        envelope_sha256: String,
+    },
 }
 
 pub fn installed_root(project_root: &Path, id: &str) -> PathBuf {
@@ -53,6 +100,231 @@ pub fn read_manifest(root: &Path) -> Result<PackManifest> {
     Ok(manifest)
 }
 
+/// Inspect a pack's parsed canon to derive the commands, hooks, and verifiers it actually requests.
+pub fn observe_capabilities(canon: &Canon) -> PackCapabilities {
+    let mut commands = BTreeSet::new();
+    for policy in canon.policies.values() {
+        if let Some(cmd) = policy.meta.command.first() {
+            commands.insert(cmd.clone());
+        }
+    }
+    for verifier in canon.verifiers.values() {
+        for check in &verifier.meta.checks {
+            if let Some(cmd) = check.run.first() {
+                commands.insert(cmd.clone());
+            }
+        }
+    }
+    PackCapabilities {
+        hooks: !canon.policies.is_empty(),
+        verifiers: !canon.verifiers.is_empty(),
+        commands: commands.into_iter().collect(),
+        network: false,
+    }
+}
+
+/// Verify that if `pack.md` declares a `capabilities` manifest, every observed hook, verifier,
+/// and executable command is explicitly accounted for.
+pub fn validate_capabilities(manifest: &PackManifest, observed: &PackCapabilities) -> Result<()> {
+    let Some(declared) = &manifest.capabilities else {
+        return Ok(());
+    };
+    if observed.hooks && !declared.hooks {
+        bail!(
+            "pack `{}` declares `capabilities.hooks: false` but contains lifecycle policies",
+            manifest.id
+        );
+    }
+    if observed.verifiers && !declared.verifiers {
+        bail!(
+            "pack `{}` declares `capabilities.verifiers: false` but contains verifier suites",
+            manifest.id
+        );
+    }
+    for cmd in &observed.commands {
+        if !declared.commands.iter().any(|c| c == cmd) {
+            bail!(
+                "pack `{}` invokes undeclared executable `{cmd}`; add `{cmd}` to `capabilities.commands` in `pack.md`",
+                manifest.id
+            );
+        }
+    }
+    Ok(())
+}
+
+pub fn pack_tree_digest(files: &BTreeMap<String, String>) -> String {
+    let mut canonical = String::from("base-pack-v2\n");
+    for (path, hash) in files {
+        canonical.push_str(path);
+        canonical.push('\t');
+        canonical.push_str(hash);
+        canonical.push('\n');
+    }
+    digest(canonical.as_bytes())
+}
+
+pub fn sign_pack(root: &Path, signing_key: &SigningKey) -> Result<SignedPackInfo> {
+    let manifest = read_manifest(root)?;
+    let canon = Canon::load_pack_dir(root, &manifest.id).with_context(|| {
+        format!(
+            "pack `{}` failed canonical validation before signing",
+            manifest.id
+        )
+    })?;
+    let observed = observe_capabilities(&canon);
+    validate_capabilities(&manifest, &observed)?;
+    let files = collect_hashes(root)?;
+    let tree_digest = pack_tree_digest(&files);
+    let statement = serde_json::json!({
+        "_type": IN_TOTO_STATEMENT_TYPE,
+        "subject": [{
+            "name": format!("pack/{}@{}", manifest.id, manifest.version),
+            "digest": { "sha256": tree_digest }
+        }],
+        "predicateType": PACK_PREDICATE_TYPE,
+        "predicate": {
+            "id": manifest.id,
+            "version": manifest.version,
+            "description": manifest.description,
+            "capabilities": observed,
+            "files": files
+        }
+    });
+    let envelope = sign_dsse_json(signing_key, DSSE_PAYLOAD_TYPE, &statement)?;
+    let sig_path = root.join(PACK_SIGNATURE_FILE);
+    if let Ok(meta) = fs::symlink_metadata(&sig_path)
+        && crate::integrity::is_link_or_reparse_point(&meta)
+    {
+        bail!(
+            "refusing to overwrite symlink/reparse point {}",
+            sig_path.display()
+        );
+    }
+    let mut encoded = serde_json::to_string_pretty(&envelope)?;
+    encoded.push('\n');
+    fs::write(&sig_path, encoded.as_bytes())
+        .with_context(|| format!("cannot write {}", sig_path.display()))?;
+    let key_id = key_id_for_verifying_key(&signing_key.verifying_key());
+    Ok(SignedPackInfo {
+        pack: manifest.id,
+        version: manifest.version,
+        key_id,
+        signature_path: sig_path.display().to_string().replace('\\', "/"),
+        tree_digest,
+        files_signed: files.len(),
+    })
+}
+
+pub fn verify_pack_signature(
+    root: &Path,
+    trusted_keys: &[TrustedKey],
+) -> Result<PackSignatureStatus> {
+    let sig_path = root.join(PACK_SIGNATURE_FILE);
+    match fs::symlink_metadata(&sig_path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(PackSignatureStatus::Unsigned);
+        }
+        Err(err) => {
+            return Err(err).with_context(|| format!("cannot stat {}", sig_path.display()));
+        }
+        Ok(meta) => {
+            if crate::integrity::is_link_or_reparse_point(&meta) {
+                bail!(
+                    "pack signature {} traverses a symlink or reparse point",
+                    sig_path.display()
+                );
+            }
+            if !meta.is_file() {
+                bail!(
+                    "pack signature {} is not a regular file",
+                    sig_path.display()
+                );
+            }
+        }
+    }
+
+    let raw = crate::integrity::read_to_string_no_link(&sig_path)?;
+    let envelope_sha256 = digest(raw.as_bytes());
+    let envelope: DsseEnvelope = serde_json::from_str(&raw)
+        .with_context(|| format!("invalid DSSE JSON in {}", sig_path.display()))?;
+
+    let manifest = read_manifest(root)?;
+    let actual_files = collect_hashes(root)?;
+    let actual_tree = pack_tree_digest(&actual_files);
+
+    let payload_bytes = if trusted_keys.is_empty() {
+        B64.decode(envelope.payload.trim())
+            .context("invalid base64 payload in pack.dsse.json")?
+    } else {
+        let (_kid, bytes) = verify_dsse_envelope(&envelope, trusted_keys).with_context(|| {
+            format!("pack `{}` DSSE signature verification failed", manifest.id)
+        })?;
+        bytes
+    };
+
+    let stmt: serde_json::Value = serde_json::from_slice(&payload_bytes)
+        .context("invalid in-toto Statement JSON inside pack.dsse.json")?;
+    if stmt
+        .get("predicateType")
+        .and_then(serde_json::Value::as_str)
+        != Some(PACK_PREDICATE_TYPE)
+    {
+        bail!("pack.dsse.json has unexpected predicateType");
+    }
+    let pred = stmt
+        .get("predicate")
+        .context("pack.dsse.json missing predicate")?;
+    if pred.get("id").and_then(serde_json::Value::as_str) != Some(manifest.id.as_str())
+        || pred.get("version").and_then(serde_json::Value::as_str)
+            != Some(manifest.version.as_str())
+    {
+        bail!(
+            "pack.dsse.json manifest identity does not match `{}@{}`",
+            manifest.id,
+            manifest.version
+        );
+    }
+    let signed_files: BTreeMap<String, String> = serde_json::from_value(
+        pred.get("files")
+            .cloned()
+            .context("pack.dsse.json missing predicate.files")?,
+    )
+    .context("invalid predicate.files in pack.dsse.json")?;
+    if signed_files != actual_files {
+        bail!(
+            "pack `{}` files do not match signed manifest in pack.dsse.json (pack was modified after signing)",
+            manifest.id
+        );
+    }
+    let signed_tree = stmt
+        .get("subject")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|s| s.get("digest"))
+        .and_then(|d| d.get("sha256"))
+        .and_then(serde_json::Value::as_str);
+    if signed_tree != Some(actual_tree.as_str()) {
+        bail!(
+            "pack `{}` tree digest mismatch in pack.dsse.json",
+            manifest.id
+        );
+    }
+
+    let key_id = envelope
+        .signatures
+        .first()
+        .map(|s| s.keyid.clone())
+        .unwrap_or_default();
+    if trusted_keys.is_empty() {
+        Ok(PackSignatureStatus::UnverifiedNoKey { key_id })
+    } else {
+        Ok(PackSignatureStatus::Verified {
+            key_id,
+            envelope_sha256,
+        })
+    }
+}
+
 pub fn build_record(root: &Path) -> Result<PackRecord> {
     let manifest = read_manifest(root)?;
     let files = collect_hashes(root)?;
@@ -62,6 +334,8 @@ pub fn build_record(root: &Path) -> Result<PackRecord> {
         description: manifest.description,
         source: None,
         git_ref: None,
+        signer_key_id: None,
+        signature: None,
         files,
     })
 }
@@ -99,6 +373,9 @@ pub fn collect_files(root: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
             .expect("pack entry is below root")
             .to_string_lossy()
             .replace('\\', "/");
+        if relative == PACK_SIGNATURE_FILE {
+            continue;
+        }
         validate_pack_path(&relative)?;
         let normalized = relative.to_ascii_lowercase();
         if let Some(existing) = portable_paths.insert(normalized, relative.clone()) {
@@ -137,7 +414,7 @@ pub fn verify_installed(project_root: &Path, record: &PackRecord) -> Result<()> 
     let manifest = read_manifest(&root)?;
     if manifest.id != record.id || manifest.version != record.version {
         bail!(
-            "adopted pack `{}` manifest differs from .base/base.toml (manifest {} {}, recorded {} {}); re-adopt or restore the recorded files",
+            "adopted pack `{}` manifest differs from recorded pack metadata (manifest {} {}, recorded {} {}); re-adopt or restore the recorded files",
             record.id,
             manifest.id,
             manifest.version,

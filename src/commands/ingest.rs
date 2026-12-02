@@ -109,7 +109,35 @@ fn run_fleet(args: IngestArgs, json: bool) -> Result<()> {
             &baseline_path.display().to_string(),
         ));
     }
-    let report = render_fleet_report(&fleet);
+    if args.remediate {
+        fleet.remediation = ingest::build_fleet_remediation(&fleet);
+    }
+    let mut report = render_fleet_report(&fleet);
+    if args.remediate {
+        let _ = writeln!(report);
+        let _ = writeln!(report, "## GitOps Remediation Plan");
+        let _ = writeln!(report);
+        if fleet.remediation.is_empty() {
+            let _ = writeln!(
+                report,
+                "All repositories meet v2 governance targets; no remediation actions required."
+            );
+        } else {
+            for item in &fleet.remediation {
+                let _ = writeln!(
+                    report,
+                    "- **[{}]** `{}` ({}/100) — {}",
+                    item.priority.to_uppercase(),
+                    item.relative_path,
+                    item.overall,
+                    item.reason
+                );
+                for cmd in &item.commands {
+                    let _ = writeln!(report, "  - `{cmd}`");
+                }
+            }
+        }
+    }
 
     if let Some(report_path) = &args.report {
         let content = if is_html_path(report_path) {

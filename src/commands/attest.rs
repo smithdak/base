@@ -146,6 +146,26 @@ fn run_create(start: &Path, args: AttestCreateArgs, json: bool) -> Result<()> {
         checks.push(parse_check_arg(raw)?);
     }
 
+    let mut harvested_harness: Option<String> = None;
+    let mut harvested_exhibit_hash: Option<String> = None;
+    let mut harvested_approvals: Vec<ApprovalRecord> = Vec::new();
+    let run_record_id = args
+        .run
+        .clone()
+        .unwrap_or_else(|| format!("run_{}", Utc::now().timestamp_millis()));
+
+    if let Some(run_slug) = args.run.as_deref() {
+        super::validate_run_slug(run_slug)?;
+        let project_root = crate::find_project_root(start)?;
+        let harvested = harvest_run_evidence(&project_root, run_slug, &git_facts.diff_sha256)?;
+        checks.extend(harvested.checks);
+        harvested_harness = harvested.harness;
+        harvested_exhibit_hash = harvested.exhibit_hash;
+        harvested_approvals = harvested.approvals;
+    }
+
+    let effective_harness = args.harness.or(harvested_harness);
+
     let mut trust_classes = BTreeMap::new();
     let diff_class = match tier {
         ReceiptTier::CiIssued => TrustClass::ScmAttested,
@@ -166,7 +186,11 @@ fn run_create(start: &Path, args: AttestCreateArgs, json: bool) -> Result<()> {
     }
 
     let mut runs = Vec::new();
-    if args.harness.is_some() || args.model.is_some() || !checks.is_empty() {
+    if effective_harness.is_some()
+        || args.model.is_some()
+        || !checks.is_empty()
+        || harvested_exhibit_hash.is_some()
+    {
         let model = args.model.map(|id| {
             // Model identity is ALWAYS caller-asserted for coding harnesses.
             trust_classes.insert(
@@ -179,16 +203,27 @@ fn run_create(start: &Path, args: AttestCreateArgs, json: bool) -> Result<()> {
             }
         });
         runs.push(RunRecord {
-            id: format!("run_{}", Utc::now().timestamp_millis()),
-            harness: args.harness,
+            id: run_record_id,
+            harness: effective_harness,
             model,
-            exhibit_hash: None,
+            exhibit_hash: harvested_exhibit_hash,
             checks,
         });
     }
 
     let mut approvals = Vec::new();
+    for (idx, approval) in harvested_approvals.into_iter().enumerate() {
+        let approval_class = match (approval.by.credential.as_str(), tier) {
+            ("ed25519-dsse", _) => TrustClass::IssuerObserved,
+            ("scm-pr", _) => TrustClass::ScmAttested,
+            (_, ReceiptTier::SelfAsserted) => TrustClass::SelfAsserted,
+            _ => TrustClass::IssuerObserved,
+        };
+        trust_classes.insert(format!("predicate.approvals[{idx}]"), approval_class);
+        approvals.push(approval);
+    }
     if let Some(human) = args.approver {
+        let idx = approvals.len();
         let credential = args.approval_source;
         let approval_class = match (credential.as_str(), tier) {
             ("scm-pr", _) => TrustClass::ScmAttested,
@@ -196,7 +231,7 @@ fn run_create(start: &Path, args: AttestCreateArgs, json: bool) -> Result<()> {
             (_, ReceiptTier::SelfAsserted) => TrustClass::SelfAsserted,
             _ => TrustClass::IssuerObserved,
         };
-        trust_classes.insert("predicate.approvals[0]".to_owned(), approval_class);
+        trust_classes.insert(format!("predicate.approvals[{idx}]"), approval_class);
         approvals.push(ApprovalRecord {
             gate: if credential == "scm-pr" {
                 "pr-review".to_owned()
@@ -319,7 +354,29 @@ fn run_verify(start: &Path, args: AttestVerifyArgs, json: bool) -> Result<()> {
     let envelope: DsseEnvelope = serde_json::from_str(&raw)
         .with_context(|| format!("invalid DSSE receipt JSON at {}", receipt_path.display()))?;
 
-    let key_inputs = resolve_public_key_inputs(start, &args.public_keys);
+    let mut key_inputs = resolve_public_key_inputs(start, &args.public_keys);
+    let project_trust = crate::find_project_root(start).ok().and_then(|root| {
+        crate::config::Config::load(&root)
+            .ok()
+            .map(|cfg| (root, cfg.trust))
+    });
+    if let Some((ref root, ref trust)) = project_trust
+        && args.public_keys.is_empty()
+    {
+        for k in &trust.trusted_keys {
+            let trimmed = k.trim();
+            if trimmed.starts_with(crate::attest::PUBLIC_KEY_PREFIX) || trimmed.starts_with('{') {
+                key_inputs.push(trimmed.to_owned());
+            } else if !trimmed.starts_with("sha256:") {
+                let p = Path::new(trimmed);
+                if p.is_relative() {
+                    key_inputs.push(root.join(p).to_string_lossy().into_owned());
+                } else {
+                    key_inputs.push(trimmed.to_owned());
+                }
+            }
+        }
+    }
     let trusted_keys = load_public_keys(&key_inputs)?;
 
     let git_expected = if args.base.is_some() || args.head.is_some() {
@@ -339,15 +396,31 @@ fn run_verify(start: &Path, args: AttestVerifyArgs, json: bool) -> Result<()> {
         .as_deref()
         .or_else(|| git_expected.as_ref().map(|g| g.diff_sha256.as_str()));
 
+    let effective_require_tier = args.require_tier.map(to_receipt_tier).or_else(|| {
+        project_trust
+            .as_ref()
+            .and_then(|(_, t)| t.require_tier)
+            .map(|tier| match tier {
+                crate::config::TrustTier::SelfAsserted => ReceiptTier::SelfAsserted,
+                crate::config::TrustTier::LocalSigned => ReceiptTier::LocalSigned,
+                crate::config::TrustTier::CiIssued => ReceiptTier::CiIssued,
+            })
+    });
+    let effective_require_approval = args.require_approval
+        || args.require_passkey
+        || project_trust
+            .as_ref()
+            .is_some_and(|(_, t)| t.require_approval);
+
     let report = verify_receipt(
         &envelope,
         &VerifyOptions {
             trusted_keys: &trusted_keys,
-            require_tier: args.require_tier.map(to_receipt_tier),
+            require_tier: effective_require_tier,
             expected_tree,
             expected_diff,
             expected_merge_group: args.expected_merge_group.as_deref(),
-            require_approval: args.require_approval || args.require_passkey,
+            require_approval: effective_require_approval,
             require_passkey: args.require_passkey,
             require_model_attested: args.require_model_attested,
             max_age_hours: args.max_age_hours,
@@ -387,6 +460,9 @@ fn run_verify(start: &Path, args: AttestVerifyArgs, json: bool) -> Result<()> {
 }
 
 fn run_reconcile(start: &Path, args: AttestReconcileArgs, json: bool) -> Result<()> {
+    if let Some(fleet_dir) = &args.fleet {
+        return run_reconcile_fleet(start, fleet_dir, &args, json);
+    }
     let snapshot: ScmSnapshot = if let Some(input_path) = &args.input {
         let resolved = resolve_from(start, input_path);
         let raw = read_to_string_no_link(&resolved)?;
@@ -473,4 +549,450 @@ fn run_vectors(json: bool) -> Result<()> {
         println!("  {} -> {} ({})", v.name, v.expected_sha256, v.description);
     }
     Ok(())
+}
+
+struct HarvestedRunEvidence {
+    checks: Vec<ObservedCheck>,
+    approvals: Vec<ApprovalRecord>,
+    harness: Option<String>,
+    exhibit_hash: Option<String>,
+}
+
+fn harvest_run_evidence(
+    project_root: &Path,
+    run_slug: &str,
+    diff_sha256: &str,
+) -> Result<HarvestedRunEvidence> {
+    let run_rel = format!(".base/runs/{run_slug}");
+    match crate::integrity::probe_relative_path(project_root, &run_rel)? {
+        crate::integrity::RelativePathState::RegularDir => {}
+        crate::integrity::RelativePathState::LinkOrReparse(at) => {
+            bail!("run folder `{at}` traverses a symlink or reparse point");
+        }
+        _ => bail!("no run folder at `{run_rel}`"),
+    }
+
+    let mut checks = Vec::new();
+    let verif_rel = format!("{run_rel}/evidence/verifications");
+    if matches!(
+        crate::integrity::probe_relative_path(project_root, &verif_rel)?,
+        crate::integrity::RelativePathState::RegularDir
+    ) {
+        let mut entries: Vec<_> = std::fs::read_dir(project_root.join(&verif_rel))?
+            .filter_map(|e| e.ok())
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        // Track latest report per suite by (sequence, finished_at)
+        let mut latest_per_suite: BTreeMap<String, (u64, String, Vec<ObservedCheck>)> =
+            BTreeMap::new();
+        for entry in entries {
+            let path = entry.path();
+            let fname = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            if path.extension().and_then(|e| e.to_str()) != Some("json")
+                || fname.ends_with(".dsse.json")
+            {
+                continue;
+            }
+            let rel = format!("{verif_rel}/{fname}");
+            let Some(bytes) = crate::integrity::read_safe_relative_file(project_root, &rel)? else {
+                continue;
+            };
+            let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                continue;
+            };
+            let Some(suite) = val.get("suite").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            let seq = val
+                .get("sequence")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let finished = val
+                .get("finished_at")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let mut suite_checks = Vec::new();
+            if let Some(arr) = val.get("checks").and_then(serde_json::Value::as_array) {
+                for item in arr {
+                    let id = item
+                        .get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("check");
+                    let verdict = item
+                        .get("verdict")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("inconclusive")
+                        .to_owned();
+                    let exit = item
+                        .get("exit_code")
+                        .and_then(serde_json::Value::as_i64)
+                        .and_then(|c| i32::try_from(c).ok())
+                        .unwrap_or(if verdict == "pass" { 0 } else { 1 });
+                    suite_checks.push(ObservedCheck {
+                        id: format!("{suite}:{id}"),
+                        verdict,
+                        exit,
+                    });
+                }
+            }
+            let replace = match latest_per_suite.get(suite) {
+                None => true,
+                Some((prev_seq, prev_ts, _)) => (seq, &finished) >= (*prev_seq, prev_ts),
+            };
+            if replace {
+                latest_per_suite.insert(suite.to_owned(), (seq, finished, suite_checks));
+            }
+        }
+        for (_, (_, _, suite_checks)) in latest_per_suite {
+            checks.extend(suite_checks);
+        }
+    }
+
+    let mut approvals = Vec::new();
+    let approvals_rel = format!("{run_rel}/approvals");
+    if matches!(
+        crate::integrity::probe_relative_path(project_root, &approvals_rel)?,
+        crate::integrity::RelativePathState::RegularDir
+    ) {
+        let mut entries: Vec<_> = std::fs::read_dir(project_root.join(&approvals_rel))?
+            .filter_map(|e| e.ok())
+            .collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let fname = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            if !fname.ends_with(".md") || fname.ends_with(".request") {
+                continue;
+            }
+            let rel = format!("{approvals_rel}/{fname}");
+            let Some(bytes) = crate::integrity::read_safe_relative_file(project_root, &rel)? else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            let mut gate = fname.trim_end_matches(".md").to_owned();
+            let mut verdict = String::new();
+            let mut by = String::from("unknown");
+            let mut at = Utc::now().to_rfc3339();
+            let mut alg = String::from("base-approval");
+            let mut key_id = None;
+            for line in text.lines() {
+                let t = line.trim();
+                if let Some(v) = t.strip_prefix("- gate:") {
+                    gate = v.trim().to_owned();
+                } else if let Some(v) = t.strip_prefix("- verdict:") {
+                    verdict = v.trim().to_owned();
+                } else if let Some(v) = t.strip_prefix("- by:") {
+                    by = v.trim().to_owned();
+                } else if let Some(v) = t.strip_prefix("- at:") {
+                    at = v.trim().to_owned();
+                } else if let Some(v) = t.strip_prefix("- signature-alg:") {
+                    alg = v.trim().to_owned();
+                } else if let Some(v) = t.strip_prefix("- signer-key-id:") {
+                    key_id = Some(v.trim().to_owned());
+                }
+            }
+            if !verdict.is_empty() {
+                approvals.push(ApprovalRecord {
+                    gate,
+                    verdict,
+                    by: ApprovalActor {
+                        human: by,
+                        credential: alg,
+                        key_id,
+                    },
+                    at,
+                    subject_diff_sha256: diff_sha256.to_owned(),
+                    single_use: true,
+                    expires_at: None,
+                });
+            }
+        }
+    }
+
+    let mut harness = None;
+    let mut exhibit_hash = None;
+    let session_rel = format!("{run_rel}/session.jsonl");
+    if let Some(bytes) = crate::integrity::read_safe_relative_file(project_root, &session_rel)? {
+        exhibit_hash = Some(crate::integrity::digest(&bytes));
+        let text = String::from_utf8_lossy(&bytes);
+        for line in text.lines() {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(line)
+                && let Some(target) = val.get("target").and_then(serde_json::Value::as_str)
+            {
+                harness = Some(match target {
+                    "claude" => "claude-code".to_owned(),
+                    "gemini" => "gemini-cli".to_owned(),
+                    other => other.to_owned(),
+                });
+                break;
+            }
+        }
+    }
+
+    Ok(HarvestedRunEvidence {
+        checks,
+        approvals,
+        harness,
+        exhibit_hash,
+    })
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FleetReconciliationReport {
+    generated_at: String,
+    root: String,
+    population_completeness: crate::attest::AxisLevel,
+    total_repos: usize,
+    affirming_repos: usize,
+    warning_repos: usize,
+    contraindicated_repos: usize,
+    total_merges: usize,
+    matched_verified: usize,
+    unmatched_merges: usize,
+    fleet_coverage_pct: f64,
+    repos: Vec<crate::attest::ReconciliationReport>,
+}
+
+fn run_reconcile_fleet(
+    start: &Path,
+    fleet_dir: &Path,
+    args: &AttestReconcileArgs,
+    json: bool,
+) -> Result<()> {
+    let root = resolve_from(start, fleet_dir);
+    let root_meta = std::fs::symlink_metadata(&root)
+        .with_context(|| format!("cannot stat fleet directory {}", root.display()))?;
+    if crate::integrity::is_link_or_reparse_point(&root_meta) || !root_meta.is_dir() {
+        bail!(
+            "fleet reconciliation path {} must be a regular non-symlink directory",
+            root.display()
+        );
+    }
+
+    let key_inputs = resolve_public_key_inputs(start, &args.public_keys);
+    let trusted_keys = load_public_keys(&key_inputs)?;
+    let shared_receipts = args.receipts.as_deref().map(|p| resolve_from(start, p));
+
+    let mut bundles: Vec<(std::path::PathBuf, Option<std::path::PathBuf>)> = Vec::new();
+    let mut entries: Vec<_> = std::fs::read_dir(&root)?.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if crate::integrity::is_link_or_reparse_point(&meta) {
+            continue;
+        }
+        if meta.is_dir() {
+            let snap = path.join("snapshot.json");
+            if snap.is_file() {
+                let rec = path.join("receipts");
+                let rec_opt = if rec.is_dir() {
+                    Some(rec)
+                } else {
+                    shared_receipts.clone()
+                };
+                bundles.push((snap, rec_opt));
+            }
+        } else if meta.is_file()
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".snapshot.json"))
+        {
+            bundles.push((path, shared_receipts.clone()));
+        }
+    }
+
+    if bundles.is_empty() {
+        bail!(
+            "no SCM snapshot bundles found under {} (expected `<repo>/snapshot.json` or `*.snapshot.json`)",
+            root.display()
+        );
+    }
+
+    let mut repos = Vec::with_capacity(bundles.len());
+    for (snap_path, rec_dir) in bundles {
+        let raw = read_to_string_no_link(&snap_path)?;
+        let snapshot: ScmSnapshot = serde_json::from_str(&raw)
+            .with_context(|| format!("invalid SCM snapshot JSON at {}", snap_path.display()))?;
+        let report = reconcile_population(&snapshot, rec_dir.as_deref(), &trusted_keys)?;
+        repos.push(report);
+    }
+
+    let total_repos = repos.len();
+    let affirming_repos = repos
+        .iter()
+        .filter(|r| r.population_completeness == crate::attest::AxisLevel::Affirming)
+        .count();
+    let contraindicated_repos = repos
+        .iter()
+        .filter(|r| r.population_completeness == crate::attest::AxisLevel::Contraindicated)
+        .count();
+    let warning_repos = total_repos.saturating_sub(affirming_repos + contraindicated_repos);
+    let total_merges: usize = repos.iter().map(|r| r.total_merges).sum();
+    let matched_verified: usize = repos.iter().map(|r| r.matched_verified).sum();
+    let unmatched_merges: usize = repos.iter().map(|r| r.unmatched_merges).sum();
+    let fleet_coverage_pct = if total_merges == 0 {
+        100.0
+    } else {
+        (matched_verified as f64 / total_merges as f64) * 100.0
+    };
+    let population_completeness = if contraindicated_repos > 0 {
+        crate::attest::AxisLevel::Contraindicated
+    } else if warning_repos > 0 {
+        crate::attest::AxisLevel::Warning
+    } else {
+        crate::attest::AxisLevel::Affirming
+    };
+
+    let fleet_report = FleetReconciliationReport {
+        generated_at: Utc::now().to_rfc3339(),
+        root: root.display().to_string().replace('\\', "/"),
+        population_completeness,
+        total_repos,
+        affirming_repos,
+        warning_repos,
+        contraindicated_repos,
+        total_merges,
+        matched_verified,
+        unmatched_merges,
+        fleet_coverage_pct,
+        repos,
+    };
+
+    if let Some(out) = &args.out {
+        let dest = resolve_from(start, out);
+        let ext = dest
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let body = match ext.as_str() {
+            "md" | "markdown" => render_fleet_reconciliation_markdown(&fleet_report),
+            "html" | "htm" => render_fleet_reconciliation_html(&fleet_report),
+            _ => format!("{}\n", serde_json::to_string_pretty(&fleet_report)?),
+        };
+        write_output_file(&dest, &body)?;
+    }
+
+    if json {
+        print_json(&fleet_report)?;
+    } else {
+        println!(
+            "Fleet Reconciliation ({} repos) — populationCompleteness: {}",
+            fleet_report.total_repos,
+            fleet_report.population_completeness.as_str()
+        );
+        println!(
+            "  merges: {}/{} verified ({:.1}%), {} unmatched | repos: {} affirming, {} warning, {} contraindicated",
+            fleet_report.matched_verified,
+            fleet_report.total_merges,
+            fleet_report.fleet_coverage_pct,
+            fleet_report.unmatched_merges,
+            fleet_report.affirming_repos,
+            fleet_report.warning_repos,
+            fleet_report.contraindicated_repos
+        );
+        for repo in &fleet_report.repos {
+            println!(
+                "  - {:<32} {:<15} {}/{} ({:.1}%)",
+                repo.repo,
+                repo.population_completeness.as_str(),
+                repo.matched_verified,
+                repo.total_merges,
+                repo.coverage_pct
+            );
+        }
+    }
+
+    if args.fail_on_gaps
+        && fleet_report.population_completeness != crate::attest::AxisLevel::Affirming
+    {
+        bail!(
+            "fleet population reconciliation reported `{}` ({} unmatched merges across {} repo(s))",
+            fleet_report.population_completeness.as_str(),
+            fleet_report.unmatched_merges,
+            fleet_report.total_repos
+        );
+    }
+    Ok(())
+}
+
+fn render_fleet_reconciliation_markdown(report: &FleetReconciliationReport) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let _ = writeln!(out, "# Fleet Population Reconciliation Report");
+    let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "- **Population completeness:** `{}`",
+        report.population_completeness.as_str()
+    );
+    let _ = writeln!(out, "- **Repositories:** {}", report.total_repos);
+    let _ = writeln!(
+        out,
+        "- **Verified merges:** {}/{} ({:.1}%)",
+        report.matched_verified, report.total_merges, report.fleet_coverage_pct
+    );
+    let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "| Repository | Branch | Status | Verified / Total | Coverage |"
+    );
+    let _ = writeln!(out, "|---|---|---|---|---|");
+    for r in &report.repos {
+        let _ = writeln!(
+            out,
+            "| `{}` | `{}` | `{}` | {}/{} | {:.1}% |",
+            r.repo,
+            r.default_branch,
+            r.population_completeness.as_str(),
+            r.matched_verified,
+            r.total_merges,
+            r.coverage_pct
+        );
+    }
+    out
+}
+
+fn render_fleet_reconciliation_html(report: &FleetReconciliationReport) -> String {
+    use std::fmt::Write as _;
+    let mut rows = String::new();
+    for r in &report.repos {
+        let _ = writeln!(
+            rows,
+            "<tr><td><code>{}</code></td><td><code>{}</code></td><td>{}</td><td>{}/{}</td><td>{:.1}%</td></tr>",
+            super::escape_html(&r.repo),
+            super::escape_html(&r.default_branch),
+            super::escape_html(r.population_completeness.as_str()),
+            r.matched_verified,
+            r.total_merges,
+            r.coverage_pct
+        );
+    }
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Base Fleet Reconciliation</title>\
+<style>body{{font-family:system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;background:#0b1020;color:#eef3fb}}\
+table{{width:100%;border-collapse:collapse;margin-top:1rem}}th,td{{padding:.6rem;border-bottom:1px solid #24304d;text-align:left}}</style></head>\
+<body><h1>Fleet Population Reconciliation</h1>\
+<p>Posture: <strong>{}</strong> · Repos: <strong>{}</strong> · Verified merges: <strong>{}/{} ({:.1}%)</strong></p>\
+<table><thead><tr><th>Repository</th><th>Branch</th><th>Status</th><th>Verified / Total</th><th>Coverage</th></tr></thead>\
+<tbody>{}</tbody></table></body></html>\n",
+        super::escape_html(report.population_completeness.as_str()),
+        report.total_repos,
+        report.matched_verified,
+        report.total_merges,
+        report.fleet_coverage_pct,
+        rows
+    )
 }

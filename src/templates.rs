@@ -185,7 +185,15 @@ pub fn project_files() -> BTreeMap<String, String> {
     let mut files = canon_files(".base/");
     files.insert(
         ".base/base.toml".to_owned(),
-        toml::to_string_pretty(&Config::default()).expect("default config serializes"),
+        Config::default()
+            .to_toml_intent_string()
+            .expect("default config serializes"),
+    );
+    files.insert(
+        ".base/base.lock".to_owned(),
+        crate::config::Lockfile::default()
+            .to_toml_string()
+            .expect("default lockfile serializes"),
     );
     files.insert(".base/history.jsonl".to_owned(), String::new());
     files.insert(".base/.gitignore".to_owned(), ".lock\n".to_owned());

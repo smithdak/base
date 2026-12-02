@@ -37,16 +37,16 @@ pub fn run(args: HookArgs) -> Result<()> {
                     bail!("Base {version} does not satisfy required range `{requirement}`");
                 }
             }
-            let features = ["pre-tool", "policy"];
+            let features = ["pre-tool", "policy", "observe", "trust-v2"];
             for feature in require_features {
                 if !features.contains(&feature.as_str()) {
-                    bail!("Base hook protocol 1 does not support required feature `{feature}`");
+                    bail!("Base hook protocol 2 does not support required feature `{feature}`");
                 }
             }
             println!(
                 "{}",
                 json!({
-                    "protocol": 1,
+                    "protocol": 2,
                     "version": version.to_string(),
                     "features": features
                 })
@@ -77,8 +77,99 @@ pub fn run(args: HookArgs) -> Result<()> {
                 }
             }
         }
+        HookCommand::Observe { target } => {
+            // Flight recorder is strictly fail-open so post-tool telemetry never disrupts work.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_observe(target)));
+            if target == Target::Antigravity {
+                println!("{{}}");
+            }
+            Ok(())
+        }
         HookCommand::ClaudePreTool { default_branch } => pre_tool(Target::Claude, &default_branch),
     }
+}
+
+fn run_observe(target: Target) -> Result<()> {
+    let mut raw = String::new();
+    io::stdin()
+        .take(MAX_HOOK_INPUT)
+        .read_to_string(&mut raw)
+        .ok();
+    if raw.trim().is_empty() {
+        return Ok(());
+    }
+    let event: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return Ok(()),
+    };
+    let cwd = std::env::current_dir().ok();
+    let effective_cwd = tool_effective_cwd(&event, cwd.as_deref());
+    let project_root = effective_cwd
+        .as_deref()
+        .or(cwd.as_deref())
+        .and_then(|dir| find_project_root(dir).ok());
+    let Some(project_root) = project_root else {
+        return Ok(());
+    };
+    let session_env = std::env::var("BASE_SESSION")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let Some((work_item, run_slug)) =
+        super::state::active_run_for_session(&project_root, session_env.as_deref())
+    else {
+        return Ok(());
+    };
+
+    let (tool_name, input) = extract_tool_call(&event);
+    if tool_name.trim().is_empty() {
+        return Ok(());
+    }
+    let capability = crate::capability::classify_tool(&tool_name);
+    let mut raw_paths = Vec::new();
+    collect_input_paths(input, None, false, &mut raw_paths);
+    let mut paths = Vec::new();
+    for raw_path in raw_paths {
+        if let Some(norm) = normalize_repo_path_from_cwd(
+            raw_path,
+            Some(&project_root),
+            effective_cwd.as_deref().or(Some(&project_root)),
+        ) && !paths.contains(&norm)
+        {
+            paths.push(norm);
+        }
+    }
+
+    let run_rel = format!(".base/runs/{run_slug}");
+    if !matches!(
+        crate::integrity::probe_relative_path(&project_root, &run_rel)?,
+        crate::integrity::RelativePathState::RegularDir
+    ) {
+        return Ok(());
+    }
+    let log_rel = format!("{run_rel}/session.jsonl");
+    if matches!(
+        crate::integrity::probe_relative_path(&project_root, &log_rel)?,
+        crate::integrity::RelativePathState::LinkOrReparse(_)
+    ) {
+        return Ok(());
+    }
+    let entry = json!({
+        "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "target": target.to_string(),
+        "session": session_env,
+        "work_item": work_item,
+        "capability": capability.as_str(),
+        "tool": tool_name,
+        "paths": paths,
+    });
+    let mut line = serde_json::to_string(&entry)?;
+    line.push('\n');
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(project_root.join(&log_rel))?;
+    file.write_all(line.as_bytes())?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -616,9 +707,10 @@ fn is_mutating_or_unknown_tool(raw_tool: &str, input: &Value, event: &Value) -> 
     true
 }
 
-const CONTROL_PLANE_PROTECTED_PATHS: [&str; 22] = [
+const CONTROL_PLANE_PROTECTED_PATHS: [&str; 27] = [
     ".base",
     ".base/base.toml",
+    ".base/base.lock",
     ".base/packs",
     ".base/packs/**",
     ".base/native",
@@ -627,6 +719,7 @@ const CONTROL_PLANE_PROTECTED_PATHS: [&str; 22] = [
     ".claude/settings.json",
     ".codex",
     ".codex/hooks.json",
+    ".codex/config.toml",
     ".codex/rules",
     ".codex/rules/base.rules",
     ".github",
@@ -634,10 +727,13 @@ const CONTROL_PLANE_PROTECTED_PATHS: [&str; 22] = [
     ".github/hooks/base.json",
     ".cursor",
     ".cursor/hooks.json",
+    ".cursor/mcp.json",
     ".gemini",
     ".gemini/settings.json",
     ".agents",
     ".agents/hooks.json",
+    ".mcp.json",
+    ".vscode/mcp.json",
     ".base/state",
 ];
 
@@ -5620,6 +5716,7 @@ mod tests {
                     },
                 ),
             ]),
+            sandbox: None,
         };
 
         // 1. deny-read-paths across Read, traversal, reentry, subdir cwd, and shell tools

@@ -11,9 +11,11 @@ mod init;
 mod keygen;
 mod log;
 mod pack;
+mod scm;
 pub(crate) mod start;
 mod state;
 mod sync;
+mod upgrade;
 mod verify;
 mod work;
 
@@ -39,6 +41,16 @@ pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Init(args) => init::run(&start, args, cli.json),
         Command::Start(args) => start::run(&start, args, cli.json),
+        Command::Upgrade(args) => {
+            let root = find_project_root(&start)?;
+            let mode = if args.check || args.dry_run {
+                LockMode::Shared
+            } else {
+                LockMode::Exclusive
+            };
+            let _lock = RepositoryLock::project(&root, mode)?;
+            upgrade::run(&root, args, cli.json)
+        }
         Command::Sync(args) => {
             let root = find_project_root(&start)?;
             let mode = if args.check || args.diff {
@@ -204,7 +216,12 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Completions(_) => unreachable!("completions handled before project discovery"),
         Command::Hook(_) => unreachable!("hook handled before project discovery"),
         Command::Keygen(args) => keygen::run(&start, args, cli.json),
-        Command::Attest(args) => attest::run(&start, args, cli.json),
+        Command::Attest(args) => attest::run(&start, *args, cli.json),
+        Command::Scm(args) => {
+            let root = find_project_root(&start)?;
+            let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
+            scm::run(&root, args, cli.json)
+        }
     }
 }
 

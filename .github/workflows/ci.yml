@@ -53,8 +53,11 @@ jobs:
           version: local
           base-bin: ./target/debug/base
           check-sync: true
+          upgrade-check: true
+          doctor: true
+          verify-log: true
           scorecard: true
-          min-score: 90
+          min-score: 95
           report-path: ${{ runner.temp }}/base-scorecard.html
           summary: true
 

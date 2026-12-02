@@ -32,7 +32,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 
 $Version = $Version.Trim()
 if ($Version -notmatch '^v?[0-9A-Za-z._+-]+$' -or $Version.Contains("..")) {
-    throw "Invalid BASE_VERSION / -Version '$Version': expected a release tag such as v1.0.0."
+    throw "Invalid BASE_VERSION / -Version '$Version': expected a release tag such as v2.0.0."
 }
 
 if (-not $Version.StartsWith("v")) {

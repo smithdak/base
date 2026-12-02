@@ -19,8 +19,8 @@ specific journey end to end.
 
 1. **[SPEC.md](SPEC.md)** — the ten-section contract: principles, composition, canon, adapters,
    state, gates, the CLI, and non-goals. Read this first to build the mental model.
-2. **[CANON.md](CANON.md)** — the authoring reference. Frontmatter schemas and body rules for
-   rules, agents, skills, pipelines, policies, verifiers, packs, and native overlays.
+2. **[CANON.md](CANON.md)** — the authoring reference for defining workflows, guardrails, and proof
+   (canonical file schemas, packs, and native overlays).
 3. **[ADAPTERS.md](ADAPTERS.md)** — how each definition lands in Claude Code, Codex, Copilot, Cursor,
    Gemini CLI, and Antigravity, and the fidelity vocabulary Base reports when a target cannot
    express something natively.

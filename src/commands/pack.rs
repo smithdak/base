@@ -5,19 +5,25 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
+use crate::attest::{load_public_keys, load_secret_key};
 use crate::base_home;
 use crate::canon::Canon;
 use crate::cli::{PackArgs, PackCommand};
 use crate::config::validate_id;
 use crate::lock::{LockMode, RepositoryLock};
-use crate::pack;
+use crate::pack::{self, PackCapabilities, PackSignatureStatus};
 
 use super::print_json;
 
 pub fn run(args: PackArgs, json: bool) -> Result<()> {
     match args.command {
         PackCommand::New { id } => new(&id, json),
-        PackCommand::Check { path } => check(&path, json),
+        PackCommand::Check {
+            path,
+            public_keys,
+            require_signed,
+        } => check(&path, &public_keys, require_signed, json),
+        PackCommand::Sign { path, key_file } => sign(&path, key_file.as_deref(), json),
     }
 }
 
@@ -71,6 +77,10 @@ fn new(id: &str, json: bool) -> Result<()> {
             "author canonical definitions under the kind folders (authored rewrites, not copies)"
                 .to_owned(),
             format!("validate with `base pack check {}`", report_root(&destination)),
+            format!(
+                "optionally sign with `base pack sign {} --key-file <KEY>`",
+                report_root(&destination)
+            ),
             "then `base adopt` the pack into a project".to_owned(),
         ],
         };
@@ -94,7 +104,7 @@ fn scaffold(id: &str) -> BTreeMap<String, String> {
     files.insert(
         "pack.md".to_owned(),
         format!(
-            "---\nid: {id}\nversion: 0.1.0\ndescription: TODO one-line description of the {id} pack.\n---\n\n# {id} pack\n\nTODO: inventory, provenance, and adoption notes.\n\nAuthor canonical definitions under `rules/`, `agents/`, `skills/`, `pipelines/`,\n`policies/`, `verifiers/`, and `knowledge/`. Keep this pack immutable per version.\n"
+            "---\nid: {id}\nversion: 0.1.0\ndescription: TODO one-line description of the {id} pack.\ncapabilities:\n  hooks: false\n  verifiers: false\n  commands: []\n  network: false\n---\n\n# {id} pack\n\nTODO: inventory, provenance, and adoption notes.\n\nAuthor canonical definitions under `rules/`, `agents/`, `skills/`, `pipelines/`,\n`policies/`, `verifiers/`, and `knowledge/`. Keep this pack immutable per version.\n"
         ),
     );
     files.insert(
@@ -105,8 +115,6 @@ fn scaffold(id: &str) -> BTreeMap<String, String> {
 }
 
 fn write_tree(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
-    // Create the standard kind folders so authoring has an obvious home, even
-    // before any are filled.
     for kind in [
         "rules",
         "agents",
@@ -145,13 +153,37 @@ struct CheckReport {
     policies: usize,
     verifiers: usize,
     knowledge: usize,
+    capabilities: PackCapabilities,
+    signature: PackSignatureStatus,
 }
 
-fn check(path: &Path, json: bool) -> Result<()> {
+fn check(path: &Path, public_keys: &[String], require_signed: bool, json: bool) -> Result<()> {
     let manifest = pack::read_manifest(path)?;
     let files = pack::collect_files(path)?;
     let canon = Canon::load_pack_dir(path, &manifest.id)
         .with_context(|| format!("pack `{}` has invalid canonical content", manifest.id))?;
+    let observed = pack::observe_capabilities(&canon);
+    pack::validate_capabilities(&manifest, &observed)?;
+
+    let trusted = load_public_keys(public_keys)?;
+    let signature = pack::verify_pack_signature(path, &trusted)?;
+    if require_signed {
+        match &signature {
+            PackSignatureStatus::Verified { .. } => {}
+            PackSignatureStatus::Unsigned => {
+                bail!(
+                    "pack `{}` is unsigned (missing `pack.dsse.json`, --require-signed is active)",
+                    manifest.id
+                );
+            }
+            PackSignatureStatus::UnverifiedNoKey { key_id } => {
+                bail!(
+                    "pack `{}` is signed by `{key_id}` but no `--public-key` was provided to verify it",
+                    manifest.id
+                );
+            }
+        }
+    }
 
     let report = CheckReport {
         pack: manifest.id.clone(),
@@ -166,6 +198,8 @@ fn check(path: &Path, json: bool) -> Result<()> {
         policies: canon.policies.len(),
         verifiers: canon.verifiers.len(),
         knowledge: canon.knowledge.len(),
+        capabilities: observed,
+        signature,
     };
     if json {
         print_json(&report)
@@ -184,6 +218,35 @@ fn check(path: &Path, json: bool) -> Result<()> {
             report.policies,
             report.verifiers,
             report.knowledge,
+        );
+        println!(
+            "  capabilities: hooks={}, verifiers={}, commands=[{}]",
+            report.capabilities.hooks,
+            report.capabilities.verifiers,
+            report.capabilities.commands.join(", ")
+        );
+        match &report.signature {
+            PackSignatureStatus::Unsigned => println!("  signature: unsigned"),
+            PackSignatureStatus::UnverifiedNoKey { key_id } => {
+                println!("  signature: signed by {key_id} (unverified — pass --public-key)")
+            }
+            PackSignatureStatus::Verified { key_id, .. } => {
+                println!("  signature: verified ({key_id})")
+            }
+        }
+        Ok(())
+    }
+}
+
+fn sign(path: &Path, key_file: Option<&Path>, json: bool) -> Result<()> {
+    let signing_key = load_secret_key(key_file)?;
+    let info = pack::sign_pack(path, &signing_key)?;
+    if json {
+        print_json(&info)
+    } else {
+        println!(
+            "signed pack `{}@{}` ({} files) with {} -> {}",
+            info.pack, info.version, info.files_signed, info.key_id, info.signature_path
         );
         Ok(())
     }

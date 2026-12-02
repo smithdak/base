@@ -1,5 +1,40 @@
 # Upgrading Base
 
+## Upgrading from Base v1.x to v2.0
+
+Base `v2.0.0` introduces schema `version = 3` (separating human-authored intent in `.base/base.toml`
+from machine-owned pack and generated hashes in `.base/base.lock`), Hook Protocol `2`, unified
+Ed25519 DSSE signing, and `smithdak/base@v2`.
+
+Because active `v1.x` PreToolUse hooks reject schema `version = 3` (and `v2.0` hooks require a
+`2.x` binary), upgrade binary and repository schema cleanly in one step:
+
+1. **Install Base `2.0.0` and run `base upgrade`:**
+   ```console
+   # Install Base v2.0.0 (Homebrew, Scoop, install.sh / install.ps1, cargo-binstall, or cargo install --path .)
+   base --version          # confirm base 2.0.0
+   base upgrade --dry-run  # preview schema v2 -> v3 + .base/base.lock split
+   base upgrade            # atomically migrate .base/base.toml -> v3 and create .base/base.lock
+   ```
+2. **Re-sync and verify:**
+   ```console
+   base sync
+   base check
+   base doctor
+   ```
+3. **Commit together:** stage `.base/base.toml`, `.base/base.lock`, and regenerated harness surfaces
+   in a single commit.
+4. **Update CI workflows** from `uses: smithdak/base@v1` to `uses: smithdak/base@v2` (the `v1`
+   floating tag stays on `1.x`). Optionally enable `upgrade-check: true`, `scm-check: true`, or
+   `public-key` / `attest-receipt` verification.
+
+> **Tip:** Legacy HMAC-SHA256 approvals and verifier receipts remain verifiable in `base log --verify`
+> throughout `2.x`. To migrate to asymmetric Ed25519 DSSE signing, generate a keypair with
+> `base keygen --out <key>`, add the `.pub` key to `[trust].trusted-keys` in `.base/base.toml`, and
+> pass `--sign --key-file <key>` (or `BASE_ATTEST_KEY`) on `base verify` and `base approve`.
+
+---
+
 ## Upgrading from Base v0.x to v1.0
 
 Upgrading an existing repository from `v0.2`–`v0.9` to **`v1.0.1`** (or `v1.0.x`) keeps schema `version = 2` intact and requires **no directory rewrites**. Because Base's own PreToolUse / Copilot hooks check `requires-base` dynamically at runtime, widen the range before installing `1.0.1` so hooks never reject commands mid-upgrade:

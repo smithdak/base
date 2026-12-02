@@ -193,6 +193,16 @@ impl Canon {
             if !seen_rules.insert(meta.id.clone()) {
                 bail!("duplicate rule id `{}` in {}", meta.id, root.display());
             }
+            if !meta.paths.is_empty() {
+                if meta.id == "base" {
+                    bail!(
+                        "path-scoped rule cannot use reserved id `base` (collides with `.cursor/rules/base.mdc`)"
+                    );
+                }
+                for glob in &meta.paths {
+                    crate::config::validate_path_glob(glob, &format!("rule `{}` paths", meta.id))?;
+                }
+            }
             let id = meta.id.clone();
             let item = Rule {
                 meta,
@@ -516,6 +526,9 @@ pub struct RuleMeta {
     pub id: String,
     #[serde(default)]
     pub description: String,
+    /// Optional repo-relative POSIX path globs for conditional / path-scoped loading.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
 }
 
 impl Identified for RuleMeta {

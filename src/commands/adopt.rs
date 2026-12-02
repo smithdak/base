@@ -135,9 +135,41 @@ pub fn run(project_root: &Path, args: AdoptArgs, json: bool) -> Result<()> {
 
     if effective_source.is_some() {
         reject_pack_symlinks(&source_root, pack_id)?;
-        Canon::load_pack_dir(&source_root, pack_id)
-            .with_context(|| format!("pack `{pack_id}` failed canonical validation"))?;
     }
+    let manifest = pack::read_manifest(&source_root)?;
+    let parsed_pack = Canon::load_pack_dir(&source_root, pack_id)
+        .with_context(|| format!("pack `{pack_id}` failed canonical validation"))?;
+    let observed_caps = pack::observe_capabilities(&parsed_pack);
+    pack::validate_capabilities(&manifest, &observed_caps)?;
+
+    let configured_signers = if !config.trust.allowed_pack_signers.is_empty() {
+        &config.trust.allowed_pack_signers
+    } else {
+        &config.trust.trusted_keys
+    };
+    let trusted_pack_keys = crate::attest::load_project_trusted_keys(
+        project_root,
+        configured_signers,
+        &args.public_keys,
+    )?;
+    let sig_status = pack::verify_pack_signature(&source_root, &trusted_pack_keys)?;
+    let require_signed = args.require_signed || config.trust.require_signed_packs;
+    if require_signed {
+        match &sig_status {
+            pack::PackSignatureStatus::Verified { .. } => {}
+            pack::PackSignatureStatus::Unsigned => {
+                bail!(
+                    "refusing to adopt unsigned pack `{pack_id}` (missing `pack.dsse.json`; `[trust].require-signed-packs` or `--require-signed` is active)"
+                );
+            }
+            pack::PackSignatureStatus::UnverifiedNoKey { key_id } => {
+                bail!(
+                    "refusing to adopt pack `{pack_id}` signed by `{key_id}` without a trusted public key in `[trust].allowed-pack-signers` or `--public-key`"
+                );
+            }
+        }
+    }
+
     let mut incoming = pack::build_record(&source_root)?;
     if incoming.id != pack_id {
         bail!(
@@ -148,6 +180,14 @@ pub fn run(project_root: &Path, args: AdoptArgs, json: bool) -> Result<()> {
     }
     incoming.source = effective_source.clone();
     incoming.git_ref = effective_ref.clone();
+    if let pack::PackSignatureStatus::Verified {
+        key_id,
+        envelope_sha256,
+    } = sig_status
+    {
+        incoming.signer_key_id = Some(key_id);
+        incoming.signature = Some(envelope_sha256);
+    }
 
     let files = pack::collect_files(&source_root)?;
     let (action, follow_ups) = match (installed_index, args.upgrade) {

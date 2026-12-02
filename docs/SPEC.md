@@ -1,48 +1,59 @@
 # Base operating-model core — architecture spec
 
-**One sentence:** define a repository operating model once—rules, agents, skills, pipelines,
-policies, verifiers, knowledge, and state—and compile it to Claude Code, Codex, GitHub Copilot,
-Cursor, Gemini CLI, and Antigravity without making Base an agent orchestrator.
+**One sentence:** define a repository's AI **workflows, guardrails, and proof** once in Git and
+compile them natively to Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity
+without making Base an agent orchestrator.
 
-Founding and amending decisions live in `DECISIONS.md`; this document specifies the shipped v1.0
-General Availability contract.
+Founding and amending decisions live in `DECISIONS.md`; this document specifies the `v2.0`
+architecture contract.
 
 ## 1. Principles
 
-1. **Git is the substrate.** Definitions, adopted packs, work, runs, evidence, and handoffs are
-   plain files: diffable, cloneable, and harness-legible.
-2. **One canon, native adapters.** Target output is compiled, never independently authored. Native
-   target asymmetries are reported rather than hidden behind a least-common-denominator claim.
-3. **Base owns lifecycle, not inference.** The CLI composes, validates, renders, gates, verifies,
-   and records. The host agent harness owns the model loop.
-4. **Evidence has types.** `fail` and `inconclusive` are distinct non-passing outcomes. A local pass
-   cannot prove unavailable infrastructure or an external release gate.
-5. **Reusable core, explicit project edge.** Versioned packs hold shared operating models;
-   `.base/canon/` holds project-specific overrides and executable verification contracts.
+1. **Git is the substrate.** Definitions, adopted packs, lockfiles, work, runs, evidence,
+   attestations, and handoffs are plain files: diffable, cloneable, and harness-legible.
+2. **One canon, native adapters.** Target output is compiled through a canonical capability IR,
+   never independently authored. Native target asymmetries are reported rather than hidden behind a
+   least-common-denominator claim.
+3. **Base owns lifecycle and proof, not inference.** The CLI composes, validates, renders, gates,
+   verifies, attests, and records. The host agent harness owns the model loop.
+4. **Evidence has types and trust classes.** `fail` and `inconclusive` are distinct non-passing
+   outcomes, and `self_asserted`, `issuer_observed`, and `scm_attested` claims are never conflated.
+5. **Reusable core, explicit project edge.** Versioned, optionally signed packs hold shared
+   operating models; `.base/canon/` holds project-specific overrides and executable verification
+   contracts.
 
-## 2. Composition and flow
+## 2. Three pillars, composition, and flow
+
+| Pillar | What it covers | Underlying Base primitives |
+|---|---|---|
+| **Workflows** | How agents work and carry context across sessions | agents, skills, pipelines, knowledge, multi-session work & handoff state |
+| **Guardrails** | What agents must follow and cannot silently bypass | global & path-scoped rules, `[security]`, `[mcp]`, sandboxes, `[scm]` rulesets, lifecycle hooks, approval gates |
+| **Proof** | Verifiable evidence of what ran and who approved it | verifiers, session flight recorder, signed approvals, in-toto/DSSE change receipts, population reconciliation |
 
 ```text
 $BASE_HOME/canon/          .base/packs/<id>/          .base/canon/
 personal seed library  ->  ordered vendored packs  -> project overlay (wins)
                                      |
-                                     | base check / base sync
+                                     | .base/base.toml (intent v3) + .base/base.lock (hashes)
+                                     | base check / base sync / base scm
                                      v
-  Claude        Codex         Copilot       Cursor              Gemini CLI        Antigravity
-  CLAUDE.md     AGENTS.md     .github/*     .cursor/rules/*     .gemini/agents/*  AGENTS.md
-  .claude/*     .codex/*      .agents/*     .cursor/{agents,    .gemini/settings  .agents/hooks.json
-                                            skills,hooks.json}  .agents/skills/*  .agents/skills/*
+  Claude        Codex         Copilot       Cursor              Gemini CLI        Antigravity       Forge/SCM
+  CLAUDE.md     AGENTS.md     .github/*     .cursor/rules/*     .gemini/agents/*  AGENTS.md         GitHub Rulesets
+  .claude/*     .codex/*      .agents/*     .cursor/{agents,    .gemini/settings  .agents/hooks.json (export & check)
+  .mcp.json                   .vscode/mcp   skills,hooks,mcp}   .agents/skills/*  .agents/skills/*
                                      |
                                      v
-              .base/{state,work,runs,evidence,history,knowledge}
+         .base/{state,work,runs,evidence,session.jsonl,history,knowledge} -> DSSE Proof Graph
 ```
 
 Global-only definitions are library inputs, not reproducible project inputs, and never render.
-Adopted packs are immutable repository inputs recorded by semantic version and SHA-256. Packs load
-in config order; later IDs win. The project overlay wins last.
+Adopted packs are immutable repository inputs recorded by semantic version and SHA-256 in
+`.base/base.lock` (with optional Ed25519 DSSE pack signature provenance). Packs load in config
+order; later IDs win. The project overlay wins last.
 
-The v0.2 contract requires `.base/base.toml` schema `version = 2`. Older v0.1 binaries reject it
-before mutation instead of silently dropping `requires-base`, pack records, or generated surfaces.
+Schema `version = 3` separates human-authored intent (`.base/base.toml`) from machine-owned pack
+and generated hashes (`.base/base.lock`). Base `v2.0` continues to read legacy schema `version = 2`
+repositories and upgrades them atomically via `base upgrade`.
 
 ## 3. Canon
 
@@ -51,6 +62,11 @@ suites, and knowledge. Markdown bodies carry authored reasoning; YAML frontmatte
 structure. Base interprets references and direct commands but does not implement pipeline branching
 or a workflow language.
 
+Rules may declare optional `paths:` globs for conditional path-scoped loading. Harnesses with
+native path scoping (`claude`, `cursor`, `copilot`) emit dedicated scoped rule files and omit those
+bodies from always-on root instructions; `base check` audits always-on context token budgets
+against `[context].max-always-on-tokens`.
+
 Skills retain their full directory tree. Agents reference skills and declare an access posture.
 Pipeline stages may reference a stage-approval gate, verifier suite, assigned agent, and an
 independent-review requirement. Every pipeline ends with `record`, preserving one ledger entry for
@@ -58,173 +74,138 @@ completed, aborted, and failed exits.
 
 Policies have four lifecycle events (`session-start`, `pre-tool-use`, `post-tool-use`,
 `session-end`) and three modes (`context`, `guard`, `observe`). Verifiers are sequential direct-argv
-checks with bounded timeouts and `pass | fail | inconclusive` outcomes. Exact schemas are in
-`CANON.md`.
+checks with bounded timeouts and `pass | fail | inconclusive` outcomes. Declarative `[mcp.<id>]`
+server intent (environment variable names only, never literal secrets) and `[security.sandbox]`
+postures live in `.base/base.toml`. Exact schemas are in `CANON.md`.
 
-## 4. Adapters
+## 4. Adapters and capability IR
 
-Adapters are pure functions of repository-resident canon plus config. `sync` computes all outputs,
-compares them with the prior manifest, refuses hand-edited collisions unless `--force`, removes
-obsolete generated files, writes the new set, and stamps hashes in `.base/base.toml`. Owned output
-paths must be normal repository-relative components; symlink/reparse-point traversal is refused.
+Adapters compile canon plus config through Base's canonical capability IR (`src/capability.rs`:
+`fs.read`, `fs.write`, `shell.exec`, `git.push`, `mcp.call`, `net.fetch`, `web.search`). `sync`
+computes all outputs, compares them with `.base/base.lock` (or inline `[generated]` in v2), refuses
+hand-edited collisions unless `--force`, removes obsolete generated files, writes the new set, and
+atomically updates hashes. Owned output paths must be normal repository-relative components;
+symlink/reparse-point traversal is refused.
 
 An allowlisted `.base/native/` mirror composes existing target-specific instruction and JSON
 configuration into `CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`,
 `.cursor/rules/base.mdc`, `.claude/settings.json`, `.codex/hooks.json`, `.github/hooks/base.json`,
-`.cursor/hooks.json`, `.gemini/settings.json`, and `.agents/hooks.json`. Markdown is appended; JSON
-is recursively merged with native arrays (deduplicated) before Base arrays and Base winning scalar/type
-conflicts. The committed overlay is input; the target file remains manifest-owned output.
+`.cursor/hooks.json`, `.gemini/settings.json`, and `.agents/hooks.json`.
 
-Non-hook CLI commands take a shared or exclusive advisory file lock at `.base/.lock`; config,
-pack, generated-surface, work, approval, and state mutations are exclusive. Reads/verifiers are
-shared. Acquisition is bounded at 30 seconds, and `.base/.gitignore` excludes the lock file.
-Global bundled-pack refresh uses `$BASE_HOME/.lock`; adoption holds the project lock and a shared
-global-library lock. This prevents same-working-copy Base processes from losing config updates.
+Non-hook CLI commands take a shared or exclusive advisory file lock at `.base/.lock`. Global
+bundled-pack refresh uses `$BASE_HOME/.lock`; adoption holds the project lock and a shared
+global-library lock.
 
-Claude Code, Codex, Copilot, Cursor, and Gemini CLI receive native custom agents, while Antigravity
-receives advisory agent contracts in shared `AGENTS.md` to avoid global workspace plugin-name
-collisions. Claude gets project skills under `.claude/skills`, Cursor gets project skills under
-`.cursor/skills`, and Codex, Copilot, Gemini CLI, and Antigravity share open Agent Skills under
-`.agents/skills`. All six targets receive native lifecycle hooks for equivalent events. Codex and
-Antigravity `session-end` remain assisted, Codex project hooks require explicit trust, and Cursor
-tool hooks cover shell execution (`beforeShellExecution`/`afterShellExecution`). Copilot pipelines
-have separate CLI/cloud Agent Skill and VS Code prompt-file profiles. The current matrix and
-verified-as-of references are in `ADAPTERS.md`.
+All six targets receive native lifecycle hooks for equivalent events plus Hook Protocol `2`'s
+fail-open post-tool session flight recorder (`base __hook observe --target <target>`). Declarative
+`[mcp]` compiles to `.mcp.json` (Claude), `.cursor/mcp.json` (Cursor), `.vscode/mcp.json`
+(Copilot), `.gemini/settings.json` (`mcpServers`), and `.codex/config.toml` (`[mcp_servers]`).
+`[security.sandbox]` compiles natively to `.claude/settings.json` (`sandbox`) and
+`.codex/config.toml` (`sandbox_mode`). `[scm]` exports and drift-checks authoritative GitHub
+Repository Rulesets via `base scm export` and `base scm check`. The current matrix is in
+`ADAPTERS.md`.
 
-## 5. State and evidence
+## 5. State, sessions, and evidence
 
-- `work/W-NNNN-slug/item.md` (`W-0001` through `W-9999`): fixed
-  `todo | doing | review | done` workflow. `done` requires a
-  human `pass | fail` verdict; checked criteria are evidence, not an inferred verdict. New items
-  atomically create `work/.ids/W-NNNN`; committing that reservation forces a Git integration
-  conflict for independently allocated duplicate IDs. Duplicate metadata IDs and reservation
-  mismatches fail `base check`.
-- `state/current-work`: pointer to an existing work item. `state/handoff.md`: optional UTF-8 handoff
-  with `work-item: W-NNNN` and `run: <slug>` frontmatter matching that pointer and an existing run,
-  `# Handoff`, and a non-empty `## Next action`. Switching work rejects a stale handoff; clearing
-  state removes both files.
-- `runs/<slug>/`: one auditable attempt. `evidence/verifications/*.json`: verifier reports with
-  stream hashes/counts by default and raw output only after per-check opt-in.
+- `work/W-NNNN-slug/item.md` (`W-0001` through `W-9999`): fixed `todo | doing | review | done`
+  workflow. `done` requires a human `pass | fail` verdict; checked criteria are evidence, not an
+  inferred verdict. New items atomically create `work/.ids/W-NNNN`.
+- `state/`: supports both the default slot (`state/current-work`, `state/active-run`,
+  `state/handoff.md`) and parallel multi-worktree/multi-agent sessions under
+  `state/sessions/<id>/` via `--session <ID>` or `BASE_SESSION`, inspectable via `base state list`.
+- `runs/<slug>/`: one auditable attempt containing `approvals/`, `evidence/verifications/*.json`
+  (plus companion `.dsse.json` in-toto statements), and Hook Protocol `2`'s secret-free
+  `session.jsonl` flight-recorder log.
 - `history.jsonl`: append-only one-line run summaries.
 - `knowledge/`: project lessons; canon knowledge supplies durable operating guidance.
 
-## 6. Gates and failure posture
+## 6. Gates, unified DSSE proof, and failure posture
 
-Stage approval uses an operator-intended verdict artifact written with `base approve`. The command
-requires the exact non-symlink `.request` file, binds `request-sha256` (and `git-head` when
-available), validates one-line fields, and uses create-new reservation so concurrent deciders get one
-CLI-level winner. Stage-approval gates may declare `require-verifier = "<suite>"` (or pass
-`--require-verifier <suite>`) so approvals block unless the **latest** verifier report for
-`<suite>` under `.base/runs/<slug>/evidence/verifications/` passed all checks (stale prior passes
-after a newer failure are rejected; `--deny` remains allowed without passing verification). Approvers
-may also pass `--sign [--key-file <PATH>]` (or set `BASE_SIGNING_KEY`) to attach a pure-Rust RFC 2104
-HMAC-SHA256 signature over the canonical bound payload (and on `base verify --run --sign` to sign
-verifier receipts with `base-verifier-v1` + monotonic sequence numbers), which `base log --verify [--key-file] [--require-signed]`
-recomputes in constant time alongside request/evidence digest bindings, monotonic evidence ordering,
-non-future receipt timestamps, cross-gate path matching, and
-`.base/history.jsonl` validity. HMAC-SHA256 uses a shared symmetric secret between signer and CI
-verifier: it detects post-signing tampering and proves secret possession, whereas asymmetric multi-party
-non-repudiation stays outside this symmetric primitive. Hooks deny ordinary agent writes to
-control-plane files, responded `.request` files, and
-configured response paths, and deny covered mutation while a request lacks a response. Approval resumes
-mechanically; denial is terminal for that plan, but routing it to `record aborted` remains
-behavioral, so fidelity is `hybrid-hook`. While `by` stays operator-entered, `base work move <id> done --verdict pass --run <slug> --require-verifier <suite> [--key-file <PATH>]` likewise gates work closure on latest passing proof.
+Base v2 unifies verifier receipts, stage approvals, pack integrity, and change receipts onto
+asymmetric **Ed25519 in-toto / DSSE** (`ed25519-dsse`) while preserving backward-compatible
+verification of legacy RFC 2104 HMAC-SHA256 (`hmac-sha256`) artifacts:
 
-The built-in standing denial guards common direct default-branch writes through native pre-tool
-hooks, with Codex rules as defense in depth. It recognizes ordinary/forced refspecs, `HEAD`/`@` on
-the default branch, and GitHub MCP branch writes—including Copilot's sanitized
-`github-mcp-server-*` tool namespace. Aliases, wrappers, hook disablement, and other host escape
-paths remain possible; authoritative protection belongs at the Git server.
-
-Canonical guard policies may opt into fail-closed behavior. Generated Codex/Copilot wrappers probe
-Base hook protocol 1: built-in and fail-closed guards emit a native deny when Base is absent or
-incompatible, while context/observe/fail-open policies skip. This makes compatible Base bootstrap a
-mandatory prerequisite for mutation in those profiles. `base check` reports the runtime, profile,
-scope, and trust prerequisites it can inspect; product-level timeouts can still be fail-open.
-Policy commands and verifiers run in process groups/Windows Job Objects; timeouts and leader
-completion terminate descendants while pipe handling stays deadline-bounded.
+- `base verify <suite> --run <slug> --sign` auto-detects Ed25519 keys (`--key-file` or
+  `BASE_ATTEST_KEY`) to sign receipts with `ed25519-dsse` and emit companion in-toto statements
+  (`https://base.dev/attestation/verifier/v2`), falling back to HMAC-SHA256 when a symmetric key is
+  used. Both `BASE_SIGNING_KEY` and `BASE_ATTEST_KEY` are scrubbed from child processes.
+- `base approve <run> <gate> --sign` binds `request-sha256`, verifier evidence, and `git-head`,
+  emitting `ed25519-dsse` + companion in-toto statements (`https://base.dev/attestation/approval/v2`)
+  or legacy HMAC-SHA256.
+- `base attest create --run <slug>` automatically harvests latest verifier checks, recorded
+  approvals, harness identity, and `session.jsonl` exhibit hash into an in-toto/DSSE change receipt.
+- `[trust]` in `.base/base.toml` pins repository-trusted Ed25519 public keys (`trusted-keys`),
+  minimum receipt tier (`require-tier`), `require-approval`, `require-verifier-signature`,
+  `require-signed-packs`, and `allowed-pack-signers`, automatically honored by `base log --verify`,
+  `base attest verify`, and `base adopt`.
+- Packs may declare `capabilities` in `pack.md` (`hooks`, `verifiers`, `commands`, `network`) and
+  ship detached Ed25519 DSSE signatures (`pack.dsse.json`) via `base pack sign`.
+- Hooks run under Hook Protocol `2` (`pre-tool`, `policy`, `observe`, `trust-v2`), write-protecting
+  `.base/base.toml`, `.base/base.lock`, `.base/packs/**`, `.base/native/**`, generated MCP/Codex
+  configs, and harness hook/settings files. Authoritative branch protection belongs at the Git
+  server and is exported/verified via `base scm export` and `base scm check`.
 
 ## 7. The CLI
 
-Rust, single binary, seventeen verbs. Every verb supports `--json`; mutations touch Base-owned files,
-managed pack bytes, manifest-listed generated output, or explicitly requested key/receipt artifacts.
+Rust, single binary, nineteen verbs. Every verb supports `--json`; mutations touch Base-owned files,
+managed pack bytes, manifest-listed generated output, or explicitly requested key/receipt/ruleset
+artifacts.
 
 | Verb | Job |
 |---|---|
-| `base init [--global] [--project] [--packs-only] [--force]` | scaffold the global library/project, or refresh only bundled packs |
-| `base start [--pack] [--no-pack] [--migrate-native] [--migrate] [--force]` | onboard a repository: scaffold the library and project, adopt a pack, optionally migrate definitions, validate, and sync |
+| `base init [--global] [--project] [--packs-only] [--force]` | scaffold the global library or a schema v3 project (`.base/base.toml` + `.base/base.lock`) |
+| `base start [--pack] [--no-pack] [--migrate-native] [--migrate] [--force]` | onboard a repository: scaffold, adopt a pack, optionally migrate definitions, validate, and sync |
+| `base upgrade [--check] [--dry-run]` | migrate a legacy schema v2 repository atomically to schema v3 (`.base/base.toml` + `.base/base.lock`) |
 | `base canon <new\|list>` | scaffold a canon definition with valid frontmatter, or list composed definitions by source tier |
-| `base sync [--check] [--force] [--diff]` | compile canon to active targets, check drift, or preview unified diffs without writing |
-| `base check [--simulate] [--expect]` | validate composition, report gate/security fidelity, or dry-run simulate a pre-tool call |
-| `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates]` | vendor, check upstream updates, or safely upgrade an immutable versioned pack from the global library, a local path, or a Git repository |
-| `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet]` | inverse-read one repository or a multi-repo fleet into portable inventory, scaffolded canon, governance scorecards, and baseline regression diffs |
-| `base pack <new\|check>` | scaffold a library pack skeleton or validate a drafted pack before adoption |
+| `base sync [--check] [--force] [--diff]` | compile workflows, guardrails, MCP, and sandboxes to active targets, check drift, or preview diffs |
+| `base check [--simulate] [--expect]` | validate composition, audit context token budgets, report fidelity, or dry-run simulate a pre-tool call |
+| `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates] [--require-signed] [--public-key]` | vendor, verify pack capabilities & DSSE signatures, check updates, or safely upgrade a versioned pack |
+| `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet] [--remediate]` | audit a repository or multi-repo fleet into scorecards, lift canon definitions, diff regressions, or emit GitOps remediation plans |
+| `base pack <new\|check\|sign>` | scaffold, validate capabilities/signatures, or Ed25519 DSSE-sign a library pack |
 | `base work <list\|new\|show\|move\|board>` | manage folder-backed work items, verifier-gated closures, and the kanban board |
-| `base log [<slug>] [--export] [--verify] [--key-file] [--require-signed]` | inspect run history, export a SHA-256 compliance audit packet, or fail-closed verify bindings and HMAC signatures |
-| `base approve [--deny] [--by] [--note] [--require-verifier] [--sign] [--key-file]` | write an evidence-bound, optionally HMAC-SHA256 signed operator stage-gate verdict |
-| `base verify <suite> [--run] [--sign] [--key-file]` | execute typed verifier checks, optionally retain evidence, and sign receipts with HMAC-SHA256 |
-| `base state <show\|set\|clear\|context>` | manage current work and emit portable session context |
-| `base doctor [--fix]` | diagnose Base installation, project health, sync drift, and hook readiness |
+| `base log [<slug>] [--export] [--verify] [--key-file] [--public-key] [--require-signed]` | inspect run history, export a SHA-256 compliance audit packet, or fail-closed verify unified DSSE & HMAC proofs |
+| `base approve [--deny] [--by] [--note] [--require-verifier] [--sign] [--key-file]` | write an evidence-bound, optionally Ed25519 DSSE or HMAC signed operator stage-gate verdict |
+| `base verify <suite> [--run] [--sign] [--key-file]` | execute typed verifier checks, retain evidence, and sign receipts with Ed25519 DSSE or HMAC |
+| `base state <show\|set\|clear\|context\|list> [--session]` | manage single or multi-worktree/session current work, active run bindings, and portable session context |
+| `base doctor [--fix]` | diagnose Base installation, schema v3 lockfile readiness, sync drift, and hook readiness |
 | `base completions <shell>` | generate shell completion scripts for bash, elvish, fish, powershell, or zsh |
-| `base keygen [--out] [--label] [--force]` | generate an Ed25519 keypair for asymmetric DSSE change receipts |
-| `base attest <create\|verify\|reconcile\|vectors>` | create, offline-verify, or SCM-reconcile zero-config DSSE agent-change receipts |
+| `base keygen [--out] [--label] [--force]` | generate an Ed25519 keypair for DSSE change receipts, verifier/approval signing, and pack signing |
+| `base attest <create\|verify\|reconcile\|vectors>` | create (with `--run` auto-harvest), offline-verify, or single/fleet SCM-reconcile DSSE change receipts |
+| `base scm <export\|check>` | export GitHub Repository Rulesets from `.base/base.toml` or drift-check live/snapshot branch protection |
 
 `tests/spec.rs` tethers the visible verb set, documented flags, nested verb alternations, global
 `--json` promise, and prose count to the clap definition.
 
-## 8. v1.0 Stability & SemVer Compatibility Contract
+## 8. v2.0 Stability & SemVer Compatibility Contract
 
-Every `1.x` release (`requires-base = ">=1.0.0, <2.0.0"`) freezes these contracts for additive-only
-evolution (breaking changes require `2.0.0`):
+Every `2.x` release (`requires-base = ">=2.0.0, <3.0.0"`) freezes these contracts for additive-only
+evolution (breaking changes require `3.0.0`):
 
-- **Repository schema (`version = 2`):** Older `0.2`–`0.9` `.base/base.toml` configs (with optional
-  `requires-base`, `[security]`, `[[gates]].require-verifier`, and `[[packs]].source`/`ref`) remain
-  valid inputs across all `1.x` releases; new fields stay strictly optional with safe defaults.
-- **Canonical definitions & adapters:** All eight canon kinds, frontmatter schemas, `.base/native/`
-  overlays, and six-target compilation surfaces (`claude`, `codex`, `copilot`, `cursor`, `gemini`,
-  `antigravity`) preserve backward compatibility across `1.x`.
-- **Hook protocol `1` & HMAC-SHA256 v1 signatures:** `base __hook capabilities` protocol `1`
-  (`pre-tool`, `policy`), fail-closed guardrail semantics, and the `signature-alg: hmac-sha256` v1
-  approval signing payload remain stable across `1.x`.
-- **CLI & `--json` surface:** All fifteen documented verbs, subcommand alternations, and their
-  top-level `--json` keys remain backward-compatible across `1.x`.
-
-Shipped capabilities guaranteed in `v1.0.0`:
-
-1. Versioned packs (local, global library, and pinned remote Git repos via `base adopt --from --ref`,
-   plus recorded provenance and non-mutating `base adopt --check-updates`) compose with
-   deterministic precedence, SHA-256 verification, and safe upgrades.
-2. Rules, agents, skills plus resources, pipelines, policies, verifiers, and knowledge compile across
-   all six active targets (`claude`, `codex`, `copilot`, `cursor`, `gemini`, `antigravity`) with honest
-   fidelity, scope, and prerequisite reporting, plus non-mutating `base sync --diff` previews and
-   `base completions` shell scripts.
-3. Declarative `[security]` policies (`protected-paths`, `deny-read-paths`, `deny-commands`, and
-   `security.mcp.<server>`) enforce fail-closed pre-tool guardrails across harness hooks with
-   defense-in-depth rules and verifiable `base check --simulate [--expect]` dry-run simulation.
-4. `base ingest --scaffold` and `base start --migrate` lift portable custom agents, skills, rules, and
-   `permissions.deny` rules cleanly into `.base/canon/` and `.base/base.toml` while archiving originals
-   into `.base/native/migrated/`.
-5. `base ingest` audits single repositories and multi-repo `--fleet` trees zero-setup into HTML,
-   Markdown, and JSON scorecards, supports `--baseline` / `--fail-on-regression` diffing in CI and
-   `action.yml`, and `base doctor [--fix]` verifies installation and repository health cleanly.
-6. Evidence-gated stage approvals (`require-verifier`), verifier-gated work closures (`base work move --run --require-verifier`), content-bound & HMAC-SHA256 signed approval artifacts (`base approve --sign`), `base log --verify [--require-signed]`, and `action.yml` release-gate outputs provide verifiable cross-session delivery proof.
-7. Generated UTF-8 drift is invariant to Git CRLF checkout conversion; non-UTF-8 resources remain
-   byte-exact.
-8. Format, clippy, cross-platform tests (Linux, macOS, Windows), generated drift checks, v1.0 contract
-   compatibility tests, and the spec tether pass in Base CI.
+- **Schema `version = 3` + `.base/base.lock` (`version = 1`):** Clean separation of human-authored
+  intent in `.base/base.toml` (`targets`, `gates`, `[security]`, `[trust]`, `[mcp]`, `[scm]`,
+  `[context]`, `[[packs]]` declarations) from machine-owned hashes in `.base/base.lock`. Legacy
+  schema `version = 2` repositories remain readable and upgradeable via `base upgrade`.
+- **Canonical definitions & adapters:** All eight canon kinds (including path-scoped `paths:`
+  rules), `.base/native/` overlays, capability IR, and six-target compilation surfaces preserve
+  backward compatibility across `2.x`.
+- **Hook protocol `2` & unified Ed25519 DSSE + legacy HMAC verification:** `base __hook capabilities`
+  protocol `2` (`pre-tool`, `policy`, `observe`, `trust-v2`) remains backward-compatible with
+  protocol `1` feature probes; Ed25519 DSSE (`in-toto` v1) is the primary asymmetric proof format
+  alongside legacy `hmac-sha256` verification.
+- **CLI & `--json` surface:** All nineteen documented verbs, subcommand alternations, and their
+  top-level `--json` keys remain backward-compatible across `2.x`.
 
 ## 9. Non-goals
 
 Model routing or headless agent dispatch · hosted coordination · accounts/auth · centralized policy
-service · external tracker synchronization · secrets distribution · telemetry aggregation ·
-marketplace/registry protocol · interpreting arbitrary workflow expressions.
+service · external tracker synchronization · secrets storage or distribution · hosted telemetry
+aggregation · central package registry server · interpreting arbitrary workflow expressions.
 
 ## 10. Residual decisions
 
-1. Pack publication remains a Git/filesystem concern; signed central registries remain deferred until
-   enterprise teams demonstrate a bottleneck.
+1. Pack publication remains Git/filesystem-native with detached Ed25519 DSSE signatures
+   (`pack.dsse.json`); hosted registries remain deferred.
 2. Remote harness-image bootstrap stays outside Base; teams install a `requires-base`-compatible
-   binary (via Homebrew, Scoop, WinGet, `install.sh` / `install.ps1`, `cargo-binstall`, or GitHub
-   Releases) where hooks execute.
-3. Adapter surfaces are volatile. Each mapping carries an as-of date (`2026-11-29`) and must be
+   binary where hooks execute.
+3. Adapter surfaces are volatile. Each mapping carries an as-of date (`2026-12-02`) and must be
    re-verified before changing a target contract.
