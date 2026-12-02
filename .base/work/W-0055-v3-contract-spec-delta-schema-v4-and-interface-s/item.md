@@ -1,7 +1,7 @@
 ---
 id: W-0055
 title: v3 contract spec delta schema v4 and interface schemas
-status: doing
+status: review
 verdict: pending
 created: 2026-12-02
 tags:
