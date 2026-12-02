@@ -209,6 +209,14 @@ def main():
         blocking=False,
     )
 
+    tag_proc = subprocess.run(
+        ["git", "describe", "--tags", "--exact-match"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+    )
+    tagged = tag_proc.returncode == 0 and tag_proc.stdout.strip() == "v3.0.0"
+
     blocking_failures = [
         check["id"] for check in checks if check["blocking"] and check["status"] != "pass"
     ]
@@ -216,7 +224,7 @@ def main():
         "schema": "base.release.check/v1",
         "version": "3.0.0",
         "tag": "v3.0.0",
-        "tagged": False,
+        "tagged": tagged,
         "status": "release-blocked" if blocking_failures else "ready",
         "blocking_failures": blocking_failures,
         "checks": checks,

@@ -1,0 +1,97 @@
+{
+  "suite": "base",
+  "description": "Full source, lint, test, specification, and generated-surface contract for Base.",
+  "verdict": "pass",
+  "started_at": "2026-12-02T19:50:07.043Z",
+  "finished_at": "2026-12-02T19:51:07.217Z",
+  "checks": [
+    {
+      "id": "format",
+      "argv": [
+        "cargo",
+        "fmt",
+        "--check"
+      ],
+      "cwd": ".",
+      "verdict": "pass",
+      "exit_code": 0,
+      "duration_ms": 1078,
+      "stdout_bytes": 0,
+      "stderr_bytes": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_retained": false,
+      "output_truncated": false,
+      "note": null
+    },
+    {
+      "id": "clippy",
+      "argv": [
+        "cargo",
+        "clippy",
+        "--all-targets",
+        "--all-features",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "cwd": ".",
+      "verdict": "pass",
+      "exit_code": 0,
+      "duration_ms": 12963,
+      "stdout_bytes": 0,
+      "stderr_bytes": 155,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "c49e3899cafd5ca70905b7ef53708a98694d3ec6cda71ea0ebda8163d474bd4d",
+      "output_retained": false,
+      "output_truncated": false,
+      "note": null
+    },
+    {
+      "id": "tests",
+      "argv": [
+        "cargo",
+        "test",
+        "--all-targets",
+        "--all-features"
+      ],
+      "cwd": ".",
+      "verdict": "pass",
+      "exit_code": 0,
+      "duration_ms": 45433,
+      "stdout_bytes": 22097,
+      "stderr_bytes": 2708,
+      "stdout_sha256": "37f88c89bab021e3406d7e62cd2d9420bedd84964690bf372a5934c14451ff21",
+      "stderr_sha256": "17a735097430e958d400a7124d24158bcaa48b69fd7c00a4312e29b18f9ce211",
+      "output_retained": false,
+      "output_truncated": false,
+      "note": null
+    },
+    {
+      "id": "generated-surfaces",
+      "argv": [
+        "cargo",
+        "run",
+        "--quiet",
+        "--",
+        "sync",
+        "--check"
+      ],
+      "cwd": ".",
+      "verdict": "pass",
+      "exit_code": 0,
+      "duration_ms": 622,
+      "stdout_bytes": 39,
+      "stderr_bytes": 0,
+      "stdout_sha256": "ebf484e802b1aa07c31195d64d762f4f3df21d063f3a3770db1d49236b5592be",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_retained": false,
+      "output_truncated": false,
+      "note": null
+    }
+  ],
+  "evidence_path": ".base/runs/2026-12-02-release-rc/evidence/verifications/base-20261202T195107.217Z-s3-p63132.json",
+  "sequence": 3,
+  "git_head": "94d2799e5c36e5e8b1fa74e9e23ab5819d8f1616",
+  "suite_sha256": "4dafb04e7921af8b6b36d0d28e3b146168e4264d2413c69a32d043aefa2c39f2"
+}

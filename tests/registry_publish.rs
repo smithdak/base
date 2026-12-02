@@ -23,7 +23,7 @@ fn sealed_pack(root: &Path, id: &str) -> PathBuf {
     fs::write(
         pack.join("pack.md"),
         format!(
-            "---\nschema: base.pack/v2\nid: {id}\nversion: 1.0.0\ndescription: A demo pack.\nrequires-base: \">=2.0.0, <3.0.0\"\ndependencies: []\n---\n\n# {id}\n"
+            "---\nschema: base.pack/v2\nid: {id}\nversion: 1.0.0\ndescription: A demo pack.\nrequires-base: \">=3.0.0, <4.0.0\"\ndependencies: []\n---\n\n# {id}\n"
         ),
     )
     .unwrap();

@@ -5163,7 +5163,7 @@ fn v1_0_schema_backward_compatibility_contract() {
     assert_eq!(default_cfg.version, 3);
     assert_eq!(
         default_cfg.requires_base.as_deref(),
-        Some(">=2.0.0, <3.0.0")
+        Some(">=3.0.0, <4.0.0")
     );
 
     // 1. Minimal legacy v0.2/v1.x schema (no requires-base, [security], or [[packs]]) remains readable
@@ -5264,11 +5264,11 @@ ref = "v1.2.0"
         "narrow 1.x requires-base range must still reject v2.0 runtime unless using `base upgrade`"
     );
 
-    // 5. Bridge range (>=1.0.0, <3.0.0) validates with full features
+    // 5. Bridge range (>=1.0.0, <4.0.0) validates with full features
     let bridge: Config = toml::from_str(
         r#"
 version = 2
-requires-base = ">=1.0.0, <3.0.0"
+requires-base = ">=1.0.0, <4.0.0"
 
 [[gates]]
 id = "release-approval"
@@ -5302,11 +5302,11 @@ ref = "v1.2.0"
     .expect("v1.x -> v2.0 bridge schema must deserialize cleanly");
     bridge
         .validate()
-        .expect("bridge requires-base range and full schema validate under v2.0");
+        .expect("bridge requires-base range and full schema validate under v3.0");
 
-    // Fail-closed schema version guard rejects v1 and v4 configs on load.
+    // Fail-closed schema version guard rejects unsupported v1 and v5 configs on load.
     let home = TempDir::new().unwrap();
-    for bad_version in [1_u32, 4_u32] {
+    for bad_version in [1_u32, 5_u32] {
         let repo = TempDir::new().unwrap();
         fs::create_dir_all(repo.path().join(".base")).unwrap();
         fs::write(
@@ -5334,7 +5334,7 @@ fn v1_0_hook_protocol_1_contract() {
             "__hook",
             "capabilities",
             "--require",
-            ">=2.0.0, <3.0.0",
+            ">=3.0.0, <4.0.0",
             "--require-feature",
             "pre-tool",
             "--require-feature",
@@ -5357,7 +5357,7 @@ fn v1_0_hook_protocol_1_contract() {
     let future_req = base(
         outside.path(),
         home.path(),
-        &["__hook", "capabilities", "--require", ">=3.0.0"],
+        &["__hook", "capabilities", "--require", ">=4.0.0"],
     );
     assert!(!future_req.status.success());
 

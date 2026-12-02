@@ -1,7 +1,7 @@
 ---
 id: W-0084
 title: Release candidate readiness
-status: review
+status: doing
 verdict: pending
 created: 2026-12-02
 tags:

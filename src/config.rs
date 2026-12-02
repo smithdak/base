@@ -1325,7 +1325,7 @@ fn default_version() -> u32 {
 }
 
 pub fn default_base_requirement() -> String {
-    ">=2.0.0, <3.0.0".to_owned()
+    ">=3.0.0, <4.0.0".to_owned()
 }
 
 fn default_targets() -> Vec<Target> {

@@ -22,7 +22,7 @@ fn sealed_pack(root: &Path) {
     fs::create_dir_all(pack.join("knowledge")).unwrap();
     fs::write(
         pack.join("pack.md"),
-        "---\nschema: base.pack/v2\nid: demo\nversion: 1.0.0\ndescription: A demo pack.\nrequires-base: \">=2.0.0, <3.0.0\"\ndependencies: []\n---\n\n# demo\n",
+        "---\nschema: base.pack/v2\nid: demo\nversion: 1.0.0\ndescription: A demo pack.\nrequires-base: \">=3.0.0, <4.0.0\"\ndependencies: []\n---\n\n# demo\n",
     )
     .unwrap();
     fs::write(pack.join("knowledge/one.md"), "# One\n").unwrap();
@@ -55,7 +55,7 @@ fn write_index(root: &Path, version: u64, requires_base: &str, updated_at: &str)
 fn fixture() -> (TempDir, TempDir) {
     let source = TempDir::new().unwrap();
     sealed_pack(source.path());
-    write_index(source.path(), 1, ">=2.0.0, <3.0.0", "2026-12-02T10:00:00Z");
+    write_index(source.path(), 1, ">=3.0.0, <4.0.0", "2026-12-02T10:00:00Z");
     (source, TempDir::new().unwrap())
 }
 
@@ -147,7 +147,7 @@ fn rollback_and_same_version_mutation_are_rejected() {
     );
 
     // Same version, different bytes.
-    write_index(source.path(), 1, ">=2.0.0, <3.0.0", "2026-12-03T10:00:00Z");
+    write_index(source.path(), 1, ">=3.0.0, <4.0.0", "2026-12-03T10:00:00Z");
     assert!(
         run(
             project.path(),

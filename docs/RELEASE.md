@@ -1,6 +1,6 @@
 # Release gate and v3.0 status
 
-**Status: release candidate, gate READY, tag pending explicit approval.** S5 was proven on
+**Status: v3.0.0 cut locally on 2026-12-02.** The tag is local only (not pushed). S5 was proven on
 2026-12-02 by run `2026-12-02-w-0001`: a live `dsh headless` delivery created `base-e2e.txt` under a
 $5 cap, and the run was receipts-recorded with its transcript. The tag is still absent because
 tagging is a human G5 decision, not because evidence is missing.

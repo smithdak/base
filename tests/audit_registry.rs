@@ -60,7 +60,7 @@ fn index_paths_outside_the_expected_layout_are_rejected() {
     let source = TempDir::new().unwrap();
     let project = TempDir::new().unwrap();
     let home = TempDir::new().unwrap();
-    let pack = sealed_pack(source.path(), ">=2.0.0, <3.0.0");
+    let pack = sealed_pack(source.path(), ">=3.0.0, <4.0.0");
     let digest = base_cli::pack::tree_checksum(&pack).unwrap();
 
     for path in [
@@ -72,7 +72,7 @@ fn index_paths_outside_the_expected_layout_are_rejected() {
             &source.path().join("index"),
             1,
             path,
-            ">=2.0.0, <3.0.0",
+            ">=3.0.0, <4.0.0",
             &digest,
         );
         let vendored = base(
@@ -100,14 +100,14 @@ fn malformed_lock_fails_closed_and_vendor_does_not_destroy_a_good_index() {
     let source = TempDir::new().unwrap();
     let project = TempDir::new().unwrap();
     let home = TempDir::new().unwrap();
-    let pack = sealed_pack(source.path(), ">=2.0.0, <3.0.0");
+    let pack = sealed_pack(source.path(), ">=3.0.0, <4.0.0");
     let digest = base_cli::pack::tree_checksum(&pack).unwrap();
     let index_dir = source.path().join("index");
     write_index(
         &index_dir,
         2,
         "packs/demo/1.0.0",
-        ">=2.0.0, <3.0.0",
+        ">=3.0.0, <4.0.0",
         &digest,
     );
     fs::create_dir_all(index_dir.join("packs/demo/1.0.0/knowledge")).unwrap();
@@ -157,7 +157,7 @@ fn malformed_lock_fails_closed_and_vendor_does_not_destroy_a_good_index() {
 
     // An invalid source must not wipe the vendored index.
     let bad = source.path().join("bad");
-    write_index(&bad, 0, "packs/demo/1.0.0", ">=2.0.0, <3.0.0", &digest);
+    write_index(&bad, 0, "packs/demo/1.0.0", ">=3.0.0, <4.0.0", &digest);
     let failed = base(
         project.path(),
         home.path(),
@@ -180,7 +180,7 @@ fn malformed_lock_fails_closed_and_vendor_does_not_destroy_a_good_index() {
 #[test]
 fn seal_failure_preserves_the_previous_checksum() {
     let root = TempDir::new().unwrap();
-    let pack = sealed_pack(root.path(), ">=2.0.0, <3.0.0");
+    let pack = sealed_pack(root.path(), ">=3.0.0, <4.0.0");
     let before = fs::read_to_string(pack.join("pack.md")).unwrap();
     assert!(before.contains("checksum: sha256:"));
 
@@ -208,7 +208,7 @@ fn the_pack_manifest_requires_base_is_enforced_by_verify() {
         &index_dir,
         1,
         "packs/demo/1.0.0",
-        ">=2.0.0, <3.0.0",
+        ">=3.0.0, <4.0.0",
         &digest,
     );
     fs::create_dir_all(index_dir.join("packs/demo/1.0.0/knowledge")).unwrap();

@@ -7,7 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [3.0.0] - 2026-12-02 (release candidate)
+## [3.0.0] - 2026-12-02
 
 The fourth pillar: **outcomes**. Base now records what a repository actually delivered and what a
 supervised run cost, without requiring a hosted service.
