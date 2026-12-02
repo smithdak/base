@@ -50,7 +50,40 @@ pub struct PackManifest {
     pub description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<PackCapabilities>,
+    /// `base.pack/v2` when present; absent means a legacy v1 manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(
+        rename = "requires-base",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub requires_base: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<PackDependency>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<PackProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PackDependency {
+    pub id: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PackProvenance {
+    pub source: String,
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub commit: String,
+}
+
+pub const PACK_SCHEMA_V2: &str = "base.pack/v2";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SignedPackInfo {
@@ -97,7 +130,114 @@ pub fn read_manifest(root: &Path) -> Result<PackManifest> {
     if manifest.description.trim().is_empty() {
         bail!("pack `{}` description cannot be empty", manifest.id);
     }
+    if let Some(schema) = &manifest.schema
+        && schema != PACK_SCHEMA_V2
+    {
+        bail!(
+            "pack `{}` schema must be `{PACK_SCHEMA_V2}`, got `{schema}`",
+            manifest.id
+        );
+    }
+    if let Some(requirement) = &manifest.requires_base {
+        semver::VersionReq::parse(requirement).with_context(|| {
+            format!(
+                "pack `{}` has invalid requires-base requirement `{requirement}`",
+                manifest.id
+            )
+        })?;
+    }
+    for dependency in &manifest.dependencies {
+        validate_id(&dependency.id, "pack dependency")?;
+        semver::VersionReq::parse(&dependency.version).with_context(|| {
+            format!(
+                "pack `{}` dependency `{}` has invalid version requirement `{}`",
+                manifest.id, dependency.id, dependency.version
+            )
+        })?;
+    }
+    if let Some(provenance) = &manifest.provenance {
+        for (field, value) in [
+            ("source", &provenance.source),
+            ("ref", &provenance.reference),
+            ("commit", &provenance.commit),
+        ] {
+            if value.trim().is_empty() {
+                bail!("pack `{}` provenance.{field} cannot be empty", manifest.id);
+            }
+        }
+    }
+    if let Some(checksum) = &manifest.checksum {
+        let hex = checksum.strip_prefix("sha256:").unwrap_or_default();
+        if hex.len() != 64 || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            bail!(
+                "pack `{}` checksum must be `sha256:<64 hex>`, got `{checksum}`",
+                manifest.id
+            );
+        }
+    }
     Ok(manifest)
+}
+
+/// Canonical checksum over the pack tree: sorted repo-relative paths and file digests. The
+/// manifest's own `checksum:` line and the detached signature are excluded.
+pub fn tree_checksum(root: &Path) -> Result<String> {
+    let files = collect_files(root)?;
+    let mut listing = String::new();
+    for (relative, bytes) in &files {
+        if relative == PACK_SIGNATURE_FILE {
+            continue;
+        }
+        let content = if relative == "pack.md" {
+            strip_checksum_line(bytes)?
+        } else {
+            bytes.clone()
+        };
+        listing.push_str(relative);
+        listing.push('\0');
+        listing.push_str(&digest(&content));
+        listing.push('\n');
+    }
+    Ok(format!("sha256:{}", digest(listing.as_bytes())))
+}
+
+fn strip_checksum_line(bytes: &[u8]) -> Result<Vec<u8>> {
+    let text = std::str::from_utf8(bytes).context("pack.md is not UTF-8")?;
+    let mut output = String::with_capacity(text.len());
+    for line in text.lines() {
+        if line.starts_with("checksum:") {
+            continue;
+        }
+        output.push_str(line);
+        output.push('\n');
+    }
+    Ok(output.into_bytes())
+}
+
+/// Write (or replace) the `checksum:` line in `pack.md` and return the sealed value.
+pub fn seal_manifest(root: &Path) -> Result<String> {
+    let path = root.join("pack.md");
+    let source = crate::integrity::read_to_string_no_link(&path)
+        .with_context(|| format!("cannot read pack manifest {}", path.display()))?;
+    let (frontmatter, body) = split_frontmatter(&source)
+        .with_context(|| format!("invalid pack manifest {}", path.display()))?;
+    let lines: Vec<&str> = frontmatter
+        .lines()
+        .filter(|line| !line.starts_with("checksum:"))
+        .collect();
+
+    // Normalize first, then hash the normalized bytes, then append the checksum. Hashing before the
+    // rewrite would seal a document that no longer exists on disk.
+    let unsealed = format!("---\n{}\n---\n{}", lines.join("\n"), body);
+    fs::write(&path, &unsealed).with_context(|| format!("cannot write {}", path.display()))?;
+    let checksum = tree_checksum(root)?;
+
+    let sealed = format!(
+        "---\n{}\nchecksum: {checksum}\n---\n{}",
+        lines.join("\n"),
+        body
+    );
+    fs::write(&path, sealed).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(checksum)
 }
 
 /// Inspect a pack's parsed canon to derive the commands, hooks, and verifiers it actually requests.

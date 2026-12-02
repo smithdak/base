@@ -163,7 +163,7 @@ artifacts.
 | `base fleet <scan\|report\|remediate\|policy>` | read organization-wide posture (`scan`), render the change since the previous scan (`report`), plan/apply capped remediation (`remediate`), or check repos against a versioned org policy (`policy --check\|--rollout`) |
 | `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates] [--require-signed] [--public-key]` | vendor, verify pack capabilities & DSSE signatures, check updates, or safely upgrade a versioned pack |
 | `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet] [--remediate]` | audit a repository or multi-repo fleet into scorecards, lift canon definitions, diff regressions, or emit GitOps remediation plans |
-| `base pack <new\|check\|sign>` | scaffold, validate capabilities/signatures, or Ed25519 DSSE-sign a library pack |
+| `base pack <new\|check\|sign\|seal>` | scaffold, validate capabilities/checksums/signatures, Ed25519 DSSE-sign, or seal a library pack |
 | `base work <list\|new\|show\|move\|board>` | manage folder-backed work items, verifier-gated closures, and the kanban board |
 | `base log [<slug>] [--export] [--verify] [--key-file] [--public-key] [--require-signed]` | inspect run history, export a SHA-256 compliance audit packet, or fail-closed verify unified DSSE & HMAC proofs |
 | `base approve [--deny] [--by] [--note] [--require-verifier] [--sign] [--key-file]` | write an evidence-bound, optionally Ed25519 DSSE or HMAC signed operator stage-gate verdict |

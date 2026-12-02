@@ -220,7 +220,7 @@ Twenty-one verbs, one binary. Every command accepts `--json`.
 | `base fleet <scan\|report\|remediate\|policy>` | read organization posture, report the change since the previous scan, plan/apply capped remediation, or check repos against a versioned org policy |
 | `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates] [--require-signed] [--public-key]` | vendor, verify pack capabilities & DSSE signatures, check updates, or upgrade a versioned pack |
 | `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet] [--remediate]` | audit a repo or org fleet, lift canon definitions, diff regressions, or emit GitOps remediation plans |
-| `base pack <new\|check\|sign>` | scaffold, validate capabilities/signatures, or Ed25519 DSSE-sign a library pack |
+| `base pack <new\|check\|sign\|seal>` | scaffold, validate capabilities/checksums/signatures, Ed25519 DSSE-sign, or seal a library pack |
 | `base work <list\|new\|show\|move\|board>` | manage work items (`--run`, `--require-verifier`, `--key-file` on `move`) and the kanban board |
 | `base state <show\|set\|clear\|context\|list> [--session]` | manage single or multi-worktree/session current work, active run bindings, and session context |
 | `base verify <suite> [--run] [--sign] [--key-file]` | run verifier checks, retain evidence, and sign receipts with Ed25519 DSSE or HMAC |

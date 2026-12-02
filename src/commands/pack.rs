@@ -24,7 +24,21 @@ pub fn run(args: PackArgs, json: bool) -> Result<()> {
             require_signed,
         } => check(&path, &public_keys, require_signed, json),
         PackCommand::Sign { path, key_file } => sign(&path, key_file.as_deref(), json),
+        PackCommand::Seal { path } => seal(&path, json),
     }
+}
+
+fn seal(path: &Path, json: bool) -> Result<()> {
+    let checksum = pack::seal_manifest(path)?;
+    if json {
+        return print_json(&serde_json::json!({
+            "schema": "base.pack.seal/v1",
+            "pack": path.display().to_string().replace('\\', "/"),
+            "checksum": checksum,
+        }));
+    }
+    println!("sealed pack at {} with {checksum}", path.display());
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]
@@ -57,6 +71,7 @@ fn new(id: &str, json: bool) -> Result<()> {
         let _ = fs::remove_dir_all(&staged);
         return Err(error);
     }
+    pack::seal_manifest(&staged)?;
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("cannot create pack library {}", parent.display()))?;
@@ -104,7 +119,7 @@ fn scaffold(id: &str) -> BTreeMap<String, String> {
     files.insert(
         "pack.md".to_owned(),
         format!(
-            "---\nid: {id}\nversion: 0.1.0\ndescription: TODO one-line description of the {id} pack.\ncapabilities:\n  hooks: false\n  verifiers: false\n  commands: []\n  network: false\n---\n\n# {id} pack\n\nTODO: inventory, provenance, and adoption notes.\n\nAuthor canonical definitions under `rules/`, `agents/`, `skills/`, `pipelines/`,\n`policies/`, `verifiers/`, and `knowledge/`. Keep this pack immutable per version.\n"
+            "---\nschema: base.pack/v2\nid: {id}\nversion: 0.1.0\ndescription: TODO one-line description of the {id} pack.\nrequires-base: \">=3.0.0, <4.0.0\"\ncapabilities:\n  hooks: false\n  verifiers: false\n  commands: []\n  network: false\ndependencies: []\n---\n\n# {id} pack\n\nTODO: inventory, provenance, and adoption notes.\n\nAuthor canonical definitions under `rules/`, `agents/`, `skills/`, `pipelines/`,\n`policies/`, `verifiers/`, and `knowledge/`. Keep this pack immutable per version.\n"
         ),
     );
     files.insert(
@@ -143,6 +158,10 @@ fn write_tree(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
 struct CheckReport {
     pack: String,
     version: String,
+    schema: Option<String>,
+    requires_base: Option<String>,
+    dependencies: usize,
+    checksum: Option<String>,
     root: String,
     files: usize,
     rules: usize,
@@ -164,6 +183,23 @@ fn check(path: &Path, public_keys: &[String], require_signed: bool, json: bool) 
         .with_context(|| format!("pack `{}` has invalid canonical content", manifest.id))?;
     let observed = pack::observe_capabilities(&canon);
     pack::validate_capabilities(&manifest, &observed)?;
+
+    let actual_checksum = pack::tree_checksum(path)?;
+    if let Some(expected) = &manifest.checksum {
+        if *expected != actual_checksum {
+            bail!(
+                "pack `{}` checksum mismatch: manifest has {expected}, tree is {actual_checksum}; run `base pack seal {}` if the change is intended",
+                manifest.id,
+                path.display()
+            );
+        }
+    } else if manifest.schema.is_some() {
+        bail!(
+            "pack `{}` is schema v2 without a checksum; run `base pack seal {}`",
+            manifest.id,
+            path.display()
+        );
+    }
 
     let trusted = load_public_keys(public_keys)?;
     let signature = pack::verify_pack_signature(path, &trusted)?;
@@ -187,7 +223,11 @@ fn check(path: &Path, public_keys: &[String], require_signed: bool, json: bool) 
 
     let report = CheckReport {
         pack: manifest.id.clone(),
-        version: manifest.version,
+        version: manifest.version.clone(),
+        schema: manifest.schema.clone(),
+        requires_base: manifest.requires_base.clone(),
+        dependencies: manifest.dependencies.len(),
+        checksum: manifest.checksum.clone(),
         root: path.display().to_string().replace('\\', "/"),
         files: files.len(),
         rules: canon.rules.len(),
@@ -224,6 +264,13 @@ fn check(path: &Path, public_keys: &[String], require_signed: bool, json: bool) 
             report.capabilities.hooks,
             report.capabilities.verifiers,
             report.capabilities.commands.join(", ")
+        );
+        println!(
+            "  schema: {}, requires-base: {}, dependencies: {}, checksum: {}",
+            report.schema.as_deref().unwrap_or("v1 (legacy)"),
+            report.requires_base.as_deref().unwrap_or("-"),
+            report.dependencies,
+            report.checksum.as_deref().unwrap_or("-")
         );
         match &report.signature {
             PackSignatureStatus::Unsigned => println!("  signature: unsigned"),

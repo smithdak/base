@@ -287,6 +287,11 @@ pub enum PackCommand {
         #[arg(long = "key-file", value_name = "PATH")]
         key_file: Option<PathBuf>,
     },
+    /// Write or refresh the canonical `checksum:` line in `pack.md`.
+    Seal {
+        /// Path to the pack root (the directory containing pack.md).
+        path: PathBuf,
+    },
 }
 
 #[derive(Debug, Args)]

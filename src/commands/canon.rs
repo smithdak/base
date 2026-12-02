@@ -119,6 +119,12 @@ fn new(
     fs::write(&destination, scaffold_content(kind, id))
         .with_context(|| format!("cannot write {}", destination.display()))?;
 
+    // Editing a sealed v2 pack invalidates its checksum; Base made this edit, so re-seal it. A
+    // hand edit still requires an explicit `base pack seal`.
+    if pack.is_some() && crate::pack::read_manifest(&canon_root)?.schema.is_some() {
+        crate::pack::seal_manifest(&canon_root)?;
+    }
+
     let mut next = vec![format!(
         "edit {} to describe the real behavior",
         display_relative(project_root, &destination)
