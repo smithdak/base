@@ -763,3 +763,10 @@ to. Newest entries at the bottom.
 - **Decision:** The metrics report carries `self_asserted_events`, `orphan_events`, and the new additive `items_without_evidence`; ingest-level counts remain on the `observe ingest` report. `items_without_evidence` stays in the denominator but is always displayed next to the rate.
 - **Commits us to:** additive-only report fields within `base.metrics.report/v1`, the diagnostics line in text/HTML output, and no silent reinterpretation of missing evidence as failure.
 - **Addendum:** contract rev 3 also adds `receipt_sha256` to `approval.decision`; the corpus backfill proved the attribute was required by the binding rule but missing from the closed set. The two rejected approval events were re-ingested after the fix.
+
+## D-056: Outcome metrics remain advisory until the receipted corpus is representative
+
+- **Status:** accepted (2026-12-02), G2
+- **Context:** G2 approved the Observe layer with `verified_change_rate = 0.0204` over 49 done items, of which 48 have no receipt-bound verifier evidence. The number is an accurate measure of evidence coverage, but treating it as a delivery verdict would punish the past for not having instrumentation that did not exist. Conversely, gating on it now would let a sparse corpus masquerade as quality.
+- **Decision:** Outcome metrics are advisory — reported, reviewed, and never release-gating — until the corpus contains at least 20 done items with receipt-bound verification and `items_without_evidence` is below 20% of the window. Lifting the advisory label requires a recorded decision at or before G5, not an implicit drift.
+- **Commits us to:** keeping the advisory label visible in reports and docs, never suppressing `items_without_evidence`, and re-evaluating at G5 with the then-current corpus.
