@@ -213,6 +213,38 @@ fn strip_checksum_line(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(output.into_bytes())
 }
 
+/// Upgrade a legacy manifest to `base.pack/v2` (adding missing fields), then seal it. Idempotent.
+pub fn upgrade_manifest_v2(root: &Path) -> Result<String> {
+    let path = root.join("pack.md");
+    let source = crate::integrity::read_to_string_no_link(&path)
+        .with_context(|| format!("cannot read pack manifest {}", path.display()))?;
+    let (frontmatter, body) = split_frontmatter(&source)
+        .with_context(|| format!("invalid pack manifest {}", path.display()))?;
+    let mut lines: Vec<String> = frontmatter.lines().map(str::to_owned).collect();
+    let present = |prefix: &str| {
+        lines
+            .iter()
+            .any(|line| line.trim_start().starts_with(prefix))
+    };
+    let mut additions = Vec::new();
+    if !present("schema:") {
+        additions.push(format!("schema: {PACK_SCHEMA_V2}"));
+    }
+    if !present("requires-base:") {
+        additions.push("requires-base: \">=3.0.0, <4.0.0\"".to_owned());
+    }
+    if !present("dependencies:") {
+        additions.push("dependencies: []".to_owned());
+    }
+    if !additions.is_empty() {
+        additions.extend(lines);
+        lines = additions;
+    }
+    let rewritten = format!("---\n{}\n---\n{}", lines.join("\n"), body);
+    fs::write(&path, rewritten).with_context(|| format!("cannot write {}", path.display()))?;
+    seal_manifest(root)
+}
+
 /// Write (or replace) the `checksum:` line in `pack.md` and return the sealed value.
 pub fn seal_manifest(root: &Path) -> Result<String> {
     let path = root.join("pack.md");

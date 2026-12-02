@@ -29,7 +29,7 @@ contract, on an integration branch, with independent verification and a standing
 
 | | |
 |---|---|
-| Work items | 36 active (`W-0050`–`W-0086`; `W-0073` deferred to v3.1) across 6 epics |
+| Work items | 36 active (`W-0050`–`W-0073`, `W-0075`–`W-0086`) across 6 epics; `W-0074` unused |
 | Calendar | 6.5 weeks of agent time at 6–10 concurrent agents |
 | Budget | **$750–900** ceiling; base estimate $610–800 |
 | Human gates | 6 (`G0` plan, `G1` contract, `G2` observe, `G3` fleet, `G4` runtime, `G5` release) |
@@ -284,7 +284,7 @@ against the adapter treadmill consuming the program budget.
 | **D-051** | Supervisor mode amends D-006: Base may supervise a delivery loop it does not own; inference stays with the harness. | `base run` is in scope; guardrails and budget become runtime controls. |
 | **D-052** | Schema v4 and the adapter-class taxonomy (`render`/`hook`/`runtime`). | Additive migration; DSH as first runtime target; explicit rule against hand-written adapters. |
 | **D-053** | Verification-first release gates: mutation, fuzzing, differential conformance, and benchmarks are required at G5, not optional. | Raises cost per item; raises the ceiling on everything agents can safely change. |
-| **D-054** | Contract revision 2 after independent review: test commitment, `requires-base` rewrite, event authenticity, registry anti-rollback, unified runner descriptor, JCS ids, field score deferred. | Frozen contract at G1 reflects the review; `W-0073` leaves v3.0. |
+| **D-054** | Contract revision 2 after independent review: test commitment, `requires-base` rewrite, event authenticity, registry anti-rollback, unified runner descriptor, JCS ids, field score deferred. | Frozen contract at G1 reflects the review; the field-proven score leaves v3.0 (no item ID). |
 
 Alternatives considered and rejected: a hosted SaaS control plane (breaks portability and trust);
 SQLite event store (dependency + opaque diffs); eighth and ninth render adapters (maintenance
@@ -410,8 +410,8 @@ before anyone fans out.
 | W-0070 | Pack manifest v2 (capabilities, deps, provenance, checksum) | Registry | W-0055 | 2b |
 | W-0071 | `base registry index` / `--verify`, git-backed, offline | Registry | W-0070 | 2b |
 | W-0072 | `base registry publish` (sign, provenance, dry-run) | Registry | W-0071 | 2b |
-| W-0073 | Deferred — field-proven registry score (requires central aggregation; v3.1) | — | — | post-3.0 |
-| W-0074 | Migrate the 5 official packs to manifest v2 | Registry / Docs | W-0070 | 2b |
+| — | Deferred — field-proven registry score (requires central aggregation; v3.1, no item) | — | — | post-3.0 |
+| W-0073 | Migrate packs to manifest v2 (bundled + upgrade path) | Registry / Docs | W-0070 | 2b |
 | W-0075 | Runner protocol v1 + harness descriptors + fake-runner conformance | Runtime | W-0055 | 3 |
 | W-0076 | `base run start/status/abort` | Runtime | W-0075 | 3 |
 | W-0077 | Budget enforcement + cost meter | Runtime | W-0076, W-0058 | 3 |

@@ -293,6 +293,10 @@ pub enum PackCommand {
     Seal {
         /// Path to the pack root (the directory containing pack.md).
         path: PathBuf,
+
+        /// Upgrade a legacy manifest to `base.pack/v2` before sealing.
+        #[arg(long)]
+        to_v2: bool,
     },
 }
 

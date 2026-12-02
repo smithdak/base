@@ -169,15 +169,27 @@ folders. Its manifest is:
 
 ```yaml
 ---
+schema: base.pack/v2
 id: software-delivery
 version: 1.2.0
 description: Reusable evidence-led software delivery operating model.
+requires-base: ">=3.0.0, <4.0.0"
 capabilities:
   hooks: true
   verifiers: true
   commands: [base]
   network: false
+dependencies: []
+checksum: sha256:…
 ---
+```
+
+Manifest v2 adds `schema`, `requires-base`, `dependencies`, optional `provenance`, and the
+self-referential `checksum`. `base pack seal <path> --to-v2` upgrades a legacy manifest in place and
+seals it; running it again re-seals without changing content. Migrate a whole catalogue with:
+
+```console
+for d in packs/*/; do base pack seal "$d" --to-v2; done
 ```
 
 `base adopt` copies the entire pack into `.base/packs/<id>/`, validates any declared `capabilities`

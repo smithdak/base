@@ -24,20 +24,33 @@ pub fn run(args: PackArgs, json: bool) -> Result<()> {
             require_signed,
         } => check(&path, &public_keys, require_signed, json),
         PackCommand::Sign { path, key_file } => sign(&path, key_file.as_deref(), json),
-        PackCommand::Seal { path } => seal(&path, json),
+        PackCommand::Seal { path, to_v2 } => seal(&path, to_v2, json),
     }
 }
 
-fn seal(path: &Path, json: bool) -> Result<()> {
-    let checksum = pack::seal_manifest(path)?;
+fn seal(path: &Path, to_v2: bool, json: bool) -> Result<()> {
+    let checksum = if to_v2 {
+        pack::upgrade_manifest_v2(path)?
+    } else {
+        pack::seal_manifest(path)?
+    };
     if json {
         return print_json(&serde_json::json!({
             "schema": "base.pack.seal/v1",
             "pack": path.display().to_string().replace('\\', "/"),
             "checksum": checksum,
+            "upgraded_to_v2": to_v2,
         }));
     }
-    println!("sealed pack at {} with {checksum}", path.display());
+    println!(
+        "{} pack at {} with {checksum}",
+        if to_v2 {
+            "upgraded and sealed"
+        } else {
+            "sealed"
+        },
+        path.display()
+    );
     Ok(())
 }
 
