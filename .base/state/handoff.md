@@ -1,32 +1,32 @@
 ---
-work-item: W-0079
-run: 2026-12-02-dsh-runner
+work-item: W-0080
+run: 2026-12-02-scale
 ---
 
 # Handoff
 
-**State:** `W-0079` is in `review`; Phase 3 is complete. **S5 (live DSH delivery) is unverified** —
-there is no `dsh` CLI in this environment. Phase 4 starts with scale.
+**State:** `W-0080` is in `review`. Scale is measured on the release binary. Next: schema v4.
 
 ## Landed this round
 
-- `integrations/dsh/` descriptor + adapter: canon export/validation, probe stream, gated live mode
-  that exits 30 and reports the missing CLI.
-- Tests: probe run `completed` with 3 valid events and `canon.json`; live run records the reason.
+- `scripts/scale_check.py` — repeatable fleet/observe/sync scale harness with hard assertions.
+- Results in `.base/runs/2026-12-02-scale/scale.json`:
+  - fleet 1,000 repos: cold 1.0 s, warm 0.11 s, 0 errors, 1,000 cache hits
+  - observe 1M events: 904 s, 1M committed, 0 duplicates
+  - sync: second run wrote 0 files; mtime unchanged
+- `docs/VERIFICATION.md` records the table and the single-machine caveat.
 - Verifier Pass (255 tests).
 
-## Gate status
+## Known limitation
 
-- G1 contract, G2 observe, G3 fleet, G4 candidate: registry and runs are proven; **S5 remains open**
-  and blocks G5 until a real DSH run is captured.
-- Docs for `integrations/dsh/README.md` state this plainly.
+Observe ingest is ~1,100 events/s. Correct but slow at 1M scale; recorded as a v3.1 follow-up.
 
 ## Next action
 
-1. `W-0080` — performance and scale: 1k-repo fleet, 1M observe events, incremental sync.
-2. `W-0081` schema v4; `W-0082` adversarial audit #2; `W-0083` docs; `W-0084` release (blocked by S5);
-   `W-0085` post-release dogfood.
-3. Still open: `W-0052`/`W-0053` native Linux CI; `W-0056` DSH bundle (partially delivered here);
-   live GitHub unverified; low-risk stage-gate auto-approval deferred.
+1. `W-0081` — schema v4 migration (`base upgrade --to 4`) + compat fixtures: `[observe]`/`[fleet]`/`[run]`/
+   `[registry]`/`[budget]` tables, config v4 read paths.
+2. `W-0082` adversarial audit #2; `W-0083` docs; `W-0084` release (**blocked by unverified S5**);
+   `W-0085` dogfood.
+3. Still open: `W-0052`/`W-0053` native Linux CI; live GitHub unverified; low-risk auto-approval deferred.
 
 Resume with `.\target\debug\base.exe state context`, `base work board`, `git log --oneline -3`.

@@ -1,0 +1,25 @@
+{
+  "binary": "D:\\github\\base\\.agents\\worktrees\\dsh-8c435b37-fccf\\target\\release\\base.exe",
+  "host": "nt",
+  "fleet": {
+    "repos": 1000,
+    "cold_seconds": 1.005,
+    "warm_seconds": 0.107,
+    "cold_misses": 1000,
+    "warm_hits": 1000
+  },
+  "observe": {
+    "events": 1000000,
+    "spool_mb": 221.1,
+    "ingest_seconds": 904.097,
+    "committed": 1000000,
+    "duplicates": 0
+  },
+  "sync": {
+    "first_written": 25,
+    "second_written": 0,
+    "second_unchanged": 25,
+    "first_seconds": 0.158,
+    "second_seconds": 0.182
+  }
+}

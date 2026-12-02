@@ -96,6 +96,21 @@ ignored.
 - A local pass never proves a remote runtime: the model distinguishes **repository-local proof**
   from **infrastructure proof** (three-OS CI, live SCM APIs, other harnesses' hooks).
 
+## Scale (W-0080)
+
+`scripts/scale_check.py` generates fixtures and drives the release binary; the JSON result is stored
+in the run folder.
+
+| Surface | Fixture | Result |
+|---|---|---|
+| Fleet scan | 1,000 repos (800 governed / 150 legacy / 50 unmanaged) | cold 1.0 s, warm 0.11 s, 0 errors, 1,000 cache hits |
+| Observe ingest | 1,000,000 events (221 MB spool) | 904 s (~1,100 events/s), 1,000,000 committed, 0 duplicates |
+| Sync | second run | 0 files written, 25 unchanged, `AGENTS.md` mtime unchanged |
+
+These are single-machine Windows measurements, not service-level guarantees. The 1M ingest rate is
+slow enough to matter for very large corpora and is recorded as a v3.1 performance follow-up rather
+than smoothed over.
+
 ## Not covered
 
 - Other harnesses' hook payload shapes without a real capture from that harness.
