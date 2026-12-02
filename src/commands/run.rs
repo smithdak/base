@@ -15,6 +15,8 @@ pub fn run(root: &Path, args: RunArgs, json: bool) -> Result<()> {
             budget,
             max_tokens,
             max_wall_minutes,
+            risk_path,
+            allow_high_risk,
             dry_run,
         } => {
             let Some(usd) = budget else {
@@ -25,7 +27,11 @@ pub fn run(root: &Path, args: RunArgs, json: bool) -> Result<()> {
                 max_tokens,
                 max_wall_minutes,
             };
-            let receipt = supervisor::start(root, &work_item, &runner, caps, dry_run)?;
+            let risk = supervisor::RiskInput {
+                paths: risk_path,
+                allow_high: allow_high_risk,
+            };
+            let receipt = supervisor::start(root, &work_item, &runner, caps, risk, dry_run)?;
             let failed = !dry_run && receipt.outcome != "completed";
             if json {
                 print_json(&receipt)?;
@@ -80,12 +86,13 @@ fn print_receipt(receipt: &RunReceipt) {
             .unwrap_or_default()
     );
     println!(
-        "  work item: {} | budget: {} | started: {}",
+        "  work item: {} | budget: {} | risk: {} | started: {}",
         receipt.work_item,
         receipt
             .budget_usd
             .map(|budget| format!("${budget}"))
             .unwrap_or_else(|| "none".to_owned()),
+        receipt.risk_tier,
         receipt.started_at
     );
     if let Some(finished) = &receipt.finished_at {

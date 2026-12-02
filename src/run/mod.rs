@@ -2,4 +2,5 @@
 
 pub mod descriptor;
 pub mod protocol;
+pub mod risk;
 pub mod supervisor;

@@ -701,6 +701,14 @@ pub enum RunCommand {
         #[arg(long = "max-wall-minutes", value_name = "MIN")]
         max_wall_minutes: Option<u64>,
 
+        /// Declared changed path for risk evaluation; repeatable.
+        #[arg(long = "risk-path", value_name = "PATH")]
+        risk_path: Vec<String>,
+
+        /// Allow a high-risk tier to start.
+        #[arg(long)]
+        allow_high_risk: bool,
+
         /// Print the plan without creating a run.
         #[arg(long)]
         dry_run: bool,

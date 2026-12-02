@@ -22,6 +22,12 @@ pub struct Caps {
     pub max_wall_minutes: Option<u64>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct RiskInput {
+    pub paths: Vec<String>,
+    pub allow_high: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunReceipt {
     pub schema: String,
@@ -50,6 +56,16 @@ pub struct RunReceipt {
     pub budget_exceeded: bool,
     #[serde(default)]
     pub cost_incomplete: bool,
+    #[serde(default = "default_tier")]
+    pub risk_tier: String,
+    #[serde(default)]
+    pub risk_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_policy_sha256: Option<String>,
+}
+
+fn default_tier() -> String {
+    "medium".to_owned()
 }
 
 #[derive(Debug, Default)]
@@ -122,12 +138,21 @@ pub fn start(
     work_item: &str,
     runner_name: &str,
     caps: Caps,
+    risk: RiskInput,
     dry_run: bool,
 ) -> Result<RunReceipt> {
     find_work_item(root, work_item)?;
     let descriptor = descriptor::load(root, runner_name)?;
     if caps.usd <= 0.0 {
         bail!("--budget must be a positive USD cap");
+    }
+    let loaded_policy = crate::run::risk::load(root)?;
+    let (risk_tier, _matched) = crate::run::risk::tier_for(&loaded_policy.policy, &risk.paths);
+    if risk_tier == crate::run::risk::RiskTier::High && !risk.allow_high {
+        bail!(
+            "high-risk paths require --allow-high-risk: {}",
+            risk.paths.join(", ")
+        );
     }
 
     let run = slug_for(work_item);
@@ -157,6 +182,9 @@ pub fn start(
         tokens_out: 0,
         budget_exceeded: false,
         cost_incomplete: false,
+        risk_tier: risk_tier.as_str().to_owned(),
+        risk_paths: risk.paths.clone(),
+        risk_policy_sha256: loaded_policy.digest.clone(),
     };
     if dry_run {
         return Ok(base_receipt);
@@ -294,6 +322,9 @@ pub fn start(
         tokens_out: meter.tokens_out,
         budget_exceeded,
         cost_incomplete: meter.cost_incomplete,
+        risk_tier: risk_tier.as_str().to_owned(),
+        risk_paths: risk.paths.clone(),
+        risk_policy_sha256: loaded_policy.digest.clone(),
     };
     write_receipt(&run_dir, &receipt)?;
     Ok(receipt)
