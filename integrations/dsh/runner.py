@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--work-item", required=True)
@@ -82,8 +83,7 @@ def run_live(task):
     executable = shutil.which(args.dsh) or (args.dsh if os.path.isfile(args.dsh) else None)
     if executable is None:
         return None, "dsh CLI not found; live DSH runs are unavailable in this environment"
-    command = [
-        executable,
+    tail = [
         "headless",
         "--json",
         "--permission-mode",
@@ -92,7 +92,30 @@ def run_live(task):
         args.approval_policy,
         task,
     ]
-    proc = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
+    if str(executable).lower().endswith((".cmd", ".bat")):
+        # Desktop shim: bypass cmd.exe quoting by invoking the Electron node entry directly.
+        launcher = Path(executable)
+        resources = launcher.parents[3]
+        electron = resources.parent / "DeepSeek Harness.exe"
+        cli_js = (
+            resources
+            / "app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"
+        )
+        if electron.is_file():
+            child_env = os.environ.copy()
+            child_env["ELECTRON_RUN_AS_NODE"] = "1"
+            proc = subprocess.run(
+                [str(electron), "--expose-internals", str(cli_js), *tail],
+                cwd=REPO,
+                capture_output=True,
+                text=True,
+                env=child_env,
+            )
+        else:
+            line = "cmd /c " + subprocess.list2cmdline([executable, *tail])
+            proc = subprocess.run(line, cwd=REPO, capture_output=True, text=True, shell=True)
+    else:
+        proc = subprocess.run([executable, *tail], cwd=REPO, capture_output=True, text=True)
     if args.transcript:
         with open(args.transcript, "w", encoding="utf-8") as handle:
             handle.write(proc.stdout)

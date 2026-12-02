@@ -39,8 +39,10 @@ def main():
         print("DEEPSEEK_API_KEY is not set; the live DSH run cannot start", file=sys.stderr)
         return 2
 
-    base = str(Path(args.base).resolve())
-    runner = str(REPO / "integrations/dsh/runner.py")
+    base = str(Path(args.base).resolve()).replace("\\", "/")
+    runner = str(REPO / "integrations/dsh/runner.py").replace("\\", "/")
+    dsh = str(args.dsh).replace("\\", "/")
+    python = str(sys.executable).replace("\\", "/")
     project = Path(tempfile.mkdtemp(prefix="base-dsh-e2e-"))
     home = Path(tempfile.mkdtemp(prefix="base-dsh-home-"))
     env = os.environ.copy()
@@ -64,7 +66,7 @@ event-file = "{run_dir}/session.jsonl"
 heartbeat-seconds = 120
 capabilities = ["fs.read", "fs.write", "shell.exec"]
 """
-            % (sys.executable, runner, base, args.dsh, json.dumps(TASK)),
+            % (python, runner, base, dsh, json.dumps(TASK)),
             encoding="utf-8",
         )
         created = run([base, "--directory", str(project), "work", "new", "DSH live proof", "--json"], project, env)
