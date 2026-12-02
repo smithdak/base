@@ -1,0 +1,14 @@
+schema = "base.runner/v1"
+name = "dsh"
+command = "python"
+args = [
+    "integrations/dsh/runner.py",
+    "--work-item", "{work_item}",
+    "--event-file", "{event_file}",
+    "--canon-file", "{run_dir}/canon.json",
+]
+cwd = "{repo}"
+event-source = "file"
+event-file = "{run_dir}/session.jsonl"
+heartbeat-seconds = 60
+capabilities = ["fs.read", "fs.write", "shell.exec", "net.fetch"]
