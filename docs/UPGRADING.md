@@ -1,5 +1,49 @@
 # Upgrading Base
 
+## Upgrading from Base v2.x to v3.0
+
+Base `v3.0` adds the outcomes pillar (observe, fleet, registry, run) and an optional config v4. The
+default schema stays `version = 3`, so an existing repository keeps working after the binary upgrade.
+
+1. **Upgrade the binary, then check the repository:**
+   ```console
+   base --version        # confirm the 3.0 binary
+   base upgrade --check  # non-zero if the repo still needs a migration
+   base sync --check
+   base check
+   ```
+2. **Decide on schema v4.** v4 adds `[observe]`, `[fleet]`, `[run]`, `[budget]`, and `[registry]`.
+   `base upgrade --to 4` is atomic and idempotent, rewrites `requires-base` to
+   `">=3.0.0, <4.0.0"` (machine-owned), and writes `[observe] enabled = false` for upgraded
+   repositories. It never enables fleet or run by itself.
+   ```console
+   base upgrade --to 4 --dry-run
+   base upgrade --to 4
+   base sync && base check
+   ```
+3. **Migrate packs to manifest v2.** Sealed packs carry a checksum and declare compatibility:
+   ```console
+   for d in .base/packs/*/; do base pack seal "$d" --to-v2; done
+   base pack check .base/packs/<id>
+   ```
+   Re-adopt packs from your library if the registry now publishes v2 versions.
+4. **Observe is opt-in.** New v4 repositories set `enabled = true`; upgraded v4 repositories get
+   `false`. Turn it on explicitly with `[observe] enabled = true` and run `base observe report` to
+   see the metrics. Upgraded repositories must not be silently opted in.
+5. **Fleet and registry are opt-in too.** Vendor an index with
+   `base registry index --from <checkout> --verify`, and scan with
+   `base fleet scan --org <name> --offline <dir>`.
+6. **Runs need a descriptor and caps.** Add `.base/runners/<name>.toml`, optionally
+   `.base/run-tiers.toml`, and set `[budget]` caps before allowing supervised runs.
+7. **CI:** move to `smithdak/base@v3` when the release is cut. Until the live DSH proof (S5) exists,
+   treat `base run` against a real harness as unverified.
+
+> **Honest status:** v3.0 is a release candidate. The repository-local surfaces are verified by the
+> full verifier and audit #2; the live DSH end-to-end and live GitHub paths are not. See
+> `CHANGELOG.md` for the exact gaps.
+
+---
+
 ## Upgrading from Base v1.x to v2.0
 
 Base `v2.0.0` introduces schema `version = 3` (separating human-authored intent in `.base/base.toml`

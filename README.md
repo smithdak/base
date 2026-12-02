@@ -1,6 +1,6 @@
 # Base
 
-**Define AI workflows, guardrails, and proof once in Git. Compile natively to every coding harness. Verify in CI.**
+**Define AI workflows, guardrails, proof, and outcomes once in Git. Compile natively to every coding harness. Verify in CI.**
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Commands](#commands) ·
 [Project layout](#project-layout) · [Docs](#documentation)
@@ -11,7 +11,8 @@ Every agent harness ships its own configuration format. Your rules get copy-past
 `CLAUDE.md`, `AGENTS.md`, and Copilot instructions — then drift apart. Nothing enforces your
 process, no two tools behave the same, and every session starts from zero context.
 
-Base fixes this. You define your repository's AI **workflows, guardrails, and proof** once in Git;
+Base fixes this. You define your repository's AI **workflows, guardrails, proof, and outcomes** once
+in Git;
 Base compiles them into each harness's native setup and verifies they were followed in CI — without
 running an agent loop.
 
@@ -20,6 +21,7 @@ running an agent loop.
 | **Workflows** | How agents work and carry context across sessions | agents, skills, pipelines, knowledge, work & handoff state |
 | **Guardrails** | What agents must follow and cannot silently bypass | rules, `[security]`, sandbox & SCM rulesets, lifecycle hooks, approval gates |
 | **Proof** | Verifiable evidence of what ran and who approved it | verifiers, runs, signed approvals, in-toto/DSSE change receipts |
+| **Outcomes** | What the repository actually delivered, said honestly | observe telemetry, `base.metrics/v1`, fleet posture, supervised runs |
 
 - **Author once, render everywhere** — one set of definitions, six native targets: Claude Code,
   Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity.
@@ -29,6 +31,8 @@ running an agent loop.
   `inconclusive`; a missing tool is never quietly treated as success.
 - **Reusable starting points** — versioned, optionally signed packs you adopt by copy, including a
   bundled software-delivery operating model.
+- **Outcomes without a server** — observe telemetry, fleet posture, and supervised runs stay in Git;
+  every metric is receipt-bound or reports `missing_input`.
 
 Base does not run an agent loop — your harness owns the model. Base is the CLI that composes,
 validates, renders, gates, verifies, attests, and records.
@@ -164,7 +168,8 @@ Prevent configuration drift, enforce a minimum governance score, verify DSSE cha
 
 See [`action.yml`](action.yml) for all inputs and outputs (`overall`, `grade`, `sprawl`, `portability`, `governance`, `report-path`, `audit-posture`, `root-digest`).
 
-Upgrading from `v1.x` to `v2.0` (or `v0.x` to `v1.0`)? Follow [docs/UPGRADING.md](docs/UPGRADING.md) or run `base upgrade`.
+Upgrading from `v2.x` to `v3.0` (or `v1.x` to `v2.0`)? Follow [docs/UPGRADING.md](docs/UPGRADING.md)
+or run `base upgrade`.
 
 ## How it works
 
@@ -212,7 +217,7 @@ Twenty-three verbs, one binary. Every command accepts `--json`.
 |---|---|
 | `base start [--pack] [--no-pack] [--migrate-native] [--migrate] [--force]` | onboard a repo (and optionally migrate definitions + security rules) |
 | `base init [--global\|--project] [--packs-only] [--force]` | scaffold the global library or a schema v3 project |
-| `base upgrade [--check] [--dry-run]` | migrate a legacy schema v2 repo atomically to v3 (`.base/base.toml` + `.base/base.lock`) |
+| `base upgrade [--check] [--dry-run] [--to 3\|4]` | migrate a legacy repo atomically to schema v3, or opt in to v4 tables |
 | `base canon <new\|list> [--pack <id>]` | scaffold a definition; list what composes today |
 | `base sync [--check] [--force] [--diff]` | compile workflows, guardrails, MCP, and sandboxes to active targets or preview diffs |
 | `base check [--simulate] [--expect]` | validate composition, audit context token budgets, report fidelity, or dry-run simulate pre-tool calls |
@@ -260,6 +265,10 @@ group; their only verdicts are `pass`, `fail`, and `inconclusive`.
   state/                     current-work, active-run, handoff.md, and parallel sessions/<id>/
   work/                      work-item folders plus team ID reservations
   runs/                      run artifacts, verifier/approval DSSE receipts, and session.jsonl flight logs
+  observe/                   spool, dated event partitions, rollups, prune receipts
+  registry/                  vendored index, packs, and index.lock
+  runners/                   base.runner/v1 descriptors
+  run-tiers.toml             optional low/high risk globs for supervised runs
   history.jsonl              append-only run ledger
 ```
 
@@ -267,10 +276,14 @@ group; their only verdicts are `pass`, `fail`, and `inconclusive`.
 
 | Document | Answers |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v2.0 architecture contract? |
+| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v3.0 architecture contract? |
 | [docs/CANON.md](docs/CANON.md) | How do I author workflows, guardrails, and proof definitions? |
+| [docs/RUN.md](docs/RUN.md) | How do runners, budgets, risk tiers, and resume work? |
+| [docs/REGISTRY.md](docs/REGISTRY.md) | How do sealed packs and the offline registry work? |
+| [docs/FLEET.md](docs/FLEET.md) | How does organization-wide posture scanning work? |
 | [docs/ADAPTERS.md](docs/ADAPTERS.md) | What surface does each harness get, and where is fidelity reduced? |
-| [docs/UPGRADING.md](docs/UPGRADING.md) | How do I upgrade from v1.x to v2.0 (or v0.x to v1.0)? |
+| [docs/VERIFICATION.md](docs/VERIFICATION.md) | What is verified, how, and what remains unproven? |
+| [docs/UPGRADING.md](docs/UPGRADING.md) | How do I upgrade to v3.0 (or from v1.x to v2.0)? |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Why is Base built this way? |
 
 Start at the [documentation index](docs/README.md) for a guided path.
@@ -281,7 +294,7 @@ This repository runs on its own operating model: `CLAUDE.md`, `AGENTS.md`, `.cla
 `.github/`, `.cursor/`, `.gemini/`, and `.agents/` are **generated by `base sync`** — never edit them by hand.
 
 ```text
-src/                    Rust CLI: fifteen commands (hand-edited)
+src/                    Rust CLI: twenty-three verbs (hand-edited)
 tests/                  spec tether + CLI integration tests
 docs/                   spec, canon contract, adapters, decisions
 assets/packs/           bundled software-delivery pack installed by base init

@@ -1,10 +1,10 @@
 # Base operating-model core — architecture spec
 
-**One sentence:** define a repository's AI **workflows, guardrails, and proof** once in Git and
-compile them natively to Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity
+**One sentence:** define a repository's AI **workflows, guardrails, proof, and outcomes** once in Git
+and compile them natively to Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity
 without making Base an agent orchestrator.
 
-Founding and amending decisions live in `DECISIONS.md`; this document specifies the `v2.0`
+Founding and amending decisions live in `DECISIONS.md`; this document specifies the `v3.0`
 architecture contract.
 
 ## 1. Principles

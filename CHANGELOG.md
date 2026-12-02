@@ -7,6 +7,54 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-02 (release candidate)
+
+The fourth pillar: **outcomes**. Base now records what a repository actually delivered and what a
+supervised run cost, without requiring a hosted service.
+
+### Added
+
+- **Observe** (`base.event/v1`, `base.metrics/v1`): `base observe ingest`, `report`
+  (text/JSON/HTML), `attribution`, and `prune`, with fail-closed redaction, closed event attribute
+  sets, receipt-bound metric events, `missing_input` for empty cost series, and retention.
+- **Fleet** (`base fleet scan|report|remediate|policy`): offline snapshots, incremental cache,
+  change reporting since the previous scan, capped and scoped remediation plans, and a versioned
+  organization policy gate.
+- **Registry** (`base.registry/v1`): `base registry index --from/--verify` vendors a git-backed index
+  and verifies pack digests, `requires-base`, DSSE signatures, and an anti-rollback lock fully
+  offline; `base registry publish` signs the exact index bytes.
+- **Run supervisor** (`base.runner/v1`): `base run start|status|resume|abort`, streaming budget
+  enforcement (USD, tokens, wall clock) with process-tree kill, risk tiers, event deduplication on
+  resume, and receipts.
+- **Pack manifest v2** (`base.pack/v2`): schema, `requires-base`, dependencies, provenance, and a
+  self-referential tree checksum; `base pack seal [--to-v2]`.
+- **Config v4 tables**: `[observe]` (+pricing), `[fleet]`, `[run]` (+runners, risk-tiers),
+  `[budget]`, `[registry]`; `base upgrade --to 4` is atomic, idempotent, and never enables a feature.
+- **DeepSeek Harness adapter** (`integrations/dsh/`): canon-export probe stream; live mode gated.
+
+### Changed
+
+- `base upgrade` accepts `--to 3|4`; downgrades and unknown targets are refused.
+- Runner budgets narrow to `min(flag, [budget].*)`; a flag can never raise a configured cap.
+
+### Security
+
+- Audit #2 fixed: process-tree kill and bounded stderr; abort kills a live runner and its receipt
+  wins; resume carries prior spend; token overflow saturates and negative USD is rejected; prune
+  parses dates; schema v4 hydrates `base.lock`; observe opt-out is enforced; redaction fails closed;
+  registry path traversal and fail-open locks are closed; vendor and seal are atomic.
+
+### Known gaps (do not treat as shipped)
+
+- **S5 live DSH end-to-end is unverified** — no `dsh` CLI exists in the reference environment; only
+  the probe path is proven.
+- Live GitHub fleet operations are implemented but unverified (no token).
+- Registry control-plane symlinks, `pack check`/`adopt` `requires-base`, and the note below remain
+  residual risks (see `docs/REGISTRY.md`).
+- Low-risk stage-gate **auto-approval is not wired**; `done` remains human-only.
+- Observe ingest measured ~1,100 events/s; 1M events take ~15 minutes (v3.1 performance follow-up).
+- Mutation-score and fuzz gates require native Linux CI and remain unproven locally.
+
 ## [2.0.0] - 2026-12-02
 
 ### Breaking Changes & Schema v3 (`D-044`)
