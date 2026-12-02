@@ -97,5 +97,63 @@ pub fn run(directory: &Path, args: FleetArgs, json: bool) -> Result<()> {
             }
             Ok(())
         }
+        FleetCommand::Remediate {
+            apply,
+            plan: _plan,
+            max_prs,
+            offline,
+        } => {
+            crate::fleet::remediate::require_offline(apply, offline.as_deref())?;
+            let mut snapshots = load_snapshots(directory)?;
+            let snapshot = snapshots.pop().ok_or_else(|| {
+                anyhow!(
+                    "no fleet snapshots under .base/fleet/snapshots; run `base fleet scan` first"
+                )
+            })?;
+            let mut plan = crate::fleet::remediate::plan(&snapshot, apply, offline.as_deref());
+            if apply {
+                let root = offline.as_deref().expect("require_offline checked this");
+                crate::fleet::remediate::apply(&mut plan, root, max_prs)?;
+            }
+            crate::fleet::remediate::write_receipt(directory, &mut plan)?;
+            if json {
+                return print_json(&plan);
+            }
+            println!(
+                "Fleet remediation — {} ({} mode)",
+                plan.org,
+                if plan.apply { "apply" } else { "plan" }
+            );
+            println!();
+            for finding in &plan.findings {
+                println!(
+                    "{:<32} {:<12} {:<12} {}",
+                    finding.repo,
+                    finding.status,
+                    finding.action,
+                    finding.command.as_deref().unwrap_or("-")
+                );
+            }
+            if !plan.applied.is_empty() {
+                println!();
+                for outcome in &plan.applied {
+                    println!(
+                        "{:<32} {:<10} {}",
+                        outcome.repo,
+                        if outcome.success {
+                            "applied"
+                        } else {
+                            "skipped"
+                        },
+                        outcome.detail
+                    );
+                }
+            }
+            if let Some(receipt) = &plan.receipt {
+                println!();
+                println!("receipt: {receipt}");
+            }
+            Ok(())
+        }
     }
 }

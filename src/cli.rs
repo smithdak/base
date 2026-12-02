@@ -613,6 +613,24 @@ pub enum FleetCommand {
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
     },
+    /// Plan or apply fixes for the latest fleet snapshot.
+    Remediate {
+        /// Apply automated upgrades (requires `--offline`).
+        #[arg(long)]
+        apply: bool,
+
+        /// Plan only; the default. Conflicts with `--apply`.
+        #[arg(long, conflicts_with = "apply")]
+        plan: bool,
+
+        /// Maximum number of repositories to mutate.
+        #[arg(long, default_value_t = 10, value_name = "N")]
+        max_prs: usize,
+
+        /// Directory of local checkouts.
+        #[arg(long, value_name = "DIR")]
+        offline: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

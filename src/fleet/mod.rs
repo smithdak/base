@@ -2,6 +2,7 @@
 
 pub mod cache;
 pub mod model;
+pub mod remediate;
 pub mod report;
 pub mod scan;
 pub mod source;
