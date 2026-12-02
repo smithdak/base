@@ -575,14 +575,16 @@ fn check_git_branch(root: &Path, default_branch: &str) -> DoctorCheck {
     }
 }
 
-fn hook_path_for_target(target: Target) -> &'static str {
+fn hook_path_for_target(target: Target) -> Option<&'static str> {
     match target {
-        Target::Claude => ".claude/settings.json",
-        Target::Codex => ".codex/hooks.json",
-        Target::Copilot => ".github/hooks/base.json",
-        Target::Cursor => ".cursor/hooks.json",
-        Target::Gemini => ".gemini/settings.json",
-        Target::Antigravity => ".agents/hooks.json",
+        Target::Claude => Some(".claude/settings.json"),
+        Target::Codex => Some(".codex/hooks.json"),
+        Target::Copilot => Some(".github/hooks/base.json"),
+        Target::Cursor => Some(".cursor/hooks.json"),
+        Target::Gemini => Some(".gemini/settings.json"),
+        Target::Antigravity => Some(".agents/hooks.json"),
+        // DSH is a runtime adapter with no harness-native hook surface.
+        Target::Dsh => None,
     }
 }
 
@@ -601,7 +603,7 @@ fn check_security_and_hooks(root: &Path, config: &Config, canon: Option<&Canon>)
                 .targets
                 .iter()
                 .filter_map(|&target| {
-                    let rel = hook_path_for_target(target);
+                    let rel = hook_path_for_target(target)?;
                     rendered.contains_key(rel).then_some(rel)
                 })
                 .collect(),

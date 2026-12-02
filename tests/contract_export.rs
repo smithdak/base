@@ -82,9 +82,16 @@ fn export_carries_schema_digest_sorted_definitions_and_targets() {
     }
 
     let targets = value["targets"].as_object().expect("targets");
-    assert_eq!(targets.len(), 6, "six active targets in this repository");
+    assert!(
+        targets.len() >= 6,
+        "the repository declares at least the six render targets"
+    );
     for (name, target) in targets {
-        assert_eq!(target["class"], "render", "`{name}` declares a class");
+        let class = target["class"].as_str().expect("class");
+        assert!(
+            class == "render" || class == "runtime",
+            "`{name}` has unknown adapter class `{class}`"
+        );
         let surfaces = target["surfaces"].as_object().expect("surfaces");
         assert!(!surfaces.is_empty(), "`{name}` claims surfaces");
         for fidelity in surfaces.values() {

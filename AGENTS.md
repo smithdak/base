@@ -37,6 +37,7 @@ Installed packs compose in declaration order; later packs override earlier IDs a
 Native Codex custom agents are available under `.codex/agents/`.
 Native Gemini CLI subagents are available under `.gemini/agents/`.
 Antigravity loads `AGENTS.md`, `.agents/skills/`, and `.agents/hooks.json` directly without a workspace plugin wrapper; follow these agent role contracts below as advisory guidance.
+DeepSeek Harness loads `AGENTS.md` and `.agents/skills/`; the DSH integration serves live canon through `base canon export --json`, so these role contracts are the advisory fallback.
 - **builder** — Implements approved plans and verifies the resulting behavior.
 - **delivery-analyst** — Maps the requested outcome to repository reality before a plan is approved.
 - **delivery-auditor** — Challenges a change against its acceptance checks, risks, and retained evidence.
@@ -63,6 +64,8 @@ Antigravity loads `AGENTS.md`, `.agents/skills/`, and `.agents/hooks.json` direc
 ## Lifecycle policies
 
 - **session-context** (`session-start` / `context` / `native-hook`): Inject the active work item and durable handoff at session start.
+  - Fallback: At session start, run `base state context` before acting. If the target has no native lifecycle
+hook, load the current work item and `.base/state/handoff.md` manually.
 
 ## Verifiers
 

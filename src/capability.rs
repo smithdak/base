@@ -159,10 +159,21 @@ pub const fn adapter_profile(target: Target) -> AdapterProfile {
             ],
             hook_protocol_event_post_tool: Some("PostToolUse"),
         },
+        Target::Dsh => AdapterProfile {
+            target,
+            // Runtime adapter: the DSH plugin reads canon through `base canon export`. The rendered
+            // fallback shares the AGENTS.md family, so agents and skills stay advisory there.
+            root_instruction_file: "AGENTS.md",
+            rule_scoping: RuleScopingSupport::AdvisoryInline,
+            sandbox_support: SandboxSupport::AdvisoryOnly,
+            mcp_surface: McpSurface::AdvisoryOnly,
+            shell_tools: &["pwsh", "bash", "wsl"],
+            write_tools: &["write", "edit"],
+            read_tools: &["read", "grep", "glob"],
+            hook_protocol_event_post_tool: None,
+        },
     }
 }
-
-/// Classify any harness-native tool name into its canonical capability.
 pub fn classify_tool(tool_name: &str) -> Capability {
     let trimmed = tool_name.trim();
     if trimmed.is_empty() {
@@ -178,9 +189,8 @@ pub fn classify_tool(tool_name: &str) -> Capability {
         return Capability::McpCall;
     }
     match lower.as_str() {
-        "bash" | "shell" | "run_command" | "run_shell_command" | "terminal" => {
-            Capability::ShellExec
-        }
+        "bash" | "pwsh" | "powershell" | "wsl" | "shell" | "run_command" | "run_shell_command"
+        | "terminal" => Capability::ShellExec,
         "edit"
         | "multiedit"
         | "write"
@@ -211,7 +221,9 @@ pub fn scoped_rule_path(rule_id: &str, target: Target) -> String {
         Target::Claude => format!(".claude/rules/{rule_id}.md"),
         Target::Cursor => format!(".cursor/rules/{rule_id}.mdc"),
         Target::Copilot => format!(".github/instructions/{rule_id}.instructions.md"),
-        Target::Codex | Target::Gemini | Target::Antigravity => "AGENTS.md".to_owned(),
+        Target::Codex | Target::Gemini | Target::Antigravity | Target::Dsh => {
+            "AGENTS.md".to_owned()
+        }
     }
 }
 
@@ -239,8 +251,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn classifies_tools_across_all_six_harnesses() {
+    fn classifies_tools_across_all_harnesses() {
         assert_eq!(classify_tool("Bash"), Capability::ShellExec);
+        assert_eq!(classify_tool("pwsh"), Capability::ShellExec);
         assert_eq!(classify_tool("run_command"), Capability::ShellExec);
         assert_eq!(classify_tool("run_shell_command"), Capability::ShellExec);
 

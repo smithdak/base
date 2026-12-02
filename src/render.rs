@@ -23,14 +23,23 @@ pub fn render(canon: &Canon, config: &Config) -> Result<RenderedFiles> {
             Target::Cursor => render_cursor(&mut files, canon, config)?,
             Target::Gemini => render_gemini(&mut files, canon, config)?,
             Target::Antigravity => render_antigravity(&mut files, canon, config)?,
+            // DSH is a runtime adapter: its plugin reads canon through `base canon export`.
+            // The rendered fallback is the shared `AGENTS.md` + `.agents/skills/` pair below,
+            // so no DSH-specific file is compiled here.
+            Target::Dsh => {}
         }
     }
 
-    // Codex, Gemini CLI, and Antigravity share root `AGENTS.md`. Emit it once so
+    // Codex, Gemini CLI, Antigravity, and DSH share root `AGENTS.md`. Emit it once so
     // multiple targets never duplicate generated ownership.
-    if let Some(primary) = [Target::Codex, Target::Gemini, Target::Antigravity]
-        .into_iter()
-        .find(|target| config.targets.contains(target))
+    if let Some(primary) = [
+        Target::Codex,
+        Target::Gemini,
+        Target::Antigravity,
+        Target::Dsh,
+    ]
+    .into_iter()
+    .find(|target| config.targets.contains(target))
     {
         insert_text(
             &mut files,
@@ -39,12 +48,12 @@ pub fn render(canon: &Canon, config: &Config) -> Result<RenderedFiles> {
         );
     }
 
-    // Codex, Copilot, Gemini CLI, and Antigravity all discover the open Agent
+    // Codex, Copilot, Gemini CLI, Antigravity, and DSH all discover the open Agent
     // Skills layout under `.agents/skills/`. Emit it once to avoid duplicate ownership.
     if config.targets.iter().any(|target| {
         matches!(
             target,
-            Target::Codex | Target::Copilot | Target::Gemini | Target::Antigravity
+            Target::Codex | Target::Copilot | Target::Gemini | Target::Antigravity | Target::Dsh
         )
     }) {
         for skill in repo_skills(canon) {
@@ -1242,7 +1251,7 @@ fn denial_json(target: Target, reason: &str) -> Value {
             "user_message": reason,
             "agent_message": reason
         }),
-        Target::Gemini | Target::Antigravity => json!({
+        Target::Gemini | Target::Antigravity | Target::Dsh => json!({
             "decision": "deny",
             "reason": reason
         }),
@@ -1332,7 +1341,7 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
             &mut output,
             "Native Claude Code subagents are available under `.claude/agents/`.",
         ),
-        Target::Codex | Target::Gemini | Target::Antigravity => {
+        Target::Codex | Target::Gemini | Target::Antigravity | Target::Dsh => {
             if config.targets.contains(&Target::Codex) {
                 line(
                     &mut output,
@@ -1349,6 +1358,12 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
                 line(
                     &mut output,
                     "Antigravity loads `AGENTS.md`, `.agents/skills/`, and `.agents/hooks.json` directly without a workspace plugin wrapper; follow these agent role contracts below as advisory guidance.",
+                );
+            }
+            if config.targets.contains(&Target::Dsh) {
+                line(
+                    &mut output,
+                    "DeepSeek Harness loads `AGENTS.md` and `.agents/skills/`; the DSH integration serves live canon through `base canon export --json`, so these role contracts are the advisory fallback.",
                 );
             }
         }
@@ -1377,7 +1392,9 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
                 format!("`/{}`", skill.meta.id)
             }
             Target::Codex => format!("`${}`", skill.meta.id),
-            Target::Copilot | Target::Gemini => format!("agent skill `{}`", skill.meta.id),
+            Target::Copilot | Target::Gemini | Target::Dsh => {
+                format!("agent skill `{}`", skill.meta.id)
+            }
         };
         line(
             &mut output,
@@ -1401,7 +1418,7 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
                 "Agent Skill `${}` or VS Code prompt `.github/prompts/{}.prompt.md`",
                 pipeline.meta.id, pipeline.meta.id
             ),
-            Target::Gemini => format!("agent skill `{}`", pipeline.meta.id),
+            Target::Gemini | Target::Dsh => format!("agent skill `{}`", pipeline.meta.id),
         };
         line(
             &mut output,
@@ -1422,15 +1439,22 @@ fn render_instructions(canon: &Canon, config: &Config, target: Target) -> String
         );
     } else {
         for policy in repo_policies(canon) {
-            let needs_fallback =
-                if matches!(target, Target::Codex | Target::Gemini | Target::Antigravity) {
-                    [Target::Codex, Target::Gemini, Target::Antigravity]
-                        .into_iter()
-                        .filter(|candidate| config.targets.contains(candidate))
-                        .any(|candidate| policy_fidelity(policy, candidate) != "native-hook")
-                } else {
-                    policy_fidelity(policy, target) != "native-hook"
-                };
+            let needs_fallback = if matches!(
+                target,
+                Target::Codex | Target::Gemini | Target::Antigravity | Target::Dsh
+            ) {
+                [
+                    Target::Codex,
+                    Target::Gemini,
+                    Target::Antigravity,
+                    Target::Dsh,
+                ]
+                .into_iter()
+                .filter(|candidate| config.targets.contains(candidate))
+                .any(|candidate| policy_fidelity(policy, candidate) != "native-hook")
+            } else {
+                policy_fidelity(policy, target) != "native-hook"
+            };
             line(
                 &mut output,
                 &format!(
@@ -2119,13 +2143,16 @@ pub fn enforcement(gate: &Gate, target: Target) -> &'static str {
             | Target::Copilot
             | Target::Cursor
             | Target::Gemini
-            | Target::Antigravity,
+            | Target::Antigravity
+            | Target::Dsh,
         ) => "assisted",
     }
 }
 
 pub fn policy_fidelity(policy: &Policy, target: Target) -> &'static str {
     match (target, policy.meta.event) {
+        // DSH has no harness-native lifecycle hook surface in this adapter; every policy is prose.
+        (Target::Dsh, _) => "assisted",
         // Codex and Antigravity expose turn-level `Stop`, not a guaranteed
         // session-end event. Mapping it would change the lifecycle contract.
         (Target::Codex | Target::Antigravity, crate::canon::PolicyEvent::SessionEnd) => "assisted",
@@ -2154,12 +2181,13 @@ fn target_tool_matcher_supported(matcher: &str, target: Target) -> bool {
             // `github-mcp-server-*`. Other server names need an explicit
             // adapter mapping before Base can claim full matcher fidelity.
             Target::Copilot => matcher.starts_with("mcp__github__"),
-            Target::Cursor => false,
+            Target::Cursor | Target::Dsh => false,
         };
     }
     match target {
         Target::Codex => matches!(matcher, "Bash" | "apply_patch"),
         Target::Cursor => matches!(matcher, "Bash"),
+        Target::Dsh => false,
         Target::Gemini | Target::Antigravity => {
             matches!(
                 matcher,
@@ -2191,13 +2219,14 @@ pub fn agent_path(id: &str, target: Target) -> String {
         Target::Cursor => format!(".cursor/agents/{id}.md"),
         Target::Gemini => format!(".gemini/agents/{id}.md"),
         Target::Antigravity => "AGENTS.md (advisory)".to_owned(),
+        Target::Dsh => "AGENTS.md (advisory)".to_owned(),
     }
 }
 
 pub fn skill_path(id: &str, target: Target) -> String {
     match target {
         Target::Claude => format!(".claude/skills/{id}/SKILL.md"),
-        Target::Codex | Target::Copilot | Target::Gemini | Target::Antigravity => {
+        Target::Codex | Target::Copilot | Target::Gemini | Target::Antigravity | Target::Dsh => {
             format!(".agents/skills/{id}/SKILL.md")
         }
         Target::Cursor => format!(".cursor/skills/{id}/SKILL.md"),
@@ -2720,6 +2749,42 @@ mod tests {
             policy_fidelity(&edit_policy, Target::Cursor),
             "partial-hook"
         );
+    }
+
+    #[test]
+    fn dsh_is_a_runtime_target_with_an_honest_advisory_fallback() {
+        let config = Config::default();
+        let stage = config.gate("plan-approval").unwrap();
+        let denial = config.gate("never-push-default-branch").unwrap();
+        assert_eq!(enforcement(stage, Target::Dsh), "assisted");
+        assert_eq!(enforcement(denial, Target::Dsh), "advisory");
+
+        assert_eq!(agent_path("reviewer", Target::Dsh), "AGENTS.md (advisory)");
+        assert_eq!(
+            skill_path("pickup", Target::Dsh),
+            ".agents/skills/pickup/SKILL.md"
+        );
+
+        let policy = Policy {
+            meta: crate::canon::PolicyMeta {
+                id: "guard-shell".to_owned(),
+                description: "Guard shell".to_owned(),
+                event: crate::canon::PolicyEvent::PreToolUse,
+                mode: PolicyMode::Guard,
+                command: vec!["echo".to_owned()],
+                match_tools: vec!["Bash".to_owned()],
+                timeout_seconds: 10,
+                fail_closed: true,
+            },
+            body: String::new(),
+            source: Source {
+                layer: crate::canon::Layer::Project,
+                pack: None,
+                path: std::path::PathBuf::from("policies/guard-shell.md"),
+            },
+        };
+        assert_eq!(policy_fidelity(&policy, Target::Dsh), "assisted");
+        assert!(!target_tool_matcher_supported("Bash", Target::Dsh));
     }
 
     #[test]

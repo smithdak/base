@@ -281,7 +281,7 @@ fn target_export(target: Target) -> TargetExport {
     );
     surfaces.insert(
         "agents",
-        if matches!(target, Target::Antigravity) {
+        if matches!(target, Target::Antigravity | Target::Dsh) {
             "advisory"
         } else {
             "native"
@@ -305,7 +305,11 @@ fn target_export(target: Target) -> TargetExport {
         },
     );
     TargetExport {
-        class: "render",
+        class: if matches!(target, Target::Dsh) {
+            "runtime"
+        } else {
+            "render"
+        },
         surfaces,
     }
 }
@@ -320,5 +324,14 @@ mod tests {
         assert_eq!(export.class, "render");
         assert_eq!(export.surfaces.get("sandbox"), Some(&"advisory"));
         assert_eq!(export.surfaces.get("skills"), Some(&"native"));
+    }
+
+    #[test]
+    fn dsh_exports_as_runtime_with_advisory_fallback_surfaces() {
+        let export = target_export(Target::Dsh);
+        assert_eq!(export.class, "runtime");
+        assert_eq!(export.surfaces.get("agents"), Some(&"advisory"));
+        assert_eq!(export.surfaces.get("skills"), Some(&"native"));
+        assert_eq!(export.surfaces.get("mcp"), Some(&"advisory"));
     }
 }

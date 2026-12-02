@@ -190,7 +190,7 @@ pub fn run(project_root: &Path, args: CheckArgs, json: bool) -> Result<()> {
                 kind: "agent",
                 id: agent.meta.id.clone(),
                 target: target.to_string(),
-                fidelity: if *target == Target::Antigravity {
+                fidelity: if matches!(*target, Target::Antigravity | Target::Dsh) {
                     "advisory"
                 } else {
                     "native"
@@ -290,6 +290,15 @@ pub fn run(project_root: &Path, args: CheckArgs, json: bool) -> Result<()> {
                     scope: "antigravity",
                     output: format!(".agents/skills/{}/SKILL.md", pipeline.meta.id),
                 }),
+                Target::Dsh => surfaces.push(SurfaceRow {
+                    kind: "pipeline",
+                    id: pipeline.meta.id.clone(),
+                    target: target.to_string(),
+                    fidelity: "native",
+                    profile: "agent-skill",
+                    scope: "dsh-runtime",
+                    output: format!(".agents/skills/{}/SKILL.md", pipeline.meta.id),
+                }),
             }
         }
     }
@@ -320,6 +329,9 @@ pub fn run(project_root: &Path, args: CheckArgs, json: bool) -> Result<()> {
                     Target::Antigravity => {
                         "one or more match-tools entries are outside Base's verified Antigravity tool alias set"
                     }
+                    Target::Dsh => {
+                        "DSH has no harness-native lifecycle hook surface in this adapter; policies remain prose"
+                    }
                 };
                 warnings.push(format!(
                     "policy `{}` has partial {} tool-event coverage: {reason}",
@@ -345,6 +357,7 @@ pub fn run(project_root: &Path, args: CheckArgs, json: bool) -> Result<()> {
                         ".agents/hooks.json".to_owned()
                     }
                     Target::Antigravity => "AGENTS.md (assisted contract)".to_owned(),
+                    Target::Dsh => "AGENTS.md (assisted contract)".to_owned(),
                 },
             });
         }
@@ -702,6 +715,9 @@ fn build_security_report(config: &Config) -> SecurityReport {
                 Target::Cursor => {
                     "shell-only (beforeShellExecution covers deny-commands and shell file access)"
                 }
+                Target::Dsh => {
+                    "prose-only (no harness-native lifecycle hook surface in this adapter)"
+                }
             },
         })
         .collect();
@@ -964,6 +980,11 @@ fn hook_profile(target: Target) -> (&'static str, &'static str, &'static str) {
             "antigravity",
             "compatible Base on PATH and Antigravity workspace hooks enabled",
         ),
+        Target::Dsh => (
+            "dsh-runtime",
+            "dsh",
+            "no harness-native hook surface; policies render as prose fallback",
+        ),
     }
 }
 
@@ -975,6 +996,7 @@ fn agent_profile(target: Target) -> &'static str {
         Target::Cursor => "cursor-subagent",
         Target::Gemini => "gemini-subagent",
         Target::Antigravity => "advisory-instructions",
+        Target::Dsh => "runtime-adapter",
     }
 }
 
@@ -986,13 +1008,16 @@ fn agent_scope(target: Target) -> &'static str {
         Target::Cursor => "cursor",
         Target::Gemini => "gemini-cli",
         Target::Antigravity => "antigravity",
+        Target::Dsh => "dsh",
     }
 }
 
 fn skill_profile(target: Target) -> &'static str {
     match target {
         Target::Claude => "claude-skill",
-        Target::Codex | Target::Copilot | Target::Gemini | Target::Antigravity => "agent-skill",
+        Target::Codex | Target::Copilot | Target::Gemini | Target::Antigravity | Target::Dsh => {
+            "agent-skill"
+        }
         Target::Cursor => "cursor-skill",
     }
 }
@@ -1005,6 +1030,7 @@ fn skill_scope(target: Target) -> &'static str {
         Target::Cursor => "cursor",
         Target::Gemini => "gemini-cli",
         Target::Antigravity => "antigravity",
+        Target::Dsh => "dsh",
     }
 }
 

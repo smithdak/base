@@ -3,6 +3,10 @@
 Surface selection was verified against official product documentation on 2026-12-02. Harness
 surfaces are volatile; re-verify this mapping before changing an adapter contract.
 
+The six `render`/`hook` targets are tabulated below. **DSH** is the seventh target and the first
+`runtime` adapter, so it is specified separately (runtime targets read canon through a live
+interface rather than compiled files).
+
 | Canon kind / surface | Claude Code | Codex | GitHub Copilot | Cursor | Gemini CLI | Antigravity |
 |---|---|---|---|---|---|---|
 | global rules | `CLAUDE.md` | `AGENTS.md` | `.github/copilot-instructions.md` | `.cursor/rules/base.mdc` | `AGENTS.md` (via `.gemini/settings.json`) | `AGENTS.md` (shared) |
@@ -25,6 +29,32 @@ and Antigravity share `AGENTS.md`. Base owns every shared generated path once.
 workspaces do not emit duplicate `GEMINI.md` files alongside `AGENTS.md`. A shared pipeline records
 the actual runtime (`codex`, `copilot`, `gemini`, or `antigravity`) instead of baking one target into
 another. Pipeline and standalone skill IDs therefore cannot collide.
+
+## DSH (runtime target)
+
+DSH consumes composed canon through `base canon export --json` via its integration. When that
+integration is absent, Base degrades to the shared `AGENTS.md` + `.agents/skills/` fallback, which
+DSH reads natively. Reported as `class = "runtime"` in the export.
+
+| Canon kind / surface | DSH | Fidelity |
+|---|---|---|
+| root instructions | `AGENTS.md` (shared) | `native` |
+| path-scoped rules (`paths:`) | `AGENTS.md` (inline, scope noted) | `advisory` |
+| agents | `AGENTS.md` role contracts | `advisory` |
+| skills | `.agents/skills/<id>/` | `native` |
+| pipelines | `.agents/skills/<id>/SKILL.md` | `native` |
+| lifecycle policies & hooks | no native hook surface; prose fallback | `assisted` |
+| `[mcp]` servers | not compiled | `advisory` |
+| `[security.sandbox]` | not compiled | `advisory` |
+| default-branch guard | prose fallback only | `advisory` |
+| artifact stage gate | prose fallback only | `assisted` |
+| verifiers | `base verify` instruction | `assisted` |
+| Forge/SCM (`[scm]`) | `base scm export` / `base scm check` | shared |
+
+Verified against the installed DSH `0.2.2-rc.5` documentation on 2026-12-02: the local skill
+provider scans `<projectRoot>/.agents/skills` (rank 200) and `<projectRoot>/.dsh/skills` (rank 100),
+and the instruction chain reads root `AGENTS.md`. DSH has no harness-native lifecycle hook surface
+wired by this adapter, so policies stay `assisted`.
 
 ## Fidelity vocabulary
 
@@ -97,6 +127,10 @@ These are adapter-fidelity terms, not security certifications.
   `session-end` remains `assisted` because Antigravity `Stop` fires per executor turn rather than
   guaranteed session end, and agent definitions remain `advisory` in `AGENTS.md` because standalone
   Antigravity workspace `agents/` directories outside plugins are not yet documented.
+- **DSH:** runtime target. The integration reads `base canon export --json` and projects agents,
+  skills, pipelines, and fidelity into the harness; the rendered fallback is the shared `AGENTS.md`
+  plus `.agents/skills/`. Policies, MCP, and sandbox posture are not compiled — they stay prose so
+  the adapter never claims a binding it cannot observe.
 
 Base compiles canonical `match-tools` full-name globs to explicitly anchored regular expressions.
 It never passes raw host regex through, avoiding Claude's unanchored-regex behavior diverging from

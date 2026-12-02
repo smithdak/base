@@ -773,7 +773,7 @@ fn emit_denial(target: Target, reason: &str) {
             "user_message": reason,
             "agent_message": reason
         }),
-        Target::Gemini | Target::Antigravity => json!({
+        Target::Gemini | Target::Antigravity | Target::Dsh => json!({
             "decision": "deny",
             "reason": reason
         }),
@@ -817,6 +817,7 @@ fn emit_context(target: Target, policy: &Policy, context: &str) {
                 }
             }]
         }),
+        Target::Dsh => json!({ "additionalContext": context }),
     };
     println!("{output}");
 }

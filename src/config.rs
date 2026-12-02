@@ -552,6 +552,7 @@ pub enum Target {
     Cursor,
     Gemini,
     Antigravity,
+    Dsh,
 }
 
 impl fmt::Display for Target {
@@ -563,6 +564,7 @@ impl fmt::Display for Target {
             Self::Cursor => "cursor",
             Self::Gemini => "gemini",
             Self::Antigravity => "antigravity",
+            Self::Dsh => "dsh",
         })
     }
 }
@@ -578,6 +580,7 @@ impl FromStr for Target {
             "cursor" => Ok(Self::Cursor),
             "gemini" => Ok(Self::Gemini),
             "antigravity" => Ok(Self::Antigravity),
+            "dsh" => Ok(Self::Dsh),
             _ => bail!("unknown target `{value}`"),
         }
     }
