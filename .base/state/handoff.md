@@ -5,33 +5,31 @@ run: 2026-12-02-release-rc
 
 # Handoff
 
-**State:** `W-0084` is in `review`. The release candidate is prepared and **deliberately untagged**.
-The machine gate blocks only on S5.
+**State:** `W-0084` is back in progress: the installed DSH CLI **works** (`dsh headless`), so the S5
+path is no longer blocked by a missing executable — only by a valid DeepSeek credential.
 
-## Landed this round
+## Found this round
 
-- `scripts/release_check.py` — S1–S10 with blocking/non-blocking classification and a JSON report.
-- `.base/runs/2026-12-02-release-rc/release.json` — `release-blocked`, blockers `["S5"]`; every other
-  gate passes or is explicitly a warning.
-- `action.yml` — `latest` resolves `v[23].*`; v3 tags accepted.
-- `docs/RELEASE.md` — matrix, the live-proof procedure (a marker plus a completed receipt), tag
-  steps, and why the tag is absent.
-- Verifier Pass (262 tests).
+- `dsh` exists at
+  `C:\Users\dakot\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd`
+  and runs `0.2.2-rc.5`.
+- `dsh headless --json` works and emits NDJSON (`session`, `status`, `final`).
+- It needs `DEEPSEEK_API_KEY` in the launching environment. The stored `CLIPROXY_API_KEY` and the
+  profile `jev-agent-key` are **not** DeepSeek keys (the latter authenticates but returns 401).
 
-## The one open gate
+## Landed
 
-**S5**: no `dsh` executable exists on PATH here. `docs/RELEASE.md` explains exactly how to attach a
-live run (`.base/runs/<slug>/dsh-live.json` + completed `run.json`) and re-run the gate.
+- `integrations/dsh/runner.py` live mode now invokes `dsh headless --json --permission-mode
+  workspace-write --approval-policy never <task>` and parses the final event.
+- `scripts/dsh_live_proof.py` — creates a temp project, runs a real DSH delivery under a $5 cap,
+  verifies `base-e2e.txt`, copies the run into `.base/runs/<slug>/`, and writes `dsh-live.json`.
+- Without the key it exits `2` with a clear message; the probe path is unchanged.
 
 ## Next action
 
-- With a DSH CLI: attach the live proof, rerun `python scripts/release_check.py --strict-clean`, bump
-  `Cargo.toml` to 3.0.0, tag `v3.0.0`, then start `W-0085` dogfood.
-- Without it: `W-0085` cannot start, and the objective "deliver v3.0.0" remains blocked at G5.
-
-## Still open
-
-`W-0052`/`W-0053` native Linux CI (mutation/fuzz), live GitHub fleet, low-risk stage-gate
-auto-approval, registry symlink residual.
+1. Put a valid DeepSeek key at `%TEMP%\base-dsh-key` (single line; deleted after use).
+2. Run `python scripts/dsh_live_proof.py`; it should write the marker.
+3. `python scripts/release_check.py --strict-clean` should become `ready`.
+4. Ask the user again before bumping `Cargo.toml` / tagging `v3.0.0`.
 
 Resume with `.\target\debug\base.exe state context`, `base work board`, `git log --oneline -3`.

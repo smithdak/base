@@ -1,7 +1,7 @@
 ---
 id: W-0084
 title: Release candidate readiness
-status: review
+status: doing
 verdict: pending
 created: 2026-12-02
 tags:
@@ -33,3 +33,12 @@ tags:
 
 No `v3.0.0` tag, no Cargo version bump, no release notes claiming S5. The user chose "prepare RC, do
 not tag" at G5.
+
+## S5 harness (added after the first gate run)
+
+- The installed DSH **does** expose `dsh headless --json`; the original "no CLI" conclusion was wrong.
+- `integrations/dsh/runner.py` live mode now invokes headless mode and parses its `final` event.
+- `scripts/dsh_live_proof.py` runs a real, budgeted delivery in a throwaway project, verifies
+  `base-e2e.txt`, copies the run into `.base/runs/<slug>/`, and writes `dsh-live.json`.
+- Remaining blocker: `DEEPSEEK_API_KEY`. The stored `CLIPROXY_API_KEY` and profile `jev-agent-key` are
+  not valid DeepSeek keys (401). Without a key the harness exits `2` and S5 stays open.

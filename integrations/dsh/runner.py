@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Base runner adapter for DeepSeek Harness (W-0079).
+"""Base runner adapter for DeepSeek Harness (W-0079/W-0084).
 
-Probe mode (default) proves canon export and the event protocol without a model. Live mode invokes
-the `dsh` CLI when it is available; there is no `dsh` executable on PATH in the reference workspace,
-so live mode reports a runner failure instead of pretending to work.
+Probe mode (default) proves canon export and the event protocol without a model. Live mode runs
+`dsh headless --json <task>` and translates its NDJSON into base.event/v1.
 """
 
 import argparse
@@ -20,8 +19,12 @@ parser.add_argument("--work-item", required=True)
 parser.add_argument("--event-file")
 parser.add_argument("--canon-file")
 parser.add_argument("--base", default="base")
+parser.add_argument("--dsh", default="dsh")
+parser.add_argument("--task", default="")
+parser.add_argument("--transcript")
+parser.add_argument("--permission-mode", default="workspace-write")
+parser.add_argument("--approval-policy", default="never")
 parser.add_argument("--live", action="store_true")
-parser.add_argument("--prompt", default="")
 args = parser.parse_args()
 
 
@@ -57,8 +60,8 @@ def export_canon():
     return data, None
 
 
-def event(kind, attrs, **extra):
-    payload = {
+def event(kind, attrs):
+    return {
         "schema": "base.event/v1",
         "ts": now(),
         "type": kind,
@@ -66,8 +69,6 @@ def event(kind, attrs, **extra):
         "work_item": args.work_item,
         "attrs": attrs,
     }
-    payload.update(extra)
-    return payload
 
 
 def write_events(events):
@@ -77,9 +78,45 @@ def write_events(events):
             handle.write(json.dumps(item, separators=(",", ":")) + "\n")
 
 
+def run_live(task):
+    executable = shutil.which(args.dsh) or (args.dsh if os.path.isfile(args.dsh) else None)
+    if executable is None:
+        return None, "dsh CLI not found; live DSH runs are unavailable in this environment"
+    command = [
+        executable,
+        "headless",
+        "--json",
+        "--permission-mode",
+        args.permission_mode,
+        "--approval-policy",
+        args.approval_policy,
+        task,
+    ]
+    proc = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
+    if args.transcript:
+        with open(args.transcript, "w", encoding="utf-8") as handle:
+            handle.write(proc.stdout)
+            if proc.stderr:
+                handle.write("\n# stderr\n" + proc.stderr)
+    final = None
+    for line in proc.stdout.splitlines():
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if record.get("type") == "final":
+            final = record
+    if proc.returncode != 0:
+        reason = ""
+        if final and isinstance(final.get("reason"), dict):
+            reason = final["reason"].get("error", {}).get("message", "")
+        return None, reason or proc.stderr.strip() or f"dsh exited {proc.returncode}"
+    return final, None
+
+
 data, error = export_canon()
 if error:
-    write_events([event("run.end", {"outcome": "failed", "reason": error})])
+    write_events([event("run.end", {"outcome": "failed"})])
     print(error, file=sys.stderr)
     sys.exit(30)
 
@@ -89,37 +126,37 @@ if args.canon_file:
     with open(args.canon_file, "wb") as handle:
         handle.write(canon_bytes)
 
-if args.live and shutil.which("dsh") is None:
-    reason = "dsh CLI not found on PATH; live DSH runs are unavailable in this environment"
-    write_events([event("run.end", {"outcome": "failed"})])
-    print(reason, file=sys.stderr)
-    sys.exit(30)
-
-events = [
-    event("run.start", {"pipeline": "dsh", "runner": "dsh"}),
-    event(
-        "session.tool",
-        {
-            "tool": "dsh",
-            "capability": "fs.read",
-            "decision": "allow",
-        },
-    ),
-]
-
+events = [event("run.start", {"pipeline": "dsh", "runner": "dsh"})]
 outcome = "completed"
 reason = None
-if args.live:
-    prompt = args.prompt or f"Deliver work item {args.work_item} following the loaded canon."
-    proc = subprocess.run(["dsh", "exec", prompt], cwd=REPO)
-    if proc.returncode != 0:
-        outcome = "failed"
-        reason = f"dsh exited {proc.returncode}"
 
-end_attrs = {"outcome": outcome}
+if args.live:
+    task = args.task or f"Deliver work item {args.work_item} following the loaded canon."
+    _, error = run_live(task)
+    if error:
+        outcome = "failed"
+        reason = error
+    events.append(
+        event(
+            "session.tool",
+            {
+                "tool": "dsh",
+                "capability": "fs.write",
+                "decision": "allow",
+            },
+        )
+    )
+else:
+    events.append(
+        event(
+            "session.tool",
+            {"tool": "dsh", "capability": "fs.read", "decision": "allow"},
+        )
+    )
+
+events.append(event("run.end", {"outcome": outcome}))
+write_events(events)
 if reason:
     print(reason, file=sys.stderr)
-events.append(event("run.end", end_attrs))
-write_events(events)
 if outcome != "completed":
     sys.exit(30)
