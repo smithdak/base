@@ -83,6 +83,8 @@ pub enum Command {
     Sync(SyncArgs),
     /// Validate canon and report gate enforcement fidelity.
     Check(CheckArgs),
+    /// Commit secret-free telemetry into the append-only observe store.
+    Observe(ObserveArgs),
     /// Copy a global-library pack into the project canon.
     Adopt(AdoptArgs),
     /// Inverse-read another system's harness surfaces into a portable inventory.
@@ -523,6 +525,22 @@ pub struct CheckArgs {
 pub enum ExpectedDecision {
     Allow,
     Deny,
+}
+
+#[derive(Debug, Args)]
+pub struct ObserveArgs {
+    #[command(subcommand)]
+    pub command: ObserveCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ObserveCommand {
+    /// Commit spooled telemetry into the append-only observe store.
+    Ingest {
+        /// Only commit events on or after this UTC date (`YYYY-MM-DD`).
+        #[arg(long, value_name = "DATE")]
+        since: Option<String>,
+    },
 }
 
 #[derive(Debug, Args)]

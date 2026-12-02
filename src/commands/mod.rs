@@ -10,6 +10,7 @@ mod ingest;
 mod init;
 mod keygen;
 mod log;
+mod observe;
 mod pack;
 mod scm;
 pub(crate) mod start;
@@ -65,6 +66,11 @@ pub fn run(cli: Cli) -> Result<()> {
             let root = find_project_root(&start)?;
             let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
             check::run(&root, args, cli.json)
+        }
+        Command::Observe(args) => {
+            let root = find_project_root(&start)?;
+            let _lock = RepositoryLock::project(&root, LockMode::Exclusive)?;
+            observe::run(&root, args, cli.json)
         }
         Command::Adopt(mut args) => {
             if cli.directory.is_some()

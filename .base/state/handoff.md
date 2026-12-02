@@ -1,35 +1,28 @@
 ---
-work-item: W-0052
-run: 2026-12-02-mutation
+work-item: W-0057
+run: 2026-12-02-observe-ingest
 ---
 
 # Handoff
 
-**State:** `W-0052` (mutation gating) is in progress. `W-0054` is 2/3 green; `W-0056` still owes the
-DSH bundle; `W-0051` is in review pending three-OS CI.
+**State:** `W-0057` (observe event store + ingest) is in `review` — implemented, tested, verified.
+`W-0052` stays open pending a native-Linux CI run; `W-0054` is 2/3; `W-0056` owes the DSH bundle.
 
-## In flight
+## Landed this round
 
-- Installing `cargo-mutants` (background job).
-- Building `mutants.toml`, `scripts/mutation_gate.py`, `.github/workflows/mutation.yml`, and
-  `docs/VERIFICATION.md`.
-- Baseline will run bounded on `src/capability.rs` first, then the four-module scope.
-
-## Blocker found
-
-Local mutation runs on Windows are impractical: a sandboxed baseline exceeded 20 minutes, and
-in-place ran one mutant in over 12 minutes. Infrastructure is landed and the gate script is proved
-against synthetic reports; the real score must come from WSL/Linux or CI. The in-place attempt left
-`src/capability.rs` mutated when killed — it was restored and the suite re-verified.
+- `src/observe/{event,redact,store}.rs` — `base.event/v1` envelope, ten closed attribute sets,
+  deterministic `sha256:` id, redaction (external paths, deny globs, 8 KiB cap), spool ingestion with
+  de-duplication.
+- `base observe ingest [--since]` — twentieth verb; `docs/SPEC.md` §7 tethered.
+- Tests: 9 unit + `tests/observe_ingest.rs` integration; verifier Pass (195 tests).
 
 ## Next action
 
-1. Finish `W-0052`: real baseline score, survivor triage, gate enforced at 0.80, docs written.
-2. `W-0053`: nightly toolchain + `cargo-fuzz` targets and a committed bypass corpus.
-3. `W-0056`: DSH integration bundle under `integrations/dsh/`.
-4. Then Phase 1 `W-0057`: observe event store, spool, redaction.
+1. `W-0058` — metrics engine (`base.metrics/v1`): verified-change rate, rework, gate attribution,
+   cost, time-to-green, with `inconclusive` rules.
+2. `W-0059` — `base observe report` (text/json/html).
+3. Then `W-0060` attribution, `W-0061` `[observe]` config, `W-0062` historical corpus, `W-0063` E2E.
 
-Reminder: this repo declares `dsh`; use `.\target\debug\base.exe` — installed `base` 2.0.0 cannot
-parse it.
+Reminders: use `.\target\debug\base.exe`; mutation/fuzz belong to native Linux CI.
 
 Resume with `.\target\debug\base.exe state context`, `base work board`, `git log --oneline -3`.

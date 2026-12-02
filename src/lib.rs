@@ -8,6 +8,7 @@ pub mod export;
 pub mod ingest;
 pub mod integrity;
 pub mod lock;
+pub mod observe;
 pub mod pack;
 pub(crate) mod process;
 pub mod render;
