@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Scripted Base runner (W-0074): emits a fixed base.event/v1 stream, no model or network."""
+"""Scripted Base runner (W-0074/W-0076): fixed base.event/v1 stream, no model or network."""
 
 import argparse
 import json
 import sys
+import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--work-item", required=True)
@@ -55,6 +56,24 @@ events = [
     },
 ]
 
+if args.scenario in ("spend", "tokens"):
+    cost = {
+        "schema": "base.event/v1",
+        "ts": "2026-12-02T12:00:01.500Z",
+        "type": "cost.tick",
+        "run": "scripted-run",
+        "work_item": work_item,
+        "attrs": {
+            "tokens_in": 1000,
+            "tokens_out": 500,
+            "model": "scripted",
+            "source": "measured",
+        },
+    }
+    if args.scenario == "spend":
+        cost["attrs"]["usd"] = 6.0
+    events.insert(1, cost)
+
 lines = [json.dumps(event, separators=(",", ":")) for event in events]
 if args.event_file:
     with open(args.event_file, "w", encoding="utf-8") as handle:
@@ -62,6 +81,8 @@ if args.event_file:
 else:
     print("\n".join(lines))
 
+if args.scenario == "spend":
+    time.sleep(30)
 if args.scenario == "budget":
     sys.exit(20)
 if args.scenario == "denied":

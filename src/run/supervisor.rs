@@ -1,15 +1,26 @@
-//! Run receipt and supervisor lifecycle (W-0075).
+//! Run receipt and streaming supervisor (W-0075, W-0076).
 
 use std::fs;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::run::descriptor;
+use crate::run::descriptor::{self, EventSource};
 use crate::run::protocol::{self, RunContext, RunnerOutcome};
 
 pub const SCHEMA: &str = "base.run/v1";
+
+#[derive(Debug, Clone, Copy)]
+pub struct Caps {
+    pub usd: f64,
+    pub max_tokens: Option<u64>,
+    pub max_wall_minutes: Option<u64>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunReceipt {
@@ -29,21 +40,73 @@ pub struct RunReceipt {
     pub dry_run: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default)]
+    pub spent_usd: f64,
+    #[serde(default)]
+    pub tokens_in: u64,
+    #[serde(default)]
+    pub tokens_out: u64,
+    #[serde(default)]
+    pub budget_exceeded: bool,
+    #[serde(default)]
+    pub cost_incomplete: bool,
+}
+
+#[derive(Debug, Default)]
+struct Meter {
+    events: usize,
+    spent: f64,
+    tokens_in: u64,
+    tokens_out: u64,
+    cost_incomplete: bool,
+}
+
+impl Meter {
+    fn ingest(&mut self, line: &str) -> Result<(), String> {
+        let event = protocol::parse_event_line(line).map_err(|error| error.to_string())?;
+        self.events += 1;
+        if event.kind != "cost.tick" {
+            return Ok(());
+        }
+        if let Some(value) = event
+            .attrs
+            .get("tokens_in")
+            .and_then(serde_json::Value::as_u64)
+        {
+            self.tokens_in += value;
+        }
+        if let Some(value) = event
+            .attrs
+            .get("tokens_out")
+            .and_then(serde_json::Value::as_u64)
+        {
+            self.tokens_out += value;
+        }
+        match event.attrs.get("usd") {
+            Some(value) => match value
+                .as_f64()
+                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+            {
+                Some(usd) => self.spent += usd,
+                None => self.cost_incomplete = true,
+            },
+            None => self.cost_incomplete = true,
+        }
+        Ok(())
+    }
 }
 
 pub fn find_work_item(root: &Path, id: &str) -> Result<PathBuf> {
     let work = root.join(".base/work");
     let prefix = format!("{id}-");
-    let mut found = None;
     for entry in fs::read_dir(&work).with_context(|| format!("cannot read {}", work.display()))? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if (name == id || name.starts_with(&prefix)) && entry.path().join("item.md").is_file() {
-            found = Some(entry.path());
-            break;
+            return Ok(entry.path());
         }
     }
-    found.with_context(|| format!("work item `{id}` not found under .base/work"))
+    bail!("work item `{id}` not found under .base/work")
 }
 
 fn slug_for(work_item: &str) -> String {
@@ -58,16 +121,13 @@ pub fn start(
     root: &Path,
     work_item: &str,
     runner_name: &str,
-    budget_usd: Option<f64>,
+    caps: Caps,
     dry_run: bool,
 ) -> Result<RunReceipt> {
     find_work_item(root, work_item)?;
     let descriptor = descriptor::load(root, runner_name)?;
-    let Some(budget) = budget_usd else {
-        bail!("--budget <usd> is required; a run cannot start without a cap");
-    };
-    if budget <= 0.0 {
-        bail!("--budget must be positive");
+    if caps.usd <= 0.0 {
+        bail!("--budget must be a positive USD cap");
     }
 
     let run = slug_for(work_item);
@@ -89,9 +149,14 @@ pub fn start(
         outcome: if dry_run { "planned" } else { "running" }.to_owned(),
         exit_code: None,
         events: 0,
-        budget_usd: Some(budget),
+        budget_usd: Some(caps.usd),
         dry_run,
         reason: None,
+        spent_usd: 0.0,
+        tokens_in: 0,
+        tokens_out: 0,
+        budget_exceeded: false,
+        cost_incomplete: false,
     };
     if dry_run {
         return Ok(base_receipt);
@@ -106,50 +171,111 @@ pub fn start(
         run_dir: run_dir.clone(),
         work_item: work_item.to_owned(),
         session: None,
-        budget_usd: Some(format!("{budget}")),
+        budget_usd: Some(format!("{}", caps.usd)),
     };
-    let mut command = protocol::child_command(&descriptor, &context)?;
-    let output = command
-        .output()
-        .with_context(|| format!("cannot spawn runner `{runner_name}`"))?;
-
-    let mut events = 0usize;
-    let mut parse_error = None;
     let event_file = descriptor
         .event_file
         .as_deref()
         .map(|template| protocol::substitute(template, &context, None))
         .transpose()?;
-    if let Some(path) = event_file.filter(|path| Path::new(path).is_file()) {
-        match protocol::read_events(Path::new(&path)) {
-            Ok(parsed) => events = parsed.len(),
-            Err(error) => parse_error = Some(error.to_string()),
-        }
-    } else {
-        for line in String::from_utf8_lossy(&output.stdout).lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            match protocol::parse_event_line(line) {
-                Ok(_) => events += 1,
-                Err(error) => {
-                    parse_error = Some(error.to_string());
+    let mut command = protocol::child_command(&descriptor, &context)?;
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("cannot spawn runner `{runner_name}`"))?;
+
+    let (sender, receiver) = mpsc::channel::<String>();
+    if let Some(stdout) = child.stdout.take() {
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
                     break;
                 }
             }
+        });
+    }
+    let stderr_thread = child.stderr.take().map(|stderr| {
+        thread::spawn(move || {
+            let mut captured = Vec::new();
+            let _ = stderr.take(64 * 1024).read_to_end(&mut captured);
+            String::from_utf8_lossy(&captured).trim().to_owned()
+        })
+    });
+
+    let started = Instant::now();
+    let mut meter = Meter::default();
+    let mut parse_error: Option<String> = None;
+    let mut breach: Option<&'static str> = None;
+    let mut offset = 0usize;
+    let mut partial = String::new();
+
+    loop {
+        let mut lines: Vec<String> = Vec::new();
+        while let Ok(line) = receiver.try_recv() {
+            lines.push(line);
+        }
+        if descriptor.event_source == EventSource::File
+            && let Some(path) = &event_file
+        {
+            lines.extend(read_new_lines(Path::new(path), &mut offset, &mut partial));
+        }
+        for line in lines {
+            if let Err(error) = meter.ingest(&line) {
+                parse_error = Some(error);
+                breach = Some("failure");
+                break;
+            }
+        }
+        if parse_error.is_some() {
+            break;
+        }
+        if let Some(kind) = cap_breach(&caps, &meter, started) {
+            breach = Some(kind);
+            break;
+        }
+        if child.try_wait()?.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    let exit = if breach.is_some() {
+        let _ = child.kill();
+        child.wait().ok()
+    } else {
+        child.wait().ok()
+    };
+
+    // Drain anything the runner produced before/while exiting.
+    while let Ok(line) = receiver.try_recv() {
+        let _ = meter.ingest(&line);
+    }
+    if descriptor.event_source == EventSource::File
+        && let Some(path) = &event_file
+        && Path::new(path).is_file()
+    {
+        for line in read_new_lines(Path::new(path), &mut offset, &mut partial) {
+            let _ = meter.ingest(&line);
         }
     }
 
-    let (outcome, reason) = if let Some(error) = parse_error {
-        ("failure".to_owned(), Some(error))
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let reason = (!output.status.success() && !stderr.is_empty()).then_some(stderr);
+    let stderr = stderr_thread
+        .map(|handle| handle.join().unwrap_or_default())
+        .unwrap_or_default();
+
+    let (outcome, budget_exceeded, reason) = if let Some(error) = parse_error {
+        ("failure".to_owned(), false, Some(error))
+    } else if let Some(kind) = breach {
         (
-            outcome_label(protocol::map_exit(output.status.code())),
-            reason,
+            kind.to_owned(),
+            kind == "budget-exceeded",
+            (!stderr.is_empty()).then_some(stderr),
         )
+    } else {
+        let outcome = outcome_label(protocol::map_exit(exit.and_then(|status| status.code())));
+        let reason = (!outcome.eq("completed") && !stderr.is_empty()).then_some(stderr);
+        (outcome, false, reason)
     };
+
     let receipt = RunReceipt {
         schema: SCHEMA.to_owned(),
         run: run.clone(),
@@ -158,14 +284,60 @@ pub fn start(
         started_at,
         finished_at: Some(now()),
         outcome,
-        exit_code: output.status.code(),
-        events,
-        budget_usd: Some(budget),
+        exit_code: exit.and_then(|status| status.code()),
+        events: meter.events,
+        budget_usd: Some(caps.usd),
         dry_run: false,
         reason,
+        spent_usd: round2(meter.spent),
+        tokens_in: meter.tokens_in,
+        tokens_out: meter.tokens_out,
+        budget_exceeded,
+        cost_incomplete: meter.cost_incomplete,
     };
     write_receipt(&run_dir, &receipt)?;
     Ok(receipt)
+}
+
+fn cap_breach(caps: &Caps, meter: &Meter, started: Instant) -> Option<&'static str> {
+    if meter.spent > caps.usd + 1e-9 {
+        return Some("budget-exceeded");
+    }
+    if let Some(max) = caps.max_tokens
+        && meter.tokens_in + meter.tokens_out > max
+    {
+        return Some("budget-exceeded");
+    }
+    if let Some(minutes) = caps.max_wall_minutes
+        && started.elapsed() > Duration::from_secs(minutes.saturating_mul(60))
+    {
+        return Some("timeout");
+    }
+    None
+}
+
+fn read_new_lines(path: &Path, offset: &mut usize, partial: &mut String) -> Vec<String> {
+    let Ok(bytes) = fs::read(path) else {
+        return Vec::new();
+    };
+    if bytes.len() <= *offset {
+        return Vec::new();
+    }
+    partial.push_str(&String::from_utf8_lossy(&bytes[*offset..]));
+    *offset = bytes.len();
+    let mut lines = Vec::new();
+    while let Some(position) = partial.find('\n') {
+        let line = partial[..position].to_owned();
+        partial.drain(..=position);
+        if !line.trim().is_empty() {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+fn round2(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
 }
 
 fn outcome_label(outcome: RunnerOutcome) -> String {

@@ -13,9 +13,19 @@ pub fn run(root: &Path, args: RunArgs, json: bool) -> Result<()> {
             work_item,
             runner,
             budget,
+            max_tokens,
+            max_wall_minutes,
             dry_run,
         } => {
-            let receipt = supervisor::start(root, &work_item, &runner, budget, dry_run)?;
+            let Some(usd) = budget else {
+                bail!("--budget <usd> is required; a run cannot start without a cap");
+            };
+            let caps = supervisor::Caps {
+                usd,
+                max_tokens,
+                max_wall_minutes,
+            };
+            let receipt = supervisor::start(root, &work_item, &runner, caps, dry_run)?;
             let failed = !dry_run && receipt.outcome != "completed";
             if json {
                 print_json(&receipt)?;

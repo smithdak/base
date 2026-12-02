@@ -693,6 +693,14 @@ pub enum RunCommand {
         #[arg(long, value_name = "USD")]
         budget: Option<f64>,
 
+        /// Token cap across all `cost.tick` events.
+        #[arg(long, value_name = "N")]
+        max_tokens: Option<u64>,
+
+        /// Wall-clock cap in minutes.
+        #[arg(long = "max-wall-minutes", value_name = "MIN")]
+        max_wall_minutes: Option<u64>,
+
         /// Print the plan without creating a run.
         #[arg(long)]
         dry_run: bool,
