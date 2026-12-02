@@ -3,23 +3,33 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::cli::{FleetArgs, FleetCommand};
-use crate::fleet::scan::scan;
+use crate::fleet::cache::{DEFAULT_TTL_MINUTES, scan_incremental};
 use crate::fleet::source::{FleetSource, GhSource, OfflineSource};
 
 use super::print_json;
 
 pub fn run(directory: &Path, args: FleetArgs, json: bool) -> Result<()> {
     match args.command {
-        FleetCommand::Scan { org, offline } => {
+        FleetCommand::Scan {
+            org,
+            offline,
+            incremental,
+        } => {
             let source: Box<dyn FleetSource> = match &offline {
                 Some(path) => Box::new(OfflineSource::new(path)?),
                 None => Box::new(GhSource::new(&org)),
             };
-            let snapshot = scan(source.as_ref(), &org)?;
+            let cache_path = directory.join(".base/fleet/cache.json");
+            let snapshot = scan_incremental(
+                source.as_ref(),
+                &org,
+                &cache_path,
+                DEFAULT_TTL_MINUTES,
+                incremental,
+            )?;
             if json {
                 return print_json(&snapshot);
             }
-            let _ = directory;
             println!(
                 "Fleet scan — {} (source: {})",
                 snapshot.org, snapshot.source
@@ -47,6 +57,16 @@ pub fn run(directory: &Path, args: FleetArgs, json: bool) -> Result<()> {
                 snapshot.summary.legacy,
                 snapshot.summary.unmanaged,
                 snapshot.summary.errors
+            );
+            println!(
+                "cache: {} hit(s), {} miss(es), {}",
+                snapshot.cache.hits,
+                snapshot.cache.misses,
+                if snapshot.cache.written {
+                    "written"
+                } else {
+                    "not written"
+                }
             );
             Ok(())
         }

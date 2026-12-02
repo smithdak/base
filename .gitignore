@@ -9,3 +9,4 @@
 /mutants.out*/
 /mutants-cap*.out*/
 .base/observe/spool/
+.base/fleet/cache.json

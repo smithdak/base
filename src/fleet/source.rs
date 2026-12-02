@@ -44,6 +44,7 @@ impl FleetSource for OfflineSource {
             .filter_map(Result::ok)
             .filter(|entry| entry.path().is_dir())
             .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| !name.starts_with('.'))
             .collect();
         repos.sort();
         Ok(repos)

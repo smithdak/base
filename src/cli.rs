@@ -598,6 +598,10 @@ pub enum FleetCommand {
         /// Read `<dir>/<repo>` checkouts instead of calling GitHub.
         #[arg(long, value_name = "DIR")]
         offline: Option<PathBuf>,
+
+        /// Reuse cached posture younger than 60 minutes.
+        #[arg(long)]
+        incremental: bool,
     },
 }
 

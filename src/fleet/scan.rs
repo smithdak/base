@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 
-use crate::fleet::model::{FleetSnapshot, RepoPosture, SCHEMA};
+use crate::fleet::model::{CacheStats, FleetSnapshot, RepoPosture, SCHEMA};
 use crate::fleet::source::FleetSource;
 
 pub fn scan(source: &dyn FleetSource, org: &str) -> Result<FleetSnapshot> {
@@ -10,21 +10,31 @@ pub fn scan(source: &dyn FleetSource, org: &str) -> Result<FleetSnapshot> {
     for name in source.list()? {
         repos.push(posture(source, &name));
     }
+    Ok(build(org, source.label(), repos, CacheStats::default()))
+}
+
+pub(crate) fn build(
+    org: &str,
+    source: &'static str,
+    repos: Vec<RepoPosture>,
+    cache: CacheStats,
+) -> FleetSnapshot {
     let mut snapshot = FleetSnapshot {
         schema: SCHEMA,
         org: org.to_owned(),
-        source: source.label(),
+        source,
         generated_at: chrono::Utc::now()
             .format("%Y-%m-%dT%H:%M:%S%.3fZ")
             .to_string(),
         repos,
         summary: Default::default(),
+        cache,
     };
     snapshot.summarize();
-    Ok(snapshot)
+    snapshot
 }
 
-fn posture(source: &dyn FleetSource, name: &str) -> RepoPosture {
+pub(crate) fn posture(source: &dyn FleetSource, name: &str) -> RepoPosture {
     let base_toml = match source.read(name, ".base/base.toml") {
         Ok(found) => found,
         Err(error) => return failed(name, error.to_string()),
@@ -32,7 +42,7 @@ fn posture(source: &dyn FleetSource, name: &str) -> RepoPosture {
     let Some(bytes) = base_toml else {
         return RepoPosture {
             name: name.to_owned(),
-            status: "unmanaged",
+            status: "unmanaged".to_owned(),
             schema: None,
             targets: Vec::new(),
             packs: Vec::new(),
@@ -52,9 +62,9 @@ fn posture(source: &dyn FleetSource, name: &str) -> RepoPosture {
     RepoPosture {
         name: name.to_owned(),
         status: if schema >= 3 && has_lock {
-            "governed"
+            "governed".to_owned()
         } else {
-            "legacy"
+            "legacy".to_owned()
         },
         schema: Some(schema),
         targets,
@@ -67,7 +77,7 @@ fn posture(source: &dyn FleetSource, name: &str) -> RepoPosture {
 fn failed(name: &str, error: String) -> RepoPosture {
     RepoPosture {
         name: name.to_owned(),
-        status: "error",
+        status: "error".to_owned(),
         schema: None,
         targets: Vec::new(),
         packs: Vec::new(),

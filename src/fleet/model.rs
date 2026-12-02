@@ -1,6 +1,6 @@
 //! Fleet posture model (`base.fleet/v1`).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const SCHEMA: &str = "base.fleet/v1";
 
@@ -12,14 +12,15 @@ pub struct FleetSnapshot {
     pub generated_at: String,
     pub repos: Vec<RepoPosture>,
     pub summary: Summary,
+    pub cache: CacheStats,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RepoPosture {
     pub name: String,
     /// `governed` (schema >= 3 with a lockfile), `legacy` (older schema or no lock), `unmanaged`
     /// (no `.base/base.toml`), or `error`.
-    pub status: &'static str,
+    pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schema: Option<u32>,
     pub targets: Vec<String>,
@@ -38,12 +39,19 @@ pub struct Summary {
     pub errors: usize,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct CacheStats {
+    pub hits: usize,
+    pub misses: usize,
+    pub written: bool,
+}
+
 impl FleetSnapshot {
     pub fn summarize(&mut self) {
         let mut summary = Summary::default();
         for repo in &self.repos {
             summary.total += 1;
-            match repo.status {
+            match repo.status.as_str() {
                 "governed" => summary.governed += 1,
                 "legacy" => summary.legacy += 1,
                 "unmanaged" => summary.unmanaged += 1,
