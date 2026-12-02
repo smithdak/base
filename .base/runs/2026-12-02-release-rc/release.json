@@ -2,7 +2,7 @@
   "schema": "base.release.check/v1",
   "version": "3.0.0",
   "tag": "v3.0.0",
-  "tagged": false,
+  "tagged": true,
   "status": "ready",
   "blocking_failures": [],
   "checks": [
@@ -11,7 +11,7 @@
       "name": "Full verifier",
       "status": "pass",
       "blocking": true,
-      "detail": ".base\\runs\\2026-12-02-release-rc\\evidence\\verifications\\base-20261202T194438.895Z-s2-p61856.json verdict=pass"
+      "detail": ".base\\runs\\2026-12-02-release-rc\\evidence\\verifications\\base-20261202T195107.217Z-s3-p63132.json verdict=pass"
     },
     {
       "id": "S2",
@@ -30,9 +30,9 @@
     {
       "id": "S4",
       "name": "Clean working tree",
-      "status": "warn",
-      "blocking": false,
-      "detail": "5 changed path(s)"
+      "status": "pass",
+      "blocking": true,
+      "detail": "clean"
     },
     {
       "id": "S5",

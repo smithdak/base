@@ -5,34 +5,30 @@ run: 2026-12-02-release-rc
 
 # Handoff
 
-**State:** `W-0084` is in `review` with **S5 proven** and the gate **ready**. The user approved cutting
-`v3.0.0` locally. The version bump/tag is the next action.
+**State:** **Base v3.0.0 is cut locally** (`git tag v3.0.0`, not pushed). The release gate reports
+`ready` with `tagged: true` and no blocking failures.
 
-## S5 evidence
+## Release facts
 
-- `dsh` exists at
-  `C:\Users\dakot\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd`.
-- Run `2026-12-02-w-0001`: live `dsh headless` delivery, `completed`, exit 0, 3 events, $5 cap,
-  delivered `base-e2e.txt` = `BASE_DSH_E2E`.
-- Retained: `.base/runs/2026-12-02-w-0001/{run.json,session.jsonl,dsh.jsonl,canon.json,dsh-live.json}`.
-- `scripts/release_check.py` → `ready`, blocking failures `[]`.
+- `Cargo.toml` = `3.0.0`; default `requires-base` = `">=3.0.0, <4.0.0"`.
+- Conformance goldens updated (only the requirement string changed).
+- This repository's `.base/base.toml` migrated and surfaces re-synced.
+- Changelog dated `## [3.0.0] - 2026-12-02`.
+- `scripts/release_check.py --strict-clean` → `ready`, blockers `[]`, S1–S8 pass, S4 pass, S10
+  configured (three-OS CI runs on a push).
+- S5 proven by live run `2026-12-02-w-0001`.
 
-## Approved next action: cut v3.0.0 locally
+## Next action
 
-1. `Cargo.toml` version `2.0.0` → `3.0.0`; rebuild so `Cargo.lock` follows.
-2. `default_base_requirement()` → `">=3.0.0, <4.0.0"`; update fixtures/tests that still say
-   `">=2.0.0, <3.0.0"` for packs and repositories.
-3. Migrate this repository's `.base/base.toml` `requires-base` with the new binary, then `base sync`.
-4. Changelog: `## [3.0.0] - 2026-12-02` (drop "release candidate"); update `docs/RELEASE.md` status and
-   `release_check.py` expectations if needed.
-5. Run the full verifier, then `python scripts/release_check.py --strict-clean` and expect `ready`.
-6. Commit everything, `git tag -a v3.0.0 -m "Base v3.0.0"`, and verify `git describe`.
-7. Then start `W-0085` dogfood on this repository (external repos remain blocked by credentials).
+`W-0085` — post-release dogfood. Start with **this repository**: adopt v3.0.0 in its own workflow,
+run observe/fleet/registry/run against it, and record friction. External repositories remain blocked
+by credentials.
 
-## Reminders
+## Still open / residual
 
-- Do not push the tag; the user approved a local tag only.
-- The API key file was deleted; no credential is on disk.
-- Residual risks remain recorded in the audit and registry docs.
+- `v3.0.0` is **not pushed**; publishing archives needs a remote.
+- Mutation/fuzz gates need native Linux CI; live GitHub fleet remains unverified.
+- Registry control-plane symlinks and `pack check`/`adopt` `requires-base` remain residual.
+- No credential is on disk.
 
-Resume with `.\target\debug\base.exe state context`, `base work board`, `git log --oneline -3`.
+Resume with `.\target\debug\base.exe state context`, `base work board`, `git describe`.
