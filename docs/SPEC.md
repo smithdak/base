@@ -147,7 +147,7 @@ verification of legacy RFC 2104 HMAC-SHA256 (`hmac-sha256`) artifacts:
 
 ## 7. The CLI
 
-Rust, single binary, twenty-one verbs. Every verb supports `--json`; mutations touch Base-owned files,
+Rust, single binary, twenty-two verbs. Every verb supports `--json`; mutations touch Base-owned files,
 managed pack bytes, manifest-listed generated output, or explicitly requested key/receipt/ruleset
 artifacts.
 
@@ -161,6 +161,7 @@ artifacts.
 | `base check [--simulate] [--expect]` | validate composition, audit context token budgets, report fidelity, or dry-run simulate a pre-tool call |
 | `base observe <ingest\|report\|attribution\|prune>` | commit secret-free spooled telemetry (`ingest --since <date>`), render outcome metrics (`report --format text\|json\|html`), attribute rule cost against denials (`attribution --rule <id>`), or prune event partitions older than a cutoff (`prune --before <date> --dry-run`) |
 | `base fleet <scan\|report\|remediate\|policy>` | read organization-wide posture (`scan`), render the change since the previous scan (`report`), plan/apply capped remediation (`remediate`), or check repos against a versioned org policy (`policy --check\|--rollout`) |
+| `base registry <index>` | vendor a git-backed pack index (`--from`), or verify it offline including digests, compatibility, signatures, and anti-rollback (`--verify`) |
 | `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates] [--require-signed] [--public-key]` | vendor, verify pack capabilities & DSSE signatures, check updates, or safely upgrade a versioned pack |
 | `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet] [--remediate]` | audit a repository or multi-repo fleet into scorecards, lift canon definitions, diff regressions, or emit GitOps remediation plans |
 | `base pack <new\|check\|sign\|seal>` | scaffold, validate capabilities/checksums/signatures, Ed25519 DSSE-sign, or seal a library pack |

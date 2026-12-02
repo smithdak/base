@@ -12,6 +12,7 @@ pub mod lock;
 pub mod observe;
 pub mod pack;
 pub(crate) mod process;
+pub mod registry;
 pub mod render;
 pub mod templates;
 

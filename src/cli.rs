@@ -87,6 +87,8 @@ pub enum Command {
     Observe(ObserveArgs),
     /// Read organization-wide repository posture.
     Fleet(FleetArgs),
+    /// Vendor or verify the signed pack registry index.
+    Registry(RegistryArgs),
     /// Copy a global-library pack into the project canon.
     Adopt(AdoptArgs),
     /// Inverse-read another system's harness surfaces into a portable inventory.
@@ -656,6 +658,30 @@ pub enum FleetCommand {
 pub enum FleetFormat {
     Html,
     Json,
+}
+
+#[derive(Debug, Args)]
+pub struct RegistryArgs {
+    #[command(subcommand)]
+    pub command: RegistryCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RegistryCommand {
+    /// Vendor a registry index and/or verify the vendored copy offline.
+    Index {
+        /// Local directory (or checkout) containing index.json and packs/.
+        #[arg(long, value_name = "PATH")]
+        from: Option<PathBuf>,
+
+        /// Verify the vendored index offline.
+        #[arg(long)]
+        verify: bool,
+
+        /// Trusted Ed25519 public key file or inline string for `index.json.dsse`.
+        #[arg(long = "public-key", value_name = "PATH_OR_KEY")]
+        public_keys: Vec<String>,
+    },
 }
 
 #[derive(Debug, Args)]

@@ -13,6 +13,7 @@ mod keygen;
 mod log;
 mod observe;
 mod pack;
+mod registry;
 mod scm;
 pub(crate) mod start;
 mod state;
@@ -80,6 +81,7 @@ pub fn run(cli: Cli) -> Result<()> {
             observe::run(&root, args, cli.json)
         }
         Command::Fleet(args) => fleet::run(&start, args, cli.json),
+        Command::Registry(args) => registry::run(&start, args, cli.json),
         Command::Adopt(mut args) => {
             if cli.directory.is_some()
                 && let Some(from) = &args.from
