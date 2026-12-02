@@ -1,0 +1,43 @@
+# Approval request — G2 observe proof
+
+Approve that the Observe layer is trustworthy enough to build Phase 2 on, with outcome metrics
+labelled **advisory** until a broader receipted corpus exists.
+
+## What is proven
+
+- **Ingest** (`W-0057`): spool → validated, redacted, de-duplicated append-only store.
+- **Metrics** (`W-0058`): six `base.metrics/v1` descriptors; only receipt-bound verifier results
+  move a value; `inconclusive` with a reason when evidence is insufficient.
+- **Report** (`W-0059`): text, JSON, escaped self-contained HTML.
+- **Attribution** (`W-0060`): rule scope, token cost, denials, tokens-per-deny; skill usage
+  explicitly `not-instrumented`.
+- **Prune** (`W-0061`): strict cutoff, dry-run, receipts.
+- **Corpus** (`W-0062`): 52 events derived from retained artifacts only; no fabricated run or cost
+  events.
+- **E2E** (`tests/observe_e2e.rs`): three constructed corpora produce exact values through the real
+  binary — verified rate 0.8 (4/5, unsigned pass excluded), rework 0.2 (1/5), empty cost
+  `inconclusive/missing_input`.
+- **Agreement** (`evidence/agreement.md`): stratified 20-item sample, 20/20. The one item with
+  receipts (`W-0049`) is classified `pass` by both the artifact audit and the metric view.
+
+Verifier: **Pass**, 214 tests. Evidence:
+`.base/runs/2026-12-02-observe-proof/evidence/`.
+
+## The finding G2 must accept
+
+The real corpus reports `verified_change_rate = 0.0204`, `n = 49`,
+`items_without_evidence = 48`. Only one historical run kept a structured verifier receipt bound to a
+work item; the rest kept prose. The metric is an honest measure of **evidence coverage**, not of
+whether delivery failed. It must not be read as a process verdict.
+
+## What is not proven
+
+- No external fleet: synthetic corpora plus this repository only.
+- Mutation and fuzz gates are unproven locally; they belong to native Linux CI.
+- Construct validity: the agreement test proves the pipeline neither loses nor invents evidence; it
+  does not prove that "verified change" is the right definition of delivered work.
+
+## Decision requested
+
+Approve G2 with outcome metrics **advisory** (never release-gating until the corpus contains
+receipted runs), or hold and name what additional evidence would change the decision.
