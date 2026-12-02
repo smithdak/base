@@ -37,7 +37,47 @@ pub fn run(project_root: &Path, args: crate::cli::CanonArgs, json: bool) -> Resu
     match args.command {
         CanonCommand::New { kind, id, pack } => new(project_root, kind, &id, pack, json),
         CanonCommand::List { kind } => list(project_root, kind, json),
+        CanonCommand::Export {
+            format,
+            target,
+            include_global,
+            stamp,
+        } => export(
+            project_root,
+            &format,
+            target.as_deref(),
+            include_global,
+            stamp,
+        ),
     }
+}
+
+fn export(
+    project_root: &Path,
+    format: &str,
+    target: Option<&str>,
+    include_global: bool,
+    stamp: bool,
+) -> Result<()> {
+    if format != "json" {
+        bail!("unsupported export format `{format}`; only `json` is available");
+    }
+    let target = target
+        .map(str::parse::<crate::config::Target>)
+        .transpose()?;
+    let (config, canon) = super::load_project(project_root)?;
+    let export = crate::export::build(
+        project_root,
+        &config,
+        &canon,
+        crate::export::Options {
+            target,
+            include_global,
+            stamp,
+        },
+    )?;
+    // The export is a machine contract: always emit JSON, with or without `--json`.
+    print_json(&export)
 }
 
 fn new(

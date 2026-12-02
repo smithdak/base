@@ -225,6 +225,24 @@ pub enum CanonCommand {
         #[arg(value_enum)]
         kind: Option<CanonKind>,
     },
+    /// Export composed canon as a deterministic JSON projection for runtime adapters.
+    Export {
+        /// Output format. Only `json` is available in v3.
+        #[arg(long, value_name = "FORMAT", default_value = "json")]
+        format: String,
+
+        /// Restrict the target map to one active target.
+        #[arg(long, value_name = "TARGET")]
+        target: Option<String>,
+
+        /// Include `$BASE_HOME` global definitions (excluded by default).
+        #[arg(long)]
+        include_global: bool,
+
+        /// Add a non-deterministic `generated_at` stamp.
+        #[arg(long)]
+        stamp: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

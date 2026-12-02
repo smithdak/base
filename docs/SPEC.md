@@ -156,7 +156,7 @@ artifacts.
 | `base init [--global] [--project] [--packs-only] [--force]` | scaffold the global library or a schema v3 project (`.base/base.toml` + `.base/base.lock`) |
 | `base start [--pack] [--no-pack] [--migrate-native] [--migrate] [--force]` | onboard a repository: scaffold, adopt a pack, optionally migrate definitions, validate, and sync |
 | `base upgrade [--check] [--dry-run]` | migrate a legacy schema v2 repository atomically to schema v3 (`.base/base.toml` + `.base/base.lock`) |
-| `base canon <new\|list>` | scaffold a canon definition with valid frontmatter, or list composed definitions by source tier |
+| `base canon <new\|list\|export>` | scaffold a canon definition with valid frontmatter, list composed definitions by source tier, or export the composed set as deterministic JSON for runtime adapters |
 | `base sync [--check] [--force] [--diff]` | compile workflows, guardrails, MCP, and sandboxes to active targets, check drift, or preview diffs |
 | `base check [--simulate] [--expect]` | validate composition, audit context token budgets, report fidelity, or dry-run simulate a pre-tool call |
 | `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates] [--require-signed] [--public-key]` | vendor, verify pack capabilities & DSSE signatures, check updates, or safely upgrade a versioned pack |

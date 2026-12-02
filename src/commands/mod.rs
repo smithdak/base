@@ -152,6 +152,11 @@ pub fn run(cli: Cli) -> Result<()> {
                 let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
                 canon::run(&root, args, cli.json)
             }
+            crate::cli::CanonCommand::Export { .. } => {
+                let root = find_project_root(&start)?;
+                let _lock = RepositoryLock::project(&root, LockMode::Shared)?;
+                canon::run(&root, args, cli.json)
+            }
             crate::cli::CanonCommand::New { pack: None, .. } => {
                 let root = find_project_root(&start)?;
                 let _lock = RepositoryLock::project(&root, LockMode::Exclusive)?;
