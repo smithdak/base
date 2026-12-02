@@ -1043,9 +1043,13 @@ pub struct UpgradeArgs {
     #[arg(long)]
     pub check: bool,
 
-    /// Preview the v2 -> v3 schema & lockfile migration without modifying disk.
+    /// Preview the migration without modifying disk.
     #[arg(long = "dry-run")]
     pub dry_run: bool,
+
+    /// Target schema version (3 or 4); defaults to 3.
+    #[arg(long, value_name = "N")]
+    pub to: Option<u32>,
 }
 
 #[derive(Debug, Args)]

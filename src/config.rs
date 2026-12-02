@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 
 pub const CONFIG_SCHEMA_V2: u32 = 2;
 pub const CONFIG_SCHEMA_V3: u32 = 3;
+pub const CONFIG_SCHEMA_V4: u32 = 4;
 pub const LOCKFILE_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default = "default_version")]
@@ -50,6 +51,97 @@ pub struct Config {
     /// In schema v2, serialized inline; in schema v3, stored in `.base/base.lock`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub generated: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observe: Option<ObserveConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet: Option<FleetConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<RunConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<BudgetConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<RegistryConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ObserveConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redact_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pricing: BTreeMap<String, ModelPricing>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ModelPricing {
+    pub input_per_mtok: f64,
+    pub output_per_mtok: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct FleetConfig {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orgs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_ttl_minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RunConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_runner: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub runners: BTreeMap<String, RunRunner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_tiers: Option<RiskTiers>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RunRunner {
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_source: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RiskTiers {
+    #[serde(default)]
+    pub low: Vec<String>,
+    #[serde(default)]
+    pub high: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct BudgetConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_wall_minutes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RegistryConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_signed: Option<bool>,
 }
 
 /// Machine-owned integrity lockfile stored at `.base/base.lock` for schema `version = 3`.
@@ -177,6 +269,16 @@ struct ConfigIntentV3<'a> {
     context: &'a ContextBudget,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     packs: Vec<PackIntentV3<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observe: &'a Option<ObserveConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fleet: &'a Option<FleetConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run: &'a Option<RunConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    budget: &'a Option<BudgetConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    registry: &'a Option<RegistryConfig>,
 }
 
 #[derive(Debug, Serialize)]
@@ -205,6 +307,11 @@ impl Default for Config {
             context: ContextBudget::default(),
             packs: Vec::new(),
             generated: BTreeMap::new(),
+            observe: None,
+            fleet: None,
+            run: None,
+            budget: None,
+            registry: None,
         }
     }
 }
@@ -329,7 +436,7 @@ impl Config {
     }
 
     pub fn to_toml_intent_string(&self) -> Result<String> {
-        if self.version == CONFIG_SCHEMA_V3 {
+        if self.version >= CONFIG_SCHEMA_V3 {
             let view = ConfigIntentV3 {
                 version: self.version,
                 requires_base: &self.requires_base,
@@ -352,6 +459,11 @@ impl Config {
                         git_ref: &p.git_ref,
                     })
                     .collect(),
+                observe: &self.observe,
+                fleet: &self.fleet,
+                run: &self.run,
+                budget: &self.budget,
+                registry: &self.registry,
             };
             toml::to_string_pretty(&view).context("cannot serialize base v3 config")
         } else {
@@ -362,7 +474,7 @@ impl Config {
     pub fn save(&self, project_root: &Path) -> Result<()> {
         let path = Self::path(project_root);
         let source = self.to_toml_intent_string()?;
-        if self.version == CONFIG_SCHEMA_V3 {
+        if self.version >= CONFIG_SCHEMA_V3 {
             // Write lockfile before config so packs/hashes exist on disk before base.toml references them.
             let lock = self.build_lockfile();
             lock.save(project_root)?;
@@ -379,12 +491,16 @@ impl Config {
     }
 
     fn validate_impl(&self, enforce_requires_base: bool) -> Result<()> {
-        if self.version != CONFIG_SCHEMA_V2 && self.version != CONFIG_SCHEMA_V3 {
+        if self.version != CONFIG_SCHEMA_V2
+            && self.version != CONFIG_SCHEMA_V3
+            && self.version != CONFIG_SCHEMA_V4
+        {
             bail!(
-                "unsupported base config version {}; expected {} or {}",
+                "unsupported base config version {}; expected {}, {}, or {}",
                 self.version,
                 CONFIG_SCHEMA_V2,
-                CONFIG_SCHEMA_V3
+                CONFIG_SCHEMA_V3,
+                CONFIG_SCHEMA_V4
             );
         }
         if let Some(requirement) = &self.requires_base {
@@ -1474,5 +1590,62 @@ mod tests {
             },
         );
         assert!(bad_url.validate().is_err());
+    }
+
+    #[test]
+    fn v4_tables_parse_with_strict_keys() {
+        let source = r#"
+version = 4
+targets = ["claude"]
+default_branch = "main"
+
+[observe]
+enabled = false
+retention-days = 30
+redact-paths = [".env"]
+
+[observe.pricing]
+"claude-opus" = { input-per-mtok = 15.0, output-per-mtok = 75.0 }
+
+[fleet]
+orgs = ["acme"]
+cache-ttl-minutes = 60
+read-only = true
+
+[run]
+default-runner = "dsh"
+
+[run.runners.dsh]
+command = "dsh"
+args = ["run"]
+
+[run.risk-tiers]
+low = ["docs/**"]
+high = [".github/**"]
+
+[budget]
+max-usd = 25.0
+max-tokens = 2000000
+max-wall-minutes = 120
+
+[registry]
+index = "https://example.com/index.git"
+"#;
+        let config: Config = toml::from_str(source).expect("v4 parses");
+        assert_eq!(config.version, CONFIG_SCHEMA_V4);
+        let observe = config.observe.clone().unwrap();
+        assert_eq!(observe.enabled, Some(false));
+        assert_eq!(observe.retention_days, Some(30));
+        assert_eq!(observe.pricing["claude-opus"].input_per_mtok, 15.0);
+        assert_eq!(
+            config.run.as_ref().unwrap().default_runner.as_deref(),
+            Some("dsh")
+        );
+        assert_eq!(config.budget.as_ref().unwrap().max_usd, Some(25.0));
+        assert!(config.registry.is_some());
+
+        let bad =
+            "version = 4\ntargets = [\"claude\"]\ndefault_branch = \"main\"\n[run]\nunknown = 1\n";
+        assert!(toml::from_str::<Config>(bad).is_err());
     }
 }
