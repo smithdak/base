@@ -191,6 +191,7 @@ struct CheckReport {
 
 fn check(path: &Path, public_keys: &[String], require_signed: bool, json: bool) -> Result<()> {
     let manifest = pack::read_manifest(path)?;
+    pack::ensure_runtime_compatible(&manifest)?;
     let files = pack::collect_files(path)?;
     let canon = Canon::load_pack_dir(path, &manifest.id)
         .with_context(|| format!("pack `{}` has invalid canonical content", manifest.id))?;

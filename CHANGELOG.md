@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security (v3.0.1 hardening)
+
+- Registry `vendor`, `verify`, and lock writes refuse symlink/reparse redirection under
+  `.base/registry`.
+- `base pack check` and `base adopt` reject a pack whose `requires-base` excludes the running binary.
+- Regression tests: `tests/hardening.rs`.
+
 ## [3.0.0] - 2026-12-02
 
 The fourth pillar: **outcomes**. Base now records what a repository actually delivered and what a

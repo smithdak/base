@@ -137,6 +137,7 @@ pub fn run(project_root: &Path, args: AdoptArgs, json: bool) -> Result<()> {
         reject_pack_symlinks(&source_root, pack_id)?;
     }
     let manifest = pack::read_manifest(&source_root)?;
+    pack::ensure_runtime_compatible(&manifest)?;
     let parsed_pack = Canon::load_pack_dir(&source_root, pack_id)
         .with_context(|| format!("pack `{pack_id}` failed canonical validation"))?;
     let observed_caps = pack::observe_capabilities(&parsed_pack);

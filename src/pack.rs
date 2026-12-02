@@ -178,6 +178,24 @@ pub fn read_manifest(root: &Path) -> Result<PackManifest> {
     Ok(manifest)
 }
 
+/// Fail when a pack's declared `requires-base` excludes the running binary.
+pub fn ensure_runtime_compatible(manifest: &PackManifest) -> Result<()> {
+    let Some(requirement) = &manifest.requires_base else {
+        return Ok(());
+    };
+    let requirement = semver::VersionReq::parse(requirement)
+        .with_context(|| format!("pack `{}` has invalid requires-base", manifest.id))?;
+    let runtime = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .expect("Cargo package version is valid semver");
+    if !requirement.matches(&runtime) {
+        bail!(
+            "pack `{}` requires Base `{requirement}`, but this runtime is {runtime}; upgrade Base or use a compatible pack version",
+            manifest.id
+        );
+    }
+    Ok(())
+}
+
 /// Canonical checksum over the pack tree: sorted repo-relative paths and file digests. The
 /// manifest's own `checksum:` line and the detached signature are excluded.
 pub fn tree_checksum(root: &Path) -> Result<String> {

@@ -91,11 +91,23 @@ fn index_root(directory: &Path) -> PathBuf {
     directory.join(".base/registry/index")
 }
 
+/// Refuse a repo-controlled control-plane path that is a symlink or reparse point.
+fn reject_reparse(root: &Path, relative: &str) -> Result<()> {
+    if let crate::integrity::RelativePathState::LinkOrReparse(path) =
+        crate::integrity::probe_relative_path(root, relative)?
+    {
+        bail!("refusing to use a symlink/reparse point at {path}");
+    }
+    Ok(())
+}
+
 fn lock_path(directory: &Path) -> PathBuf {
     directory.join(".base/registry/index.lock")
 }
 
 pub fn vendor(source: &Path, directory: &Path) -> Result<VendorReport> {
+    reject_reparse(directory, ".base/registry")?;
+    reject_reparse(directory, ".base/registry/index")?;
     if !source.is_dir() {
         bail!("registry source `{}` is not a directory", source.display());
     }
@@ -211,6 +223,14 @@ fn validate_index(index: &RegistryIndex) -> Result<()> {
 }
 
 pub fn verify(directory: &Path, public_keys: &[String]) -> Result<VerifyReport> {
+    for relative in [
+        ".base/registry",
+        ".base/registry/index",
+        ".base/registry/index.json",
+        ".base/registry/index.lock",
+    ] {
+        reject_reparse(directory, relative)?;
+    }
     let root = index_root(directory);
     let index_path = root.join("index.json");
     let bytes = fs::read(&index_path).with_context(|| {
@@ -379,6 +399,8 @@ fn read_lock(directory: &Path) -> Result<Option<IndexLock>> {
 }
 
 fn write_lock(directory: &Path, lock: &IndexLock) -> Result<()> {
+    reject_reparse(directory, ".base/registry")?;
+    reject_reparse(directory, ".base/registry/index.lock")?;
     let path = lock_path(directory);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;

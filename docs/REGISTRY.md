@@ -86,8 +86,8 @@ signed index fails payload coverage.
 
 ## Residual risk
 
-- `.base/registry` or `index.lock` as a symlink/junction can redirect control-plane writes outside the
-  checkout. Pack and observe paths reject reparse points; the registry path does not yet. This is
-  recorded in the audit report rather than silently accepted.
-- `base pack check` and `base adopt` parse `requires-base` but do not yet refuse an unsatisfied
-  requirement; `registry index --verify` does enforce it.
+- `.base/registry`, its vendored index, and `index.lock` now reject symlink/reparse redirection
+  (v3.0.1 hardening, `W-0087`). The `--index` target of `publish` is caller-chosen and is not
+  reparse-checked.
+- `base pack check` and `base adopt` now enforce `requires-base` against the running binary, and
+  `registry index --verify` already did. A pack that demands a newer Base is refused.
