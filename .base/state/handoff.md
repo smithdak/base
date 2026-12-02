@@ -1,31 +1,33 @@
 ---
-work-item: W-0083
-run: 2026-12-02-docs-v3
+work-item: W-0084
+run: 2026-12-02-release-rc
 ---
 
 # Handoff
 
-**State:** `W-0083` is in `review`. Documentation now covers the v3 surfaces and states the gaps. The
-next item is the release, which **cannot pass G5 while S5 is unverified**.
+**State:** `W-0084` is in `review`. The release candidate is prepared and **deliberately untagged**.
+The machine gate blocks only on S5.
 
 ## Landed this round
 
-- `docs/RUN.md`, `docs/REGISTRY.md`, `docs/README.md` index.
-- `CHANGELOG.md` 3.0.0 release-candidate entry with a "Known gaps" section (S5, live GitHub,
-  auto-approval, ingest throughput, Linux-only gates).
-- `docs/UPGRADING.md` v3 path (schema v4 opt-in, pack migration, honest status).
-- README outcomes pillar, v3 command table, project layout, docs links.
+- `scripts/release_check.py` — S1–S10 with blocking/non-blocking classification and a JSON report.
+- `.base/runs/2026-12-02-release-rc/release.json` — `release-blocked`, blockers `["S5"]`; every other
+  gate passes or is explicitly a warning.
+- `action.yml` — `latest` resolves `v[23].*`; v3 tags accepted.
+- `docs/RELEASE.md` — matrix, the live-proof procedure (a marker plus a completed receipt), tag
+  steps, and why the tag is absent.
 - Verifier Pass (262 tests).
 
-## Next action — decision needed
+## The one open gate
 
-`W-0084` (release v3.0.0) requires S5: a **live DSH end-to-end delivery proof**. There is no `dsh`
-executable on PATH in this environment; only the adapter probe path is proven. Options:
+**S5**: no `dsh` executable exists on PATH here. `docs/RELEASE.md` explains exactly how to attach a
+live run (`.base/runs/<slug>/dsh-live.json` + completed `run.json`) and re-run the gate.
 
-1. Run the live proof where the DSH CLI is installed, attach the run, then cut the release.
-2. Cut a release candidate / tag with S5 explicitly open (fails the frozen release gate).
+## Next action
 
-`W-0085` (post-release dogfood) depends on the release.
+- With a DSH CLI: attach the live proof, rerun `python scripts/release_check.py --strict-clean`, bump
+  `Cargo.toml` to 3.0.0, tag `v3.0.0`, then start `W-0085` dogfood.
+- Without it: `W-0085` cannot start, and the objective "deliver v3.0.0" remains blocked at G5.
 
 ## Still open
 

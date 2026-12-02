@@ -1,0 +1,82 @@
+{
+  "schema": "base.release.check/v1",
+  "version": "3.0.0",
+  "tag": "v3.0.0",
+  "tagged": false,
+  "status": "release-blocked",
+  "blocking_failures": [
+    "S5"
+  ],
+  "checks": [
+    {
+      "id": "S1",
+      "name": "Full verifier",
+      "status": "pass",
+      "blocking": true,
+      "detail": ".base\\runs\\2026-12-02-release-rc\\evidence\\verifications\\base-20261202T191000.207Z-s1-p58348.json verdict=pass"
+    },
+    {
+      "id": "S2",
+      "name": "Documentation",
+      "status": "pass",
+      "blocking": true,
+      "detail": "docs/SPEC.md, docs/RUN.md, docs/REGISTRY.md, docs/UPGRADING.md"
+    },
+    {
+      "id": "S3",
+      "name": "GitHub Action accepts v3",
+      "status": "pass",
+      "blocking": true,
+      "detail": "action.yml latest-resolution includes v3"
+    },
+    {
+      "id": "S4",
+      "name": "Clean working tree",
+      "status": "warn",
+      "blocking": false,
+      "detail": "9 changed path(s)"
+    },
+    {
+      "id": "S5",
+      "name": "Live DSH end-to-end delivery",
+      "status": "fail",
+      "blocking": true,
+      "detail": "no dsh-live.json marker found"
+    },
+    {
+      "id": "S6",
+      "name": "Scale evidence",
+      "status": "pass",
+      "blocking": true,
+      "detail": "fleet 1k, observe 1M, incremental sync recorded"
+    },
+    {
+      "id": "S7",
+      "name": "Adversarial audit #2",
+      "status": "pass",
+      "blocking": true,
+      "detail": "D:\\github\\base\\.agents\\worktrees\\dsh-8c435b37-fccf\\.base\\runs\\2026-12-02-audit-2\\audit.md"
+    },
+    {
+      "id": "S8",
+      "name": "Changelog 3.0.0",
+      "status": "pass",
+      "blocking": true,
+      "detail": "3.0.0 section present"
+    },
+    {
+      "id": "S9",
+      "name": "Backlog posture",
+      "status": "warn",
+      "blocking": false,
+      "detail": "6 item(s) still todo/doing"
+    },
+    {
+      "id": "S10",
+      "name": "Three-OS CI",
+      "status": "configured",
+      "blocking": false,
+      "detail": "matrix configured; verification happens when the tag runs CI"
+    }
+  ]
+}
