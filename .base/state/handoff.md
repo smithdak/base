@@ -1,27 +1,31 @@
 ---
-work-item: W-0068
-run: 2026-12-02-fleet-policy
+work-item: W-0069
+run: 2026-12-02-fleet-workflow
 ---
 
 # Handoff
 
-**State:** `W-0068` is in `review`. Fleet covers scan → report → remediation → policy. `W-0069`
-(GitHub App + scheduled workflow) is the last Phase 2 item before Registry.
+**State:** Phase 2 (Fleet) is complete: `W-0064`–`W-0069` are in `review`. Next is Registry (Phase
+2b): `W-0070` manifest v2, `W-0071` index/verify, `W-0072` publish, `W-0074` official pack migration
+(`W-0073` field score deferred to v3.1).
 
 ## Landed this round
 
-- `.base/fleet/policy.toml` (`base.fleet.policy/v1`) with min schema, required targets, required
-  packs.
-- `fleet policy --check`: digest-bound report with named violations; `--rollout`: plan-only,
-  receipted, byte-untouched repos.
-- Verifier Pass (226 tests).
+- `templates/fleet/fleet.yml` — scheduled/manual workflow: install, scan, policy gate, report,
+  artifact upload; read-only permissions; token only from `secrets.BASE_FLEET_TOKEN`.
+- `docs/FLEET.md` — App-first auth contract, scopes, cadence, offline mode, and the unverified-live
+  disclaimer.
+- `tests/fleet_template.rs` — YAML parsed; steps, permissions, secret usage, no token literal.
+- Verifier Pass (228 tests).
 
 ## Next action
 
-1. `W-0069` — scheduled fleet workflow / App packaging as a documented, unverified-live row.
-2. Then Registry (`W-0070`+), then Run (Phase 3).
-3. `W-0052`/`W-0053` still need native Linux CI; `W-0056` owes the DSH bundle.
+1. `W-0070` — pack manifest v2 (`base.pack/v2`): capabilities, dependencies, provenance, checksum.
+2. `W-0071` — git-backed registry index with offline `--verify`.
+3. `W-0072` — signed publish; `W-0074` migrate the five official packs.
+4. Then Phase 3 Run (`W-0075`+).
 
-Reminders: `.\target\debug\base.exe`; no token on disk; snapshots committed, cache ignored.
+Still open: `W-0052`/`W-0053` need native Linux CI; `W-0056` owes the DSH bundle; live GitHub remains
+unverified.
 
 Resume with `.\target\debug\base.exe state context`, `base work board`, `git log --oneline -3`.
