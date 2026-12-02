@@ -52,7 +52,11 @@ struct VerifyReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     signature_alg: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    signer_key_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     signature: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dsse_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -89,14 +93,19 @@ pub fn run(project_root: &Path, args: VerifyArgs, json: bool) -> Result<()> {
         );
     }
 
-    let signing_key = if args.sign {
-        Some(load_signing_key(args.key_file.as_deref())?.ok_or_else(|| {
-            anyhow::anyhow!(
-                "--sign requires `--key-file <PATH>` or the `BASE_SIGNING_KEY` environment variable"
-            )
-        })?)
+    let (ed25519_key, hmac_key) = if args.sign {
+        if let Some(sk) = crate::attest::try_load_ed25519_secret_key(args.key_file.as_deref())? {
+            (Some(sk), None)
+        } else {
+            let key = load_signing_key(args.key_file.as_deref())?.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "--sign requires `--key-file <PATH>`, `BASE_ATTEST_KEY` (Ed25519), or `BASE_SIGNING_KEY` (HMAC)"
+                )
+            })?;
+            (None, Some(key))
+        }
     } else {
-        None
+        (None, None)
     };
 
     let started = Utc::now();
@@ -140,7 +149,9 @@ pub fn run(project_root: &Path, args: VerifyArgs, json: bool) -> Result<()> {
         git_head: git_head.clone(),
         suite_sha256: suite_sha256.clone(),
         signature_alg: None,
+        signer_key_id: None,
         signature: None,
+        dsse_path: None,
     };
 
     if let Some(target) = evidence_target {
@@ -172,7 +183,52 @@ pub fn run(project_root: &Path, args: VerifyArgs, json: bool) -> Result<()> {
 
             report.evidence_path = Some(rel_path.clone());
             report.sequence = Some(sequence);
-            if let Some(key) = signing_key.as_deref() {
+            let mut dsse_envelope: Option<crate::attest::DsseEnvelope> = None;
+            if let Some(sk) = ed25519_key.as_ref() {
+                let payload = build_verify_signing_payload(
+                    &report,
+                    Some(rel_path.as_str()),
+                    Some(sequence),
+                    git_head.as_deref(),
+                    suite_sha256.as_deref(),
+                );
+                let (key_id, sig) = crate::attest::sign_ed25519_bytes(sk, &payload);
+                report.signature_alg = Some("ed25519-dsse".to_owned());
+                report.signer_key_id = Some(key_id);
+                report.signature = Some(sig);
+                let dsse_rel = format!("{}.dsse.json", rel_path.trim_end_matches(".json"));
+                report.dsse_path = Some(dsse_rel);
+                let statement = serde_json::json!({
+                    "_type": crate::attest::IN_TOTO_STATEMENT_TYPE,
+                    "subject": [{
+                        "name": rel_path,
+                        "digest": { "sha256": crate::integrity::digest(&payload) }
+                    }],
+                    "predicateType": crate::attest::VERIFIER_PREDICATE_TYPE,
+                    "predicate": {
+                        "suite": report.suite,
+                        "verdict": report.verdict,
+                        "startedAt": report.started_at,
+                        "finishedAt": report.finished_at,
+                        "sequence": sequence,
+                        "gitHead": git_head,
+                        "suiteSha256": suite_sha256,
+                        "checks": report.checks.iter().map(|c| serde_json::json!({
+                            "id": c.id,
+                            "verdict": c.verdict,
+                            "exitCode": c.exit_code,
+                            "stdoutSha256": c.stdout_sha256,
+                            "stderrSha256": c.stderr_sha256,
+                            "outputTruncated": c.output_truncated
+                        })).collect::<Vec<_>>()
+                    }
+                });
+                dsse_envelope = Some(crate::attest::sign_dsse_json(
+                    sk,
+                    crate::attest::DSSE_PAYLOAD_TYPE,
+                    &statement,
+                )?);
+            } else if let Some(key) = hmac_key.as_deref() {
                 let sig = sign_verify_report(
                     key,
                     &report,
@@ -184,6 +240,28 @@ pub fn run(project_root: &Path, args: VerifyArgs, json: bool) -> Result<()> {
                 report.signature_alg = Some("hmac-sha256".to_owned());
                 report.signature = Some(sig);
             }
+
+            let dsse_staged =
+                if let (Some(env), Some(dsse_rel)) = (dsse_envelope, &report.dsse_path) {
+                    let dsse_dest = project_root.join(dsse_rel);
+                    let dsse_bytes = serde_json::to_vec_pretty(&env)?;
+                    let mut dsse_tmp = tempfile::NamedTempFile::new_in(&target.directory)
+                        .with_context(|| {
+                            format!(
+                                "cannot create temp DSSE sidecar in {}",
+                                target.directory.display()
+                            )
+                        })?;
+                    std::io::Write::write_all(&mut dsse_tmp, &dsse_bytes).with_context(|| {
+                        format!("cannot write temp DSSE sidecar for {}", dsse_dest.display())
+                    })?;
+                    dsse_tmp.as_file().sync_all().with_context(|| {
+                        format!("cannot sync temp DSSE sidecar for {}", dsse_dest.display())
+                    })?;
+                    Some((dsse_dest, dsse_tmp))
+                } else {
+                    None
+                };
 
             let source = serde_json::to_vec_pretty(&report)?;
             let mut tmp =
@@ -200,7 +278,17 @@ pub fn run(project_root: &Path, args: VerifyArgs, json: bool) -> Result<()> {
                 format!("cannot sync temp evidence for {}", dest_path.display())
             })?;
             match tmp.persist_noclobber(&dest_path) {
-                Ok(_) => break,
+                Ok(_) => {
+                    if let Some((dsse_dest, dsse_tmp)) = dsse_staged {
+                        dsse_tmp
+                            .persist_noclobber(&dsse_dest)
+                            .map_err(|err| err.error)
+                            .with_context(|| {
+                                format!("cannot publish DSSE sidecar {}", dsse_dest.display())
+                            })?;
+                    }
+                    break;
+                }
                 Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => {
                     sequence = next_evidence_sequence(&target.directory)?.max(sequence + 1);
                     if suffix == 1000 {
@@ -262,6 +350,7 @@ fn run_check(project_root: &Path, check: &VerifierCheck) -> CheckReport {
         .args(&check.run[1..])
         .current_dir(&cwd_path)
         .env_remove("BASE_SIGNING_KEY")
+        .env_remove("BASE_ATTEST_KEY")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -490,7 +579,13 @@ fn next_evidence_sequence(directory: &Path) -> Result<u64> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+        let file_name = path
+            .file_name()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default();
+        if path.extension().and_then(|e| e.to_str()) != Some("json")
+            || file_name.ends_with(".dsse.json")
+        {
             continue;
         }
         let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -510,14 +605,13 @@ fn next_evidence_sequence(directory: &Path) -> Result<u64> {
     Ok(max_seq.saturating_add(1))
 }
 
-fn sign_verify_report(
-    key: &[u8],
+fn build_verify_signing_payload(
     report: &VerifyReport,
     evidence_path: Option<&str>,
     sequence: Option<u64>,
     git_head: Option<&str>,
     suite_sha256: Option<&str>,
-) -> String {
+) -> Vec<u8> {
     let check_fields: Vec<VerifierCheckSigningFields<'_>> = report
         .checks
         .iter()
@@ -542,7 +636,7 @@ fn sign_verify_report(
         Verdict::Fail => "fail",
         Verdict::Inconclusive => "inconclusive",
     };
-    let payload = canonical_verifier_signing_payload(&VerifierSigningFields {
+    canonical_verifier_signing_payload(&VerifierSigningFields {
         suite: &report.suite,
         verdict,
         started_at: &report.started_at,
@@ -552,7 +646,19 @@ fn sign_verify_report(
         git_head,
         suite_sha256,
         checks: &check_fields,
-    });
+    })
+}
+
+fn sign_verify_report(
+    key: &[u8],
+    report: &VerifyReport,
+    evidence_path: Option<&str>,
+    sequence: Option<u64>,
+    git_head: Option<&str>,
+    suite_sha256: Option<&str>,
+) -> String {
+    let payload =
+        build_verify_signing_payload(report, evidence_path, sequence, git_head, suite_sha256);
     hmac_sha256_hex(key, &payload)
 }
 
@@ -577,6 +683,7 @@ pub(crate) fn verify_evidence_signature_value(
     value: &serde_json::Value,
     expected_evidence_path: &str,
     signing_key: Option<&[u8]>,
+    trusted_keys: &[crate::attest::TrustedKey],
     require_signed: bool,
 ) -> std::result::Result<&'static str, String> {
     let sig = value.get("signature").and_then(serde_json::Value::as_str);
@@ -590,9 +697,6 @@ pub(crate) fn verify_evidence_signature_value(
             Ok("unsigned")
         };
     }
-    if alg != Some("hmac-sha256") || !sig.is_some_and(is_sha256) {
-        return Err("verifier receipt has malformed signature metadata".to_owned());
-    }
     let evidence_path = value
         .get("evidence_path")
         .and_then(serde_json::Value::as_str);
@@ -602,12 +706,6 @@ pub(crate) fn verify_evidence_signature_value(
             evidence_path.unwrap_or("<missing>")
         ));
     }
-    let Some(key) = signing_key else {
-        return Err(
-            "signed verifier receipt could not be verified without `--key-file` or `BASE_SIGNING_KEY`"
-                .to_owned(),
-        );
-    };
 
     let suite = value
         .get("suite")
@@ -674,11 +772,42 @@ pub(crate) fn verify_evidence_signature_value(
         suite_sha256,
         checks: &checks_buf,
     });
-    let expected = hmac_sha256_hex(key, &payload);
-    if constant_time_eq(sig.expect("checked").as_bytes(), expected.as_bytes()) {
-        Ok("verified")
-    } else {
-        Err("verifier receipt HMAC-SHA256 signature verification failed".to_owned())
+
+    match alg {
+        Some("ed25519-dsse") => {
+            let Some(sig_b64) = sig.filter(|s| !s.trim().is_empty()) else {
+                return Err("verifier receipt has malformed Ed25519 signature metadata".to_owned());
+            };
+            if trusted_keys.is_empty() {
+                return Err(
+                    "Ed25519-signed verifier receipt could not be verified without `--public-key` or `[trust].trusted-keys`"
+                        .to_owned(),
+                );
+            }
+            let signer_key_id = value
+                .get("signer_key_id")
+                .and_then(serde_json::Value::as_str);
+            crate::attest::verify_ed25519_bytes(&payload, sig_b64, signer_key_id, trusted_keys)?;
+            Ok("verified")
+        }
+        Some("hmac-sha256") => {
+            if !sig.is_some_and(is_sha256) {
+                return Err("verifier receipt has malformed signature metadata".to_owned());
+            }
+            let Some(key) = signing_key else {
+                return Err(
+                    "signed verifier receipt could not be verified without `--key-file` or `BASE_SIGNING_KEY`"
+                        .to_owned(),
+                );
+            };
+            let expected = hmac_sha256_hex(key, &payload);
+            if constant_time_eq(sig.expect("checked").as_bytes(), expected.as_bytes()) {
+                Ok("verified")
+            } else {
+                Err("verifier receipt HMAC-SHA256 signature verification failed".to_owned())
+            }
+        }
+        _ => Err("verifier receipt has malformed signature metadata".to_owned()),
     }
 }
 
@@ -717,13 +846,37 @@ pub(crate) fn latest_passing_verifier_evidence_with_key_file(
     suite: &str,
     key_file: Option<&Path>,
 ) -> Result<VerifierEvidenceMatch> {
-    let signing_key = load_signing_key(key_file)?;
-    let require_signed = signing_key.is_some();
+    let config = crate::config::Config::load(project_root).ok();
+    let mut trusted_keys = config
+        .as_ref()
+        .and_then(|cfg| {
+            crate::attest::load_project_trusted_keys(project_root, &cfg.trust.trusted_keys, &[])
+                .ok()
+        })
+        .unwrap_or_default();
+    let (signing_key, ed_loaded) =
+        if let Ok(Some(sk)) = crate::attest::try_load_ed25519_secret_key(key_file) {
+            let vk = sk.verifying_key();
+            trusted_keys.push(crate::attest::TrustedKey {
+                key_id: crate::attest::key_id_for_verifying_key(&vk),
+                label: None,
+                verifying_key: vk,
+            });
+            (None, true)
+        } else {
+            (load_signing_key(key_file)?, false)
+        };
+    let require_signed = signing_key.is_some()
+        || ed_loaded
+        || config
+            .as_ref()
+            .is_some_and(|cfg| cfg.trust.require_verifier_signature);
     latest_passing_verifier_evidence_checked(
         project_root,
         run_slug,
         suite,
         signing_key.as_deref(),
+        &trusted_keys,
         require_signed,
     )
 }
@@ -733,6 +886,7 @@ pub(crate) fn latest_passing_verifier_evidence_checked(
     run_slug: &str,
     suite: &str,
     signing_key: Option<&[u8]>,
+    trusted_keys: &[crate::attest::TrustedKey],
     require_signed: bool,
 ) -> Result<VerifierEvidenceMatch> {
     validate_run_slug(run_slug)?;
@@ -781,7 +935,13 @@ pub(crate) fn latest_passing_verifier_evidence_checked(
     let mut candidates = Vec::new();
     for entry in entries {
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json")
+            || file_name.ends_with(".dsse.json")
+        {
             continue;
         }
         let rel = path
@@ -792,10 +952,6 @@ pub(crate) fn latest_passing_verifier_evidence_checked(
         let Some(bytes) = crate::integrity::read_safe_relative_file(project_root, &rel)? else {
             bail!("verifier evidence `{rel}` traverses a symlink or is not a regular file");
         };
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
         let value: serde_json::Value = match serde_json::from_slice(&bytes) {
             Ok(v) => v,
             Err(err) => {
@@ -855,7 +1011,13 @@ pub(crate) fn latest_passing_verifier_evidence_checked(
             .unwrap_or(0);
         let checks = value.get("checks").and_then(serde_json::Value::as_array);
         let parsed_ts = parse_verifier_finished_at(&finished_at);
-        let sig_check = verify_evidence_signature_value(&value, &rel, signing_key, require_signed);
+        let sig_check = verify_evidence_signature_value(
+            &value,
+            &rel,
+            signing_key,
+            trusted_keys,
+            require_signed,
+        );
         let git_head_err = if let Some(head) =
             value.get("git_head").and_then(serde_json::Value::as_str)
             && project_root.join(".git").exists()

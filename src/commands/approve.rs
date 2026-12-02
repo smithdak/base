@@ -53,7 +53,13 @@ struct ApprovalReport {
     git_head: Option<String>,
     signed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    signature_alg: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signer_key_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     signature: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dsse_path: Option<String>,
 }
 
 pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
@@ -61,19 +67,24 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
     if let Some(suite) = &args.require_verifier {
         validate_id(suite, "verifier suite")?;
     }
-    let signing_key = if args.sign {
-        Some(load_signing_key(args.key_file.as_deref())?.ok_or_else(|| {
-            anyhow::anyhow!(
-                "--sign requires `--key-file <PATH>` or the `BASE_SIGNING_KEY` environment variable"
-            )
-        })?)
+    let (ed25519_key, hmac_key) = if args.sign {
+        if let Some(sk) = crate::attest::try_load_ed25519_secret_key(args.key_file.as_deref())? {
+            (Some(sk), None)
+        } else {
+            let key = load_signing_key(args.key_file.as_deref())?.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "--sign requires `--key-file <PATH>`, `BASE_ATTEST_KEY` (Ed25519), or `BASE_SIGNING_KEY` (HMAC)"
+                )
+            })?;
+            (None, Some(key))
+        }
     } else {
         if let Some(marker) = in_agent_session() {
             bail!(
                 "`base approve` refused inside agent session (`{marker}` is set); run from a human terminal or authenticate with `--sign`"
             );
         }
-        None
+        (None, None)
     };
 
     let config = Config::load(project_root)?;
@@ -157,6 +168,20 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
     }
     let at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
 
+    let mut trusted_keys =
+        crate::attest::load_project_trusted_keys(project_root, &config.trust.trusted_keys, &[])
+            .unwrap_or_default();
+    if let Some(sk) = ed25519_key.as_ref() {
+        let vk = sk.verifying_key();
+        trusted_keys.push(crate::attest::TrustedKey {
+            key_id: crate::attest::key_id_for_verifying_key(&vk),
+            label: None,
+            verifying_key: vk,
+        });
+    }
+    let require_signed_verifier =
+        hmac_key.is_some() || ed25519_key.is_some() || config.trust.require_verifier_signature;
+
     let evidence_match = if !args.deny
         && let Some(suite) = effective_verifier.as_deref()
     {
@@ -164,8 +189,9 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
             project_root,
             &args.run,
             suite,
-            signing_key.as_deref(),
-            signing_key.is_some(),
+            hmac_key.as_deref(),
+            &trusted_keys,
+            require_signed_verifier,
         )?)
     } else {
         None
@@ -176,22 +202,61 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
     let evidence_path = evidence_match.as_ref().map(|m| m.path.clone());
     let evidence_sha256 = evidence_match.as_ref().map(|m| m.sha256.clone());
 
-    let signature = signing_key.as_deref().map(|key| {
-        let payload = canonical_approval_signing_payload(&ApprovalSigningFields {
-            run: &args.run,
-            gate: &gate.id,
-            verdict,
-            by: &by,
-            at: &at,
-            note: trimmed_note.as_deref(),
-            request_sha256: &request_sha256,
-            required_verifier: required_verifier.as_deref(),
-            evidence_path: evidence_path.as_deref(),
-            evidence_sha256: evidence_sha256.as_deref(),
-            git_head: git_head.as_deref(),
-        });
-        hmac_sha256_hex(key, &payload)
+    let payload = canonical_approval_signing_payload(&ApprovalSigningFields {
+        run: &args.run,
+        gate: &gate.id,
+        verdict,
+        by: &by,
+        at: &at,
+        note: trimmed_note.as_deref(),
+        request_sha256: &request_sha256,
+        required_verifier: required_verifier.as_deref(),
+        evidence_path: evidence_path.as_deref(),
+        evidence_sha256: evidence_sha256.as_deref(),
+        git_head: git_head.as_deref(),
     });
+    let (signature_alg, signer_key_id, signature, dsse_envelope) = if let Some(sk) =
+        ed25519_key.as_ref()
+    {
+        let (key_id, sig) = crate::attest::sign_ed25519_bytes(sk, &payload);
+        let statement = serde_json::json!({
+            "_type": crate::attest::IN_TOTO_STATEMENT_TYPE,
+            "subject": [{
+                "name": format!(".base/runs/{}/{relative}", args.run),
+                "digest": { "sha256": digest(&payload) }
+            }],
+            "predicateType": crate::attest::APPROVAL_PREDICATE_TYPE,
+            "predicate": {
+                "run": args.run,
+                "gate": gate.id,
+                "verdict": verdict,
+                "by": by,
+                "at": at,
+                "note": trimmed_note,
+                "requestSha256": request_sha256,
+                "requiredVerifier": required_verifier,
+                "evidencePath": evidence_path,
+                "evidenceSha256": evidence_sha256,
+                "gitHead": git_head
+            }
+        });
+        let env = crate::attest::sign_dsse_json(sk, crate::attest::DSSE_PAYLOAD_TYPE, &statement)?;
+        (
+            Some("ed25519-dsse".to_owned()),
+            Some(key_id),
+            Some(sig),
+            Some(env),
+        )
+    } else if let Some(key) = hmac_key.as_deref() {
+        (
+            Some("hmac-sha256".to_owned()),
+            None,
+            Some(hmac_sha256_hex(key, &payload)),
+            None,
+        )
+    } else {
+        (None, None, None, None)
+    };
 
     let mut record = format!(
         "# Gate decision: {verdict}\n\n- gate: {}\n- run: {}\n- verdict: {verdict}\n- by: {by}\n- at: {at}\n",
@@ -213,13 +278,41 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
     if let Some(head) = &git_head {
         record.push_str(&format!("- git-head: {head}\n"));
     }
-    if let Some(sig) = &signature {
-        record.push_str("- signature-alg: hmac-sha256\n");
+    if let (Some(alg), Some(sig)) = (&signature_alg, &signature) {
+        record.push_str(&format!("- signature-alg: {alg}\n"));
+        if let Some(kid) = &signer_key_id {
+            record.push_str(&format!("- signer-key-id: {kid}\n"));
+        }
         record.push_str(&format!("- signature: {sig}\n"));
     }
 
     let parent = artifact.parent().expect("approval artifact has parent");
     fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
+    let dsse_staged = if let Some(env) = dsse_envelope {
+        let rel_dsse = format!(
+            ".base/runs/{}/{}.dsse.json",
+            args.run,
+            relative.trim_end_matches(".md")
+        );
+        let dsse_dest = project_root.join(&rel_dsse);
+        let dsse_bytes = serde_json::to_vec_pretty(&env)?;
+        let mut dsse_tmp = tempfile::NamedTempFile::new_in(parent).with_context(|| {
+            format!(
+                "cannot reserve temporary DSSE file under {}",
+                parent.display()
+            )
+        })?;
+        std::io::Write::write_all(&mut dsse_tmp, &dsse_bytes)
+            .with_context(|| format!("cannot write {}", dsse_dest.display()))?;
+        dsse_tmp
+            .as_file()
+            .sync_all()
+            .with_context(|| format!("cannot sync {}", dsse_dest.display()))?;
+        Some((rel_dsse, dsse_dest, dsse_tmp))
+    } else {
+        None
+    };
+
     let mut tmp = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("cannot reserve temporary file under {}", parent.display()))?;
     std::io::Write::write_all(&mut tmp, record.as_bytes())
@@ -237,6 +330,16 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
         return Err(err.error).with_context(|| format!("cannot write {}", artifact.display()));
     }
 
+    let dsse_path = if let Some((rel_dsse, dsse_dest, dsse_tmp)) = dsse_staged {
+        dsse_tmp
+            .persist_noclobber(&dsse_dest)
+            .map_err(|err| err.error)
+            .with_context(|| format!("cannot publish DSSE sidecar {}", dsse_dest.display()))?;
+        Some(rel_dsse)
+    } else {
+        None
+    };
+
     let report = ApprovalReport {
         path: format!(".base/runs/{}/{relative}", args.run),
         run: args.run,
@@ -250,7 +353,10 @@ pub fn run(project_root: &Path, args: ApproveArgs, json: bool) -> Result<()> {
         evidence_sha256,
         git_head,
         signed: signature.is_some(),
+        signature_alg,
+        signer_key_id,
         signature,
+        dsse_path,
     };
     if json {
         return print_json(&report);

@@ -33,7 +33,25 @@ struct CheckReport {
     surfaces: Vec<SurfaceRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     security: Option<SecurityReport>,
+    context_budget: ContextBudgetReport,
     warnings: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct ContextBudgetReport {
+    max_always_on_tokens: usize,
+    global_rules: usize,
+    scoped_rules: usize,
+    targets: Vec<TargetContextBudget>,
+}
+
+#[derive(Debug, Serialize)]
+struct TargetContextBudget {
+    target: String,
+    root_file: &'static str,
+    bytes: usize,
+    estimated_tokens: usize,
+    within_budget: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -348,6 +366,68 @@ pub fn run(project_root: &Path, args: CheckArgs, json: bool) -> Result<()> {
             });
         }
     }
+    for rule in canon
+        .rules
+        .values()
+        .filter(|item| item.source.repo_resident() && !item.meta.paths.is_empty())
+    {
+        for target in &config.targets {
+            let profile = crate::capability::adapter_profile(*target);
+            let native =
+                profile.rule_scoping == crate::capability::RuleScopingSupport::NativePathScoped;
+            surfaces.push(SurfaceRow {
+                kind: "rule",
+                id: rule.meta.id.clone(),
+                target: target.to_string(),
+                fidelity: if native { "native" } else { "advisory" },
+                profile: if native {
+                    "path-scoped-rule"
+                } else {
+                    "inline-scoped"
+                },
+                scope: "matching-paths",
+                output: crate::capability::scoped_rule_path(&rule.meta.id, *target),
+            });
+        }
+    }
+    if !config.mcp.is_empty() {
+        for server in config.mcp.keys() {
+            for target in &config.targets {
+                let output = crate::capability::mcp_output_path(*target);
+                surfaces.push(SurfaceRow {
+                    kind: "mcp",
+                    id: server.clone(),
+                    target: target.to_string(),
+                    fidelity: if output.is_some() {
+                        "native"
+                    } else {
+                        "advisory"
+                    },
+                    profile: "mcp-config",
+                    scope: "repository",
+                    output: output
+                        .unwrap_or(
+                            crate::capability::adapter_profile(*target).root_instruction_file,
+                        )
+                        .to_owned(),
+                });
+            }
+        }
+    }
+    if config.security.sandbox.is_some() {
+        for target in &config.targets {
+            let (fidelity, output) = crate::capability::sandbox_fidelity(*target);
+            surfaces.push(SurfaceRow {
+                kind: "sandbox",
+                id: "default".to_owned(),
+                target: target.to_string(),
+                fidelity,
+                profile: "sandbox-posture",
+                scope: "repository",
+                output: output.to_owned(),
+            });
+        }
+    }
 
     let mut warn_global_only = |kind: &str, id: &str, adopt_path: &str, usable: &str| {
         warnings.push(format!(
@@ -424,6 +504,45 @@ pub fn run(project_root: &Path, args: CheckArgs, json: bool) -> Result<()> {
         build_security_report(&config)
     });
 
+    let max_always_on_tokens = config.context.effective_max_tokens();
+    let global_rules = canon
+        .rules
+        .values()
+        .filter(|r| r.source.repo_resident() && r.meta.paths.is_empty())
+        .count();
+    let scoped_rules = canon
+        .rules
+        .values()
+        .filter(|r| r.source.repo_resident() && !r.meta.paths.is_empty())
+        .count();
+    let mut budget_targets = Vec::new();
+    for target in &config.targets {
+        let profile = crate::capability::adapter_profile(*target);
+        let text = crate::render::render_root_instructions_for_budget(&canon, &config, *target);
+        let bytes = text.len();
+        let estimated_tokens = crate::capability::estimate_tokens(&text);
+        let within_budget = estimated_tokens <= max_always_on_tokens;
+        if !within_budget {
+            warnings.push(format!(
+                "always-on context budget exceeded for {} ({}): ~{estimated_tokens} tokens > {max_always_on_tokens} limit; move topic-specific rules to path-scoped `paths:` rules or raise `[context].max-always-on-tokens`",
+                target, profile.root_instruction_file
+            ));
+        }
+        budget_targets.push(TargetContextBudget {
+            target: target.to_string(),
+            root_file: profile.root_instruction_file,
+            bytes,
+            estimated_tokens,
+            within_budget,
+        });
+    }
+    let context_budget = ContextBudgetReport {
+        max_always_on_tokens,
+        global_rules,
+        scoped_rules,
+        targets: budget_targets,
+    };
+
     let report = CheckReport {
         valid: true,
         packs: config
@@ -456,6 +575,7 @@ pub fn run(project_root: &Path, args: CheckArgs, json: bool) -> Result<()> {
         enforcement: rows,
         surfaces,
         security,
+        context_budget,
         warnings,
     };
     if json {
@@ -521,6 +641,24 @@ pub fn run(project_root: &Path, args: CheckArgs, json: bool) -> Result<()> {
                 row.kind, row.id, row.target, row.fidelity, row.profile, row.scope, row.output
             );
         }
+    }
+    println!();
+    println!(
+        "CONTEXT BUDGET: limit {} tokens ({} global rule(s), {} path-scoped rule(s))",
+        report.context_budget.max_always_on_tokens,
+        report.context_budget.global_rules,
+        report.context_budget.scoped_rules
+    );
+    for row in &report.context_budget.targets {
+        let status = if row.within_budget {
+            "ok"
+        } else {
+            "over-budget"
+        };
+        println!(
+            "  {:<12} {:<32} ~{:>5} tokens ({} B) [{}]",
+            row.target, row.root_file, row.estimated_tokens, row.bytes, status
+        );
     }
     for warning in &report.warnings {
         println!();
@@ -909,9 +1047,13 @@ fn hook_runtime_on_path(requirement: Option<&str>) -> HookRuntime {
     match output {
         Ok(output) if output.status.success() => {
             let value = serde_json::from_slice::<serde_json::Value>(&output.stdout).ok();
+            let protocol = value
+                .as_ref()
+                .and_then(|v| v.get("protocol"))
+                .and_then(serde_json::Value::as_u64);
             let compatible = value.as_ref().is_some_and(|value| {
                 let features = value.get("features").and_then(serde_json::Value::as_array);
-                value.get("protocol").and_then(serde_json::Value::as_u64) == Some(1)
+                matches!(protocol, Some(1 | 2))
                     && value
                         .get("version")
                         .and_then(serde_json::Value::as_str)
@@ -928,7 +1070,11 @@ fn hook_runtime_on_path(requirement: Option<&str>) -> HookRuntime {
             if compatible {
                 HookRuntime {
                     ready: true,
-                    reason: format!("{} supports hook protocol 1", binary.display()),
+                    reason: format!(
+                        "{} supports hook protocol {}",
+                        binary.display(),
+                        protocol.unwrap_or(2)
+                    ),
                 }
             } else {
                 HookRuntime {

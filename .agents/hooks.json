@@ -1,5 +1,17 @@
 {
   "base": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "base __hook observe --target antigravity",
+            "timeout": 5,
+            "type": "command"
+          }
+        ],
+        "matcher": "*"
+      }
+    ],
     "PreToolUse": [
       {
         "hooks": [

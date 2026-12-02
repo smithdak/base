@@ -7,6 +7,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-02
+
+### Breaking Changes & Schema v3 (`D-044`)
+
+- **Intent vs. Lockfile split (`.base/base.toml` `version = 3` + `.base/base.lock` `version = 1`):** `.base/base.toml` now holds strictly human-authored intent (`targets`, `default_branch`, `gates`, `[security]`, `[trust]`, `[mcp]`, `[scm]`, `[context]`, and `[[packs]]` declarations), while machine-owned pack hashes, pack signature provenance, and `[generated]` surface hashes live in `.base/base.lock`. New repositories default to `version = 3` and `requires-base = ">=2.0.0, <3.0.0"`.
+- **Atomic `v1.x -> v2.0` migration (`base upgrade [--check] [--dry-run]`):** Legacy `version = 2` repositories remain readable and migrate cleanly to `version = 3` + `.base/base.lock` in one command.
+- **Hook Protocol `2` (`D-046`):** `base __hook capabilities` now reports `protocol: 2` with features `["pre-tool", "policy", "observe", "trust-v2"]` (backward-compatible with protocol `1` feature probes).
+- **GitHub Action `@v2` (`action.yml`):** `version: latest` now resolves `v2.*` releases and adds `public-key`, `attest-receipt`, `require-tier`, `scm-check`, `scm-snapshot`, and `upgrade-check` inputs.
+
+### Added
+
+- **Unified three-pillar messaging (`D-043`):** Standardized top-level positioning across `README.md`, `docs/SPEC.md`, `docs/README.md`, `website/index.html`, `Cargo.toml`, and `action.yml` around **workflows, guardrails, and proof**.
+- **Canonical Capability IR, path-scoped rules, context budgets, declarative MCP, & sandboxes (`D-045`):**
+  - Added `src/capability.rs` mapping portable capabilities (`fs.read`, `fs.write`, `shell.exec`, `git.push`, `mcp.call`, `net.fetch`, `web.search`) and adapter profiles across all six targets.
+  - Added optional `paths:` globs on canonical rules compiling natively to `.claude/rules/<id>.md`, `.cursor/rules/<id>.mdc`, and `.github/instructions/<id>.instructions.md` (with honest advisory scope on `AGENTS.md`), plus `base ingest --scaffold` lifting of `paths`/`globs`/`applyTo`.
+  - Added always-on context token-budget auditing (`context_budget` and `[context].max-always-on-tokens`) in `base check`.
+  - Added secret-free declarative `[mcp.<server>]` (`command`/`args` or `url`, `env-vars` names only) compiling to `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.gemini/settings.json`, and `.codex/config.toml`.
+  - Added `[security.sandbox]` postures compiling natively to `.claude/settings.json` (`sandbox`) and `.codex/config.toml` (`sandbox_mode`).
+- **Session flight recorder & multi-worktree/session state (`D-046`):**
+  - Added fail-open `base __hook observe --target <target>` wired to `PostToolUse`/`AfterTool`/`afterShellExecution` recording secret-free JSONL telemetry in `.base/runs/<slug>/session.jsonl`, and extended control-plane protection to `.base/base.lock`, `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, and `.codex/config.toml`.
+  - Added `--session <ID>` (plus `BASE_SESSION`), `base state set <id> --run <slug>`, and `base state list` for parallel multi-worktree/multi-agent sessions under `.base/state/sessions/<id>/`.
+- **Unified asymmetric Ed25519 DSSE proof graph & signed packs (`D-047`):**
+  - Unified `base verify --run --sign`, `base approve --sign`, `base log --verify [--public-key]`, and `base attest` on Ed25519 in-toto/DSSE (`ed25519-dsse` + companion `.dsse.json` statements, alongside legacy `hmac-sha256` verification) and scrubbed `BASE_ATTEST_KEY` from verifier child environments.
+  - Added `[trust]` policy (`trusted-keys`, `require-tier`, `require-approval`, `require-verifier-signature`, `require-signed-packs`, `allowed-pack-signers`) honored automatically by `base log --verify`, `base attest verify`, and `base adopt`.
+  - Added `base attest create --run <slug>` auto-harvesting verifier checks, approvals, harness identity, and `session.jsonl` exhibit hash into DSSE change receipts.
+  - Added optional `capabilities` manifests in `pack.md`, `base pack sign` (`pack.dsse.json`), `base pack check --public-key --require-signed`, and `base adopt --require-signed --public-key` enforcement.
+- **Forge/SCM governance & fleet reconciliation/remediation (`D-048`):**
+  - Added declarative `[scm]` contracts plus `base scm export` (GitHub Repository Rulesets JSON) and `base scm check [--repo | --snapshot]`.
+  - Added `base attest reconcile --fleet <DIR>` org-wide population reconciliation packets (JSON/Markdown/HTML) and `base ingest --fleet --remediate` prioritized GitOps remediation plans.
+
 ## [1.0.1] - 2026-11-29
 
 ### Security & Integrity

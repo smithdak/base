@@ -1,5 +1,6 @@
 pub mod attest;
 pub mod canon;
+pub mod capability;
 pub mod cli;
 pub mod commands;
 pub mod config;

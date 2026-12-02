@@ -384,6 +384,88 @@ pub struct FleetIngestion {
     pub errors: Vec<FleetRepoError>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff: Option<FleetDiff>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remediation: Vec<FleetRemediationItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FleetRemediationItem {
+    pub relative_path: String,
+    pub priority: String,
+    pub overall: u8,
+    pub reason: String,
+    pub commands: Vec<String>,
+}
+
+pub fn build_fleet_remediation(fleet: &FleetIngestion) -> Vec<FleetRemediationItem> {
+    let mut items = Vec::new();
+    let root_path = Path::new(&fleet.root);
+    for repo in &fleet.repos {
+        let repo_path = if repo.relative_path == "." {
+            root_path.to_path_buf()
+        } else {
+            root_path.join(&repo.relative_path)
+        };
+        let mut commands = Vec::new();
+        let mut reasons = Vec::new();
+        if !repo.base_managed {
+            reasons.push("repository is ungoverned (no verified Base operating model)".to_owned());
+            if repo.summary.agents
+                + repo.summary.skills
+                + repo.summary.commands
+                + repo.summary.policies
+                > 0
+            {
+                commands.push("base start --migrate".to_owned());
+            } else {
+                commands.push("base start".to_owned());
+            }
+            commands.push("base check && base sync --check".to_owned());
+        } else {
+            if let Ok(cfg) = crate::config::Config::load_for_audit(&repo_path)
+                && cfg.version < crate::config::CONFIG_SCHEMA_V3
+            {
+                reasons.push(format!(
+                    "legacy schema v{} (upgrade to v3 lockfile)",
+                    cfg.version
+                ));
+                commands.push("base upgrade".to_owned());
+            }
+            if repo.scorecard.overall < 90 {
+                reasons.push(format!(
+                    "governance scorecard {}/100 ({})",
+                    repo.scorecard.overall,
+                    repo.top_finding.as_deref().unwrap_or("needs hardening")
+                ));
+                commands.push("base doctor --fix".to_owned());
+                commands.push("base adopt --check-updates".to_owned());
+                commands.push("base sync && base check".to_owned());
+            }
+        }
+        if !commands.is_empty() {
+            let priority = if !repo.base_managed || repo.scorecard.overall < 60 {
+                "high"
+            } else if repo.scorecard.overall < 80 {
+                "medium"
+            } else {
+                "low"
+            };
+            items.push(FleetRemediationItem {
+                relative_path: repo.relative_path.clone(),
+                priority: priority.to_owned(),
+                overall: repo.scorecard.overall,
+                reason: reasons.join("; "),
+                commands,
+            });
+        }
+    }
+    items.sort_by(|a, b| {
+        finding_rank(&a.priority)
+            .cmp(&finding_rank(&b.priority))
+            .then_with(|| a.overall.cmp(&b.overall))
+            .then_with(|| a.relative_path.cmp(&b.relative_path))
+    });
+    items
 }
 
 pub(crate) fn grade_for_score(score: u8) -> &'static str {
@@ -619,6 +701,7 @@ pub fn ingest_fleet(root: &Path) -> Result<FleetIngestion> {
         repos,
         errors,
         diff: None,
+        remediation: Vec::new(),
     })
 }
 
@@ -2284,32 +2367,40 @@ fn inspect_base_health(project_root: &Path) -> BaseHealth {
         };
     };
     let doc_value: Option<toml::Value> = toml::from_str(&raw).ok();
-    let generated_paths = doc_value
+    let mut generated_paths: BTreeSet<String> = doc_value
         .as_ref()
         .and_then(|v| v.get("generated"))
         .and_then(toml::Value::as_table)
         .map(|tbl| tbl.keys().map(|k| k.replace('\\', "/")).collect())
         .unwrap_or_default();
+    if generated_paths.is_empty()
+        && let Ok(Some(lock)) = crate::config::Lockfile::load(project_root)
+    {
+        generated_paths = lock
+            .generated
+            .keys()
+            .map(|k| k.replace('\\', "/"))
+            .collect();
+    }
 
-    let Ok(config) = toml::from_str::<crate::config::Config>(&raw) else {
-        return BaseHealth {
-            present: true,
-            valid: false,
-            has_gates: false,
-            issue: Some("invalid .base/base.toml schema".to_owned()),
-            generated_paths,
-        };
+    let config = match crate::config::Config::load_for_audit(project_root) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            return BaseHealth {
+                present: true,
+                valid: false,
+                has_gates: false,
+                issue: Some(err.to_string()),
+                generated_paths,
+            };
+        }
     };
     let has_gates = !config.gates.is_empty();
-    if let Err(err) = config.validate() {
-        return BaseHealth {
-            present: true,
-            valid: false,
-            has_gates,
-            issue: Some(err.to_string()),
-            generated_paths,
-        };
-    }
+    let generated_paths: BTreeSet<String> = config
+        .generated
+        .keys()
+        .map(|k| k.replace('\\', "/"))
+        .collect();
     if config.generated.is_empty() {
         return BaseHealth {
             present: true,
@@ -3222,6 +3313,49 @@ fn format_yaml_doc<T: Serialize>(meta: &T, body: &str) -> Result<String> {
     }
 }
 
+fn extract_rule_paths(raw: &str) -> Vec<String> {
+    let clean = raw.trim_start_matches('\u{feff}');
+    let Ok((fm, _)) = split_frontmatter(clean) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_yaml::from_str::<serde_yaml::Value>(fm) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for key in ["paths", "globs", "applyTo"] {
+        if let Some(entry) = val.get(key) {
+            match entry {
+                serde_yaml::Value::String(s) => {
+                    for part in s.split(',') {
+                        let p = part.trim();
+                        if !p.is_empty()
+                            && crate::config::validate_path_glob(p, "rule paths").is_ok()
+                            && !out.iter().any(|existing| existing == p)
+                        {
+                            out.push(p.to_owned());
+                        }
+                    }
+                }
+                serde_yaml::Value::Sequence(items) => {
+                    for item in items {
+                        if let Some(s) = item.as_str() {
+                            let p = s.trim();
+                            if !p.is_empty()
+                                && crate::config::validate_path_glob(p, "rule paths").is_ok()
+                                && !out.iter().any(|existing| existing == p)
+                            {
+                                out.push(p.to_owned());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 fn extract_markdown_description_and_body(raw: &str, fallback_desc: &str) -> (String, String) {
     let clean = raw.trim_start_matches('\u{feff}');
     match split_frontmatter(clean) {
@@ -3747,6 +3881,11 @@ pub fn scaffold_canon(
                     continue;
                 }
                 let (desc, body) = extract_markdown_description_and_body(&raw, &fallback_desc);
+                let paths = if id == "base" {
+                    Vec::new()
+                } else {
+                    extract_rule_paths(&raw)
+                };
                 let meta = crate::canon::RuleMeta {
                     id: id.clone(),
                     description: artifact
@@ -3756,6 +3895,7 @@ pub fn scaffold_canon(
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned)
                         .unwrap_or(desc),
+                    paths,
                 };
                 ensure_safe_dir_under(&options.out_canon_dir, &rules_dir)?;
                 fs::write(&dest_path, format_yaml_doc(&meta, &body)?)

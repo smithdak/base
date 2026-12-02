@@ -88,6 +88,8 @@ pub fn run(project_root: Option<&Path>, args: DoctorArgs, json: bool) -> Result<
             let touched = synced.written.len() + synced.removed.len();
             if touched > 0 {
                 fixed.push(format!("re-synced {touched} generated surface(s)"));
+            } else if config.version >= crate::config::CONFIG_SCHEMA_V3 {
+                fixed.push("reconciled `.base/base.lock` manifest hashes".to_owned());
             } else {
                 fixed.push("reconciled `.base/base.toml` manifest hashes".to_owned());
             }
@@ -172,17 +174,36 @@ pub fn run(project_root: Option<&Path>, args: DoctorArgs, json: bool) -> Result<
     if let Some(root) = project_root {
         let config_ok = match &config_result {
             Some(Ok(config)) => {
-                checks.push(DoctorCheck {
-                    id: "project-config",
-                    category: "project",
-                    status: DoctorStatus::Pass,
-                    summary: format!(
-                        ".base/base.toml valid ({} target(s), {} pack(s))",
-                        config.targets.len(),
-                        config.packs.len()
-                    ),
-                    hint: None,
-                });
+                if config.version < crate::config::CONFIG_SCHEMA_V3 {
+                    checks.push(DoctorCheck {
+                        id: "project-config",
+                        category: "project",
+                        status: DoctorStatus::Warn,
+                        summary: format!(
+                            ".base/base.toml uses legacy schema v{} ({} target(s), {} pack(s))",
+                            config.version,
+                            config.targets.len(),
+                            config.packs.len()
+                        ),
+                        hint: Some(
+                            "run `base upgrade` to split hashes into `.base/base.lock` (schema v3)"
+                                .to_owned(),
+                        ),
+                    });
+                } else {
+                    checks.push(DoctorCheck {
+                        id: "project-config",
+                        category: "project",
+                        status: DoctorStatus::Pass,
+                        summary: format!(
+                            ".base/base.toml v{} + .base/base.lock valid ({} target(s), {} pack(s))",
+                            config.version,
+                            config.targets.len(),
+                            config.packs.len()
+                        ),
+                        hint: None,
+                    });
+                }
                 Some(config)
             }
             Some(Err(err)) => {
@@ -609,7 +630,8 @@ fn check_security_and_hooks(root: &Path, config: &Config, canon: Option<&Canon>)
     let total_rules = sec.protected_paths.len()
         + sec.deny_read_paths.len()
         + sec.deny_commands.len()
-        + sec.mcp.len();
+        + sec.mcp.len()
+        + usize::from(sec.sandbox.is_some());
     if total_rules == 0 {
         DoctorCheck {
             id: "security-and-hooks",

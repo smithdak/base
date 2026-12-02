@@ -5158,15 +5158,15 @@ fn sync_diff_and_completions_work_without_mutating_state() {
 fn v1_0_schema_backward_compatibility_contract() {
     use base_cli::config::{Config, McpAccessMode, Target};
 
-    // v1.0 GA default Config freezes schema version 2 and SemVer 1.x range.
+    // v2.0 GA default Config freezes schema version 3 and SemVer 2.x range.
     let default_cfg = Config::default();
-    assert_eq!(default_cfg.version, 2);
+    assert_eq!(default_cfg.version, 3);
     assert_eq!(
         default_cfg.requires_base.as_deref(),
-        Some(">=1.0.0, <2.0.0")
+        Some(">=2.0.0, <3.0.0")
     );
 
-    // 1. Minimal v0.2 schema (no requires-base, [security], or [[packs]])
+    // 1. Minimal legacy v0.2/v1.x schema (no requires-base, [security], or [[packs]]) remains readable
     let v02: Config = toml::from_str(
         r#"
 version = 2
@@ -5174,13 +5174,13 @@ targets = ["claude", "codex"]
 default_branch = "main"
 "#,
     )
-    .expect("v0.2 minimal schema must remain readable in v1.x");
+    .expect("v0.2 minimal schema must remain readable in v2.x");
     assert_eq!(v02.version, 2);
     assert_eq!(v02.requires_base, None);
     assert_eq!(v02.targets, vec![Target::Claude, Target::Codex]);
     assert!(v02.packs.is_empty());
     v02.validate()
-        .expect("v0.2 minimal schema with omitted requires-base validates in v1.x");
+        .expect("v0.2 minimal schema with omitted requires-base validates in v2.x");
 
     // 2. v0.6 schema with [security] rules and MCP server posture
     let v06: Config = toml::from_str(
@@ -5197,7 +5197,7 @@ deny-commands = [["rm", "-rf", "/"]]
 mode = "read-only"
 "#,
     )
-    .expect("v0.6 [security] schema must remain readable in v1.x");
+    .expect("v0.6 [security] schema must remain readable in v2.x");
     assert_eq!(v06.security.protected_paths, vec![".base/work/**"]);
     assert_eq!(v06.security.deny_read_paths, vec![".env"]);
     assert_eq!(
@@ -5206,7 +5206,7 @@ mode = "read-only"
     );
     assert!(
         v06.validate().is_err(),
-        "narrow 0.6.x requires-base range must still reject v1.0 runtime"
+        "narrow 0.6.x requires-base range must still reject v2.0 runtime"
     );
 
     // 3. v0.8 schema with require-verifier stage gate
@@ -5223,19 +5223,19 @@ satisfied-by = "approvals/release.md"
 require-verifier = "ci"
 "#,
     )
-    .expect("v0.8 require-verifier gate schema must remain readable in v1.x");
+    .expect("v0.8 require-verifier gate schema must remain readable in v2.x");
     assert_eq!(v08.gates.len(), 1);
     assert_eq!(v08.gates[0].require_verifier.as_deref(), Some("ci"));
     assert!(
         v08.validate().is_err(),
-        "narrow 0.8.x requires-base range must still reject v1.0 runtime"
+        "narrow 0.8.x requires-base range must still reject v2.0 runtime"
     );
 
-    // 4. v0.9 schema with PackRecord source/ref provenance + [generated]
-    let v09: Config = toml::from_str(
+    // 4. v1.0 schema with PackRecord source/ref provenance + [generated]
+    let v10: Config = toml::from_str(
         r#"
 version = 2
-requires-base = ">=0.9.0, <0.10.0"
+requires-base = ">=1.0.0, <2.0.0"
 
 [[packs]]
 id = "security-review"
@@ -5251,24 +5251,24 @@ ref = "v1.2.0"
 "CLAUDE.md" = "0000000000000000000000000000000000000000000000000000000000000000"
 "#,
     )
-    .expect("v0.9 pack provenance schema must remain readable in v1.x");
-    assert_eq!(v09.packs.len(), 1);
+    .expect("v1.0 pack provenance schema must remain readable in v2.x");
+    assert_eq!(v10.packs.len(), 1);
     assert_eq!(
-        v09.packs[0].source.as_deref(),
+        v10.packs[0].source.as_deref(),
         Some("https://github.com/smithdak/base-packs.git")
     );
-    assert_eq!(v09.packs[0].git_ref.as_deref(), Some("v1.2.0"));
-    assert_eq!(v09.generated.len(), 1);
+    assert_eq!(v10.packs[0].git_ref.as_deref(), Some("v1.2.0"));
+    assert_eq!(v10.generated.len(), 1);
     assert!(
-        v09.validate().is_err(),
-        "narrow 0.9.x requires-base range must still reject v1.0 runtime"
+        v10.validate().is_err(),
+        "narrow 1.x requires-base range must still reject v2.0 runtime unless using `base upgrade`"
     );
 
-    // 5. Bridge range (>=0.9.0, <2.0.0) from docs/UPGRADING.md validates with full features
+    // 5. Bridge range (>=1.0.0, <3.0.0) validates with full features
     let bridge: Config = toml::from_str(
         r#"
 version = 2
-requires-base = ">=0.9.0, <2.0.0"
+requires-base = ">=1.0.0, <3.0.0"
 
 [[gates]]
 id = "release-approval"
@@ -5299,14 +5299,14 @@ ref = "v1.2.0"
 "CLAUDE.md" = "0000000000000000000000000000000000000000000000000000000000000000"
 "#,
     )
-    .expect("v0.x -> v1.0 bridge schema must deserialize cleanly");
+    .expect("v1.x -> v2.0 bridge schema must deserialize cleanly");
     bridge
         .validate()
-        .expect("bridge requires-base range and full schema validate under v1.0");
+        .expect("bridge requires-base range and full schema validate under v2.0");
 
-    // Fail-closed schema version guard rejects v1 and v3 configs on load.
+    // Fail-closed schema version guard rejects v1 and v4 configs on load.
     let home = TempDir::new().unwrap();
-    for bad_version in [1_u32, 3_u32] {
+    for bad_version in [1_u32, 4_u32] {
         let repo = TempDir::new().unwrap();
         fs::create_dir_all(repo.path().join(".base")).unwrap();
         fs::write(
@@ -5334,24 +5334,30 @@ fn v1_0_hook_protocol_1_contract() {
             "__hook",
             "capabilities",
             "--require",
-            ">=1.0.0, <2.0.0",
+            ">=2.0.0, <3.0.0",
             "--require-feature",
             "pre-tool",
             "--require-feature",
             "policy",
+            "--require-feature",
+            "observe",
+            "--require-feature",
+            "trust-v2",
         ],
     );
     let body: serde_json::Value = serde_json::from_slice(&cap.stdout).unwrap();
-    assert_eq!(body["protocol"], 1);
+    assert_eq!(body["protocol"], 2);
     assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
     let features = body["features"].as_array().unwrap();
     assert!(features.iter().any(|item| item == "pre-tool"));
     assert!(features.iter().any(|item| item == "policy"));
+    assert!(features.iter().any(|item| item == "observe"));
+    assert!(features.iter().any(|item| item == "trust-v2"));
 
     let future_req = base(
         outside.path(),
         home.path(),
-        &["__hook", "capabilities", "--require", ">=2.0.0"],
+        &["__hook", "capabilities", "--require", ">=3.0.0"],
     );
     assert!(!future_req.status.success());
 
@@ -8085,4 +8091,718 @@ fn v1_1_attest_negative_security_suite() {
     let html_body = fs::read_to_string(&packet_html).unwrap();
     assert!(html_body.contains("CC8.1"));
     assert!(html_body.contains("self_asserted"));
+}
+
+#[test]
+fn v2_0_schema_v3_lockfile_separation_and_upgrade_from_v2() {
+    let repo = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    success(repo.path(), home.path(), &["start"]);
+
+    // Fresh v2 repo uses schema v3 + .base/base.lock with zero inline hashes in base.toml.
+    let toml_v3 = fs::read_to_string(repo.path().join(".base/base.toml")).unwrap();
+    assert!(toml_v3.contains("version = 3"));
+    assert!(!toml_v3.contains("[generated]"));
+    assert!(!toml_v3.contains("[packs.files]"));
+    assert!(repo.path().join(".base/base.lock").is_file());
+
+    // Simulate a legacy v1.x (schema v2) repository with inline hashes and >=1.0.0, <2.0.0.
+    let mut legacy = base_cli::config::Config::load(repo.path()).unwrap();
+    legacy.version = 2;
+    legacy.requires_base = Some(">=1.0.0, <2.0.0".to_owned());
+    fs::remove_file(repo.path().join(".base/base.lock")).unwrap();
+    let legacy_toml = toml::to_string_pretty(&legacy).unwrap();
+    assert!(legacy_toml.contains("[generated]"));
+    fs::write(repo.path().join(".base/base.toml"), legacy_toml).unwrap();
+
+    // Normal check rejects <2.0.0 range; `base upgrade --check` fails non-zero; `--dry-run` is read-only.
+    assert!(!base(repo.path(), home.path(), &["check"]).status.success());
+    assert!(
+        !base(repo.path(), home.path(), &["upgrade", "--check"])
+            .status
+            .success()
+    );
+    let preview = success(
+        repo.path(),
+        home.path(),
+        &["upgrade", "--dry-run", "--json"],
+    );
+    let preview_json: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(preview_json["from_version"], 2);
+    assert_eq!(preview_json["to_version"], 3);
+    assert_eq!(preview_json["already_upgraded"], false);
+    assert!(!repo.path().join(".base/base.lock").exists());
+
+    // Execute `base upgrade`: splits lockfile cleanly and updates requires-base.
+    let upgraded = success(repo.path(), home.path(), &["upgrade", "--json"]);
+    let up_json: serde_json::Value = serde_json::from_slice(&upgraded.stdout).unwrap();
+    assert_eq!(up_json["already_upgraded"], false);
+    assert!(repo.path().join(".base/base.lock").is_file());
+    let upgraded_toml = fs::read_to_string(repo.path().join(".base/base.toml")).unwrap();
+    assert!(upgraded_toml.contains("version = 3"));
+    assert!(!upgraded_toml.contains("[generated]"));
+
+    // Idempotent check + full sync/check/ingest pass cleanly.
+    success(repo.path(), home.path(), &["upgrade", "--check"]);
+    success(repo.path(), home.path(), &["sync", "--check"]);
+    success(repo.path(), home.path(), &["check"]);
+
+    // Inline `[generated]` in v3 base.toml is strictly rejected.
+    fs::write(
+        repo.path().join(".base/base.toml"),
+        format!(
+            "{upgraded_toml}\n[generated]\n\"CLAUDE.md\" = \"{}\"\n",
+            "a".repeat(64)
+        ),
+    )
+    .unwrap();
+    assert!(!base(repo.path(), home.path(), &["check"]).status.success());
+}
+
+#[test]
+fn v2_0_path_scoped_rules_context_budget_mcp_and_sandbox() {
+    let repo = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    success(repo.path(), home.path(), &["start"]);
+
+    // Add a path-scoped rule
+    fs::write(
+        repo.path().join(".base/canon/rules/rust-safety.md"),
+        "---\nid: rust-safety\ndescription: Rust unsafe audit rule.\npaths:\n  - \"src/**/*.rs\"\n  - \"Cargo.toml\"\n---\n\nNever introduce `unsafe` without a documented safety invariant.\n",
+    )
+    .unwrap();
+
+    // Configure [mcp], [security.sandbox], and a tight [context] budget
+    let mut cfg = base_cli::config::Config::load(repo.path()).unwrap();
+    cfg.mcp.insert(
+        "github".to_owned(),
+        base_cli::config::McpServerConfig {
+            command: Some("npx".to_owned()),
+            args: vec![
+                "-y".to_owned(),
+                "@modelcontextprotocol/server-github".to_owned(),
+            ],
+            url: None,
+            env_vars: vec!["GITHUB_PERSONAL_ACCESS_TOKEN".to_owned()],
+            headers: Vec::new(),
+        },
+    );
+    cfg.security.sandbox = Some(base_cli::config::SandboxPolicy {
+        mode: base_cli::config::SandboxMode::WorkspaceWrite,
+        network: base_cli::config::SandboxNetwork::Restricted,
+        allow_domains: vec!["api.github.com".to_owned()],
+    });
+    cfg.context.max_always_on_tokens = Some(256);
+    cfg.save(repo.path()).unwrap();
+
+    success(repo.path(), home.path(), &["sync"]);
+    success(repo.path(), home.path(), &["sync", "--check"]);
+
+    // Scoped rules compiled natively for Claude, Cursor, Copilot, and omitted from root CLAUDE.md
+    assert!(repo.path().join(".claude/rules/rust-safety.md").is_file());
+    assert!(repo.path().join(".cursor/rules/rust-safety.mdc").is_file());
+    assert!(
+        repo.path()
+            .join(".github/instructions/rust-safety.instructions.md")
+            .is_file()
+    );
+    let claude_md = fs::read_to_string(repo.path().join("CLAUDE.md")).unwrap();
+    assert!(!claude_md.contains("Never introduce `unsafe`"));
+    assert!(claude_md.contains(".claude/rules/rust-safety.md"));
+    let agents_md = fs::read_to_string(repo.path().join("AGENTS.md")).unwrap();
+    assert!(agents_md.contains("_Scope: src/**/*.rs, Cargo.toml_"));
+
+    // MCP configs compiled across harnesses with env-var references (zero literal secrets)
+    let mcp_json = fs::read_to_string(repo.path().join(".mcp.json")).unwrap();
+    assert!(mcp_json.contains("${GITHUB_PERSONAL_ACCESS_TOKEN}"));
+    assert!(repo.path().join(".cursor/mcp.json").is_file());
+    let vscode_mcp = fs::read_to_string(repo.path().join(".vscode/mcp.json")).unwrap();
+    assert!(vscode_mcp.contains("${env:GITHUB_PERSONAL_ACCESS_TOKEN}"));
+    let gemini_settings = fs::read_to_string(repo.path().join(".gemini/settings.json")).unwrap();
+    assert!(gemini_settings.contains("\"mcpServers\""));
+    let codex_cfg = fs::read_to_string(repo.path().join(".codex/config.toml")).unwrap();
+    assert!(codex_cfg.contains("sandbox_mode = \"workspace-write\""));
+    assert!(codex_cfg.contains("[mcp_servers.\"github\"]"));
+    let claude_settings = fs::read_to_string(repo.path().join(".claude/settings.json")).unwrap();
+    assert!(claude_settings.contains("\"sandbox\""));
+
+    // Context budget audit flags over-budget targets cleanly
+    let check_out = success(repo.path(), home.path(), &["check", "--json"]);
+    let check_json: serde_json::Value = serde_json::from_slice(&check_out.stdout).unwrap();
+    assert_eq!(check_json["context_budget"]["scoped_rules"], 1);
+    assert_eq!(check_json["context_budget"]["max_always_on_tokens"], 256);
+    let warnings = check_json["warnings"].as_array().unwrap();
+    assert!(warnings.iter().any(|w| {
+        w.as_str()
+            .unwrap_or("")
+            .contains("always-on context budget exceeded")
+    }));
+}
+
+#[test]
+fn v2_0_multi_session_state_and_hook_protocol_2_flight_recorder() {
+    let repo = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    success(repo.path(), home.path(), &["start"]);
+
+    success(
+        repo.path(),
+        home.path(),
+        &["work", "new", "Parallel Stream A"],
+    );
+    success(
+        repo.path(),
+        home.path(),
+        &["work", "new", "Parallel Stream B"],
+    );
+
+    // Bind two parallel sessions to separate work items & runs
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "state",
+            "--session",
+            "wt-a",
+            "set",
+            "W-0001",
+            "--run",
+            "2026-12-02-stream-a",
+        ],
+    );
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "state",
+            "--session",
+            "wt-b",
+            "set",
+            "W-0002",
+            "--run",
+            "2026-12-02-stream-b",
+        ],
+    );
+
+    let list_out = success(repo.path(), home.path(), &["state", "list", "--json"]);
+    let list_json: serde_json::Value = serde_json::from_slice(&list_out.stdout).unwrap();
+    assert_eq!(list_json["sessions"].as_array().unwrap().len(), 2);
+
+    // Invoke Hook Protocol 2 `observe` with BASE_SESSION=wt-a -> writes secret-free session.jsonl
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_base"));
+    cmd.current_dir(repo.path())
+        .env("BASE_HOME", home.path())
+        .env("BASE_SESSION", "wt-a")
+        .args(["__hook", "observe", "--target", "claude"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    {
+        use std::io::Write as _;
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(
+                br#"{"tool_name":"Edit","tool_input":{"file_path":"src/main.rs","new_string":"SECRET_SHOULD_NOT_APPEAR"}}"#,
+            )
+            .unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+
+    let flight = fs::read_to_string(
+        repo.path()
+            .join(".base/runs/2026-12-02-stream-a/session.jsonl"),
+    )
+    .unwrap();
+    assert!(flight.contains("\"capability\":\"fs.write\""));
+    assert!(flight.contains("\"tool\":\"Edit\""));
+    assert!(flight.contains("src/main.rs"));
+    assert!(!flight.contains("SECRET_SHOULD_NOT_APPEAR"));
+
+    // `.base/base.lock` is write-protected by control-plane protection in PreToolUse
+    let mut pre = std::process::Command::new(env!("CARGO_BIN_EXE_base"));
+    pre.current_dir(repo.path())
+        .env("BASE_HOME", home.path())
+        .args(["__hook", "pre-tool", "--target", "claude"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    let mut pre_child = pre.spawn().unwrap();
+    {
+        use std::io::Write as _;
+        pre_child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(br#"{"tool_name":"Write","tool_input":{"file_path":".base/base.lock"}}"#)
+            .unwrap();
+    }
+    let pre_out = pre_child.wait_with_output().unwrap();
+    let pre_stdout = String::from_utf8_lossy(&pre_out.stdout);
+    assert!(pre_stdout.contains("deny"));
+    assert!(pre_stdout.contains("base control-plane protection"));
+}
+
+fn git_in(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git should run");
+    assert!(
+        out.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn v2_0_unified_dsse_proof_graph_verify_approve_log_and_attest_run() {
+    let repo = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    git_in(repo.path(), &["init", "-b", "main"]);
+    git_in(repo.path(), &["config", "user.name", "Test Operator"]);
+    git_in(repo.path(), &["config", "user.email", "test@example.com"]);
+    success(repo.path(), home.path(), &["start"]);
+
+    // Add a fast passing verifier suite
+    fs::create_dir_all(repo.path().join(".base/canon/verifiers")).unwrap();
+    fs::write(
+        repo.path().join(".base/canon/verifiers/fast.md"),
+        "---\nid: fast\ndescription: Fast check.\nchecks:\n  - id: echo\n    run: [git, --version]\n    timeout-seconds: 30\n---\n",
+    )
+    .unwrap();
+
+    // Generate Ed25519 keypair outside the repo & trust its public key in [trust]
+    let keys_dir = TempDir::new().unwrap();
+    let sk_path = keys_dir.path().join("ops.key");
+    let pk_path = keys_dir.path().join("ops.key.pub");
+    success(
+        repo.path(),
+        home.path(),
+        &["keygen", "--out", sk_path.to_str().unwrap()],
+    );
+    let pub_key_str = fs::read_to_string(&pk_path).unwrap().trim().to_owned();
+
+    let mut cfg = base_cli::config::Config::load(repo.path()).unwrap();
+    cfg.trust.trusted_keys.push(pub_key_str);
+    cfg.trust.require_verifier_signature = true;
+    cfg.trust.require_approval = true;
+    cfg.gates[0].require_verifier = Some("fast".to_owned());
+    cfg.save(repo.path()).unwrap();
+    success(repo.path(), home.path(), &["sync"]);
+
+    // Initial commit + feature commit so git diff is non-empty
+    git_in(repo.path(), &["add", "."]);
+    git_in(repo.path(), &["commit", "-m", "initial"]);
+    fs::write(repo.path().join("feature.txt"), "v2 change\n").unwrap();
+    git_in(repo.path(), &["add", "feature.txt"]);
+    git_in(repo.path(), &["commit", "-m", "feat: add feature"]);
+
+    let run_slug = "2026-12-02-v2-dsse";
+    let approvals_dir = repo.path().join(format!(".base/runs/{run_slug}/approvals"));
+    fs::create_dir_all(&approvals_dir).unwrap();
+    fs::write(
+        approvals_dir.join("plan-approval.md.request"),
+        "Approve v2 plan.\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.path().join(format!(".base/runs/{run_slug}/session.jsonl")),
+        "{\"at\":\"2026-12-02T00:00:00Z\",\"target\":\"claude\",\"capability\":\"fs.write\",\"tool\":\"Edit\",\"paths\":[\"feature.txt\"]}\n",
+    )
+    .unwrap();
+
+    // 1. Ed25519-signed verifier receipt + companion .dsse.json
+    let v_out = success(
+        repo.path(),
+        home.path(),
+        &[
+            "verify",
+            "fast",
+            "--run",
+            run_slug,
+            "--sign",
+            "--key-file",
+            sk_path.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    let v_json: serde_json::Value = serde_json::from_slice(&v_out.stdout).unwrap();
+    assert_eq!(v_json["signature_alg"], "ed25519-dsse");
+    let dsse_rel = v_json["dsse_path"].as_str().unwrap();
+    assert!(repo.path().join(dsse_rel).is_file());
+
+    // 2. Ed25519-signed approval bound to verifier + companion .dsse.json
+    let a_out = success(
+        repo.path(),
+        home.path(),
+        &[
+            "approve",
+            run_slug,
+            "plan-approval",
+            "--sign",
+            "--key-file",
+            sk_path.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    let a_json: serde_json::Value = serde_json::from_slice(&a_out.stdout).unwrap();
+    assert_eq!(a_json["signature_alg"], "ed25519-dsse");
+    assert!(
+        repo.path()
+            .join(a_json["dsse_path"].as_str().unwrap())
+            .is_file()
+    );
+
+    // 3. `base log --verify --require-signed` verifies BOTH Ed25519 verifier & approval via [trust].trusted-keys
+    let log_out = success(
+        repo.path(),
+        home.path(),
+        &["log", "--verify", "--require-signed", "--json"],
+    );
+    let log_json: serde_json::Value = serde_json::from_slice(&log_out.stdout).unwrap();
+    assert_eq!(log_json["posture"], "verified");
+    assert_eq!(log_json["signature_summary"]["verified"], 1);
+
+    // 4. `base attest create --run` auto-harvests verifier checks, approval, harness, and session.jsonl exhibitHash
+    let receipt_path = keys_dir.path().join("change.dsse.json");
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "attest",
+            "create",
+            "--run",
+            run_slug,
+            "--key-file",
+            sk_path.to_str().unwrap(),
+            "--out",
+            receipt_path.to_str().unwrap(),
+        ],
+    );
+
+    // 5. `base attest verify` auto-loads `[trust].trusted-keys` & `[trust].require-approval`
+    let ver_out = success(
+        repo.path(),
+        home.path(),
+        &[
+            "attest",
+            "verify",
+            receipt_path.to_str().unwrap(),
+            "--base",
+            "HEAD~1",
+            "--head",
+            "HEAD",
+            "--json",
+        ],
+    );
+    let ver_json: serde_json::Value = serde_json::from_slice(&ver_out.stdout).unwrap();
+    assert_eq!(ver_json["passed"], true);
+    assert_eq!(ver_json["attestationResult"]["signature"], "affirming");
+    assert_eq!(ver_json["attestationResult"]["approvals"], "affirming");
+    assert_eq!(ver_json["attestationResult"]["verification"], "affirming");
+}
+
+#[test]
+fn v2_0_signed_packs_and_capability_enforcement() {
+    let repo = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    success(repo.path(), home.path(), &["init", "--global"]);
+    success(repo.path(), home.path(), &["init", "--project"]);
+
+    // Create a pack with a verifier that runs `git`, but declare empty capabilities.commands -> must fail check
+    let pack_dir = home.path().join("canon/packs/signed-demo");
+    fs::create_dir_all(pack_dir.join("verifiers")).unwrap();
+    fs::write(
+        pack_dir.join("pack.md"),
+        "---\nid: signed-demo\nversion: 1.0.0\ndescription: Signed demo pack.\ncapabilities:\n  hooks: false\n  verifiers: true\n  commands: []\n  network: false\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        pack_dir.join("verifiers/smoke.md"),
+        "---\nid: smoke\ndescription: Smoke check.\nchecks:\n  - id: git\n    run: [git, --version]\n---\n",
+    )
+    .unwrap();
+    assert!(
+        !base(
+            repo.path(),
+            home.path(),
+            &["pack", "check", pack_dir.to_str().unwrap()]
+        )
+        .status
+        .success()
+    );
+
+    // Declare `git` in capabilities.commands -> passes check
+    fs::write(
+        pack_dir.join("pack.md"),
+        "---\nid: signed-demo\nversion: 1.0.0\ndescription: Signed demo pack.\ncapabilities:\n  hooks: false\n  verifiers: true\n  commands: [git]\n  network: false\n---\n",
+    )
+    .unwrap();
+    success(
+        repo.path(),
+        home.path(),
+        &["pack", "check", pack_dir.to_str().unwrap()],
+    );
+
+    // Require signed packs in [trust] -> unsigned adopt rejected
+    let keys_dir = TempDir::new().unwrap();
+    let sk_path = keys_dir.path().join("pack.key");
+    let pk_path = keys_dir.path().join("pack.key.pub");
+    success(
+        repo.path(),
+        home.path(),
+        &["keygen", "--out", sk_path.to_str().unwrap()],
+    );
+    let pub_key = fs::read_to_string(&pk_path).unwrap().trim().to_owned();
+    let mut cfg = base_cli::config::Config::load(repo.path()).unwrap();
+    cfg.trust.require_signed_packs = true;
+    cfg.trust.allowed_pack_signers.push(pub_key);
+    cfg.save(repo.path()).unwrap();
+
+    assert!(
+        !base(repo.path(), home.path(), &["adopt", "signed-demo"])
+            .status
+            .success()
+    );
+
+    // Sign pack -> `pack check --require-signed` and `adopt` succeed and lock signer_key_id in base.lock
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "pack",
+            "sign",
+            pack_dir.to_str().unwrap(),
+            "--key-file",
+            sk_path.to_str().unwrap(),
+        ],
+    );
+    success(
+        repo.path(),
+        home.path(),
+        &[
+            "pack",
+            "check",
+            pack_dir.to_str().unwrap(),
+            "--public-key",
+            pk_path.to_str().unwrap(),
+            "--require-signed",
+        ],
+    );
+    success(repo.path(), home.path(), &["adopt", "signed-demo"]);
+    let lock_text = fs::read_to_string(repo.path().join(".base/base.lock")).unwrap();
+    assert!(lock_text.contains("signer_key_id = \"ed25519:"));
+
+    // Tamper pack file after signing -> `pack check` fails
+    fs::write(
+        pack_dir.join("verifiers/smoke.md"),
+        "---\nid: smoke\ndescription: Tampered check.\nchecks:\n  - id: git\n    run: [git, --version]\n---\n",
+    )
+    .unwrap();
+    assert!(
+        !base(
+            repo.path(),
+            home.path(),
+            &[
+                "pack",
+                "check",
+                pack_dir.to_str().unwrap(),
+                "--public-key",
+                pk_path.to_str().unwrap(),
+                "--require-signed",
+            ]
+        )
+        .status
+        .success()
+    );
+
+    // Malformed pack.dsse.json with empty signatures array -> `pack check` fails fast even without --public-key
+    let sig_file = pack_dir.join("pack.dsse.json");
+    let mut env_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&sig_file).unwrap()).unwrap();
+    env_json["signatures"] = serde_json::json!([]);
+    fs::write(&sig_file, serde_json::to_vec_pretty(&env_json).unwrap()).unwrap();
+    assert!(
+        !base(
+            repo.path(),
+            home.path(),
+            &["pack", "check", pack_dir.to_str().unwrap()]
+        )
+        .status
+        .success()
+    );
+}
+
+#[test]
+fn v2_0_scm_rulesets_and_fleet_reconciliation_and_remediation() {
+    let repo = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    success(repo.path(), home.path(), &["start"]);
+
+    let mut cfg = base_cli::config::Config::load(repo.path()).unwrap();
+    cfg.default_branch = "main".to_owned();
+    cfg.scm = Some(base_cli::config::ScmPolicy {
+        required_checks: vec!["CI".to_owned()],
+        min_approving_reviews: 2,
+        ..base_cli::config::ScmPolicy::default()
+    });
+    cfg.save(repo.path()).unwrap();
+
+    // Export GitHub Ruleset JSON
+    let ruleset_path = repo.path().join("ruleset.json");
+    success(
+        repo.path(),
+        home.path(),
+        &["scm", "export", "--out", ruleset_path.to_str().unwrap()],
+    );
+    let ruleset: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&ruleset_path).unwrap()).unwrap();
+    assert_eq!(ruleset["target"], "branch");
+    assert_eq!(
+        ruleset["conditions"]["ref_name"]["include"][0],
+        "refs/heads/main"
+    );
+
+    // Check SCM posture against passing & drifting snapshots
+    let snap_dir = TempDir::new().unwrap();
+    let passing_snap = snap_dir.path().join("pass.json");
+    fs::write(
+        &passing_snap,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "source": "github-rulesets",
+            "protection_active": true,
+            "bypass_allowed": false,
+            "bypass_actors": [],
+            "required_approving_review_count": 2,
+            "dismiss_stale_reviews": true,
+            "require_code_owner_reviews": false,
+            "required_status_checks": ["CI"],
+            "ruleset_names": ["base-protect-main"]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    success(
+        repo.path(),
+        home.path(),
+        &["scm", "check", "--snapshot", passing_snap.to_str().unwrap()],
+    );
+
+    let drifting_snap = snap_dir.path().join("drift.json");
+    fs::write(
+        &drifting_snap,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "source": "github-rulesets",
+            "protection_active": true,
+            "bypass_allowed": true,
+            "bypass_actors": ["RepositoryRole:admin"],
+            "required_approving_review_count": 1,
+            "dismiss_stale_reviews": false,
+            "require_code_owner_reviews": false,
+            "required_status_checks": [],
+            "ruleset_names": []
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !base(
+            repo.path(),
+            home.path(),
+            &[
+                "scm",
+                "check",
+                "--snapshot",
+                drifting_snap.to_str().unwrap()
+            ]
+        )
+        .status
+        .success()
+    );
+
+    // Fleet population reconciliation across two snapshot bundles
+    let fleet_rec = TempDir::new().unwrap();
+    fs::create_dir_all(fleet_rec.path().join("repo-a")).unwrap();
+    fs::create_dir_all(fleet_rec.path().join("repo-b")).unwrap();
+    for (dir_name, name, merges) in [
+        ("repo-a", "org/repo-a", serde_json::json!([])),
+        (
+            "repo-b",
+            "org/repo-b",
+            serde_json::json!([{"number": 1, "title": "Unmatched", "merged_at": "2026-12-01T00:00:00Z", "head_tree_sha": "abc"}]),
+        ),
+    ] {
+        fs::write(
+            fleet_rec.path().join(dir_name).join("snapshot.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "repo": name,
+                "default_branch": "main",
+                "window_days": 30,
+                "generated_at": "2026-12-02T00:00:00Z",
+                "protection": {
+                    "source": "github-rulesets",
+                    "protection_active": true,
+                    "bypass_allowed": false,
+                    "bypass_actors": [],
+                    "required_approving_review_count": 1,
+                    "dismiss_stale_reviews": true,
+                    "require_code_owner_reviews": false,
+                    "required_status_checks": ["CI"],
+                    "ruleset_names": ["main"]
+                },
+                "merged_prs": merges
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+    let fleet_md = snap_dir.path().join("fleet-reconcile.md");
+    let rec_out = success(
+        repo.path(),
+        home.path(),
+        &[
+            "attest",
+            "reconcile",
+            "--fleet",
+            fleet_rec.path().to_str().unwrap(),
+            "--out",
+            fleet_md.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    let rec_json: serde_json::Value = serde_json::from_slice(&rec_out.stdout).unwrap();
+    assert_eq!(rec_json["totalRepos"], 2);
+    assert_eq!(rec_json["unmatchedMerges"], 1);
+    assert!(
+        fs::read_to_string(&fleet_md)
+            .unwrap()
+            .contains("org/repo-b")
+    );
+
+    // Fleet GitOps remediation plan (`base ingest --fleet --remediate`)
+    let org_dir = TempDir::new().unwrap();
+    let ungoverned = org_dir.path().join("legacy-svc");
+    fs::create_dir_all(ungoverned.join(".claude")).unwrap();
+    fs::write(ungoverned.join("CLAUDE.md"), "# Legacy rules\n").unwrap();
+    let rem_out = success(
+        repo.path(),
+        home.path(),
+        &[
+            "ingest",
+            org_dir.path().to_str().unwrap(),
+            "--fleet",
+            "--remediate",
+            "--json",
+        ],
+    );
+    let rem_json: serde_json::Value = serde_json::from_slice(&rem_out.stdout).unwrap();
+    assert_eq!(rem_json["remediation"].as_array().unwrap().len(), 1);
+    assert_eq!(rem_json["remediation"][0]["priority"], "high");
+    assert_eq!(rem_json["remediation"][0]["commands"][0], "base start");
 }

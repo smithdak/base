@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Base — Governance &amp; Portability Control Plane for AI Coding Agents</title>
-  <meta name="description" content="Define rules, agents, pipelines, and lifecycle gates once in git and compile natively to Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity." />
+  <title>Base — Workflows, Guardrails, and Proof for AI Coding Agents</title>
+  <meta name="description" content="Define your repository's AI workflows, guardrails, and proof once in Git — compile natively to Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity, and verify in CI." />
   <style>
     :root {
       --bg: #070b14; --surface: #0f1626; --surface-2: #161f33; --border: #23304d;
@@ -61,7 +61,7 @@
     <div class="container nav">
       <div class="brand">
         <span>Base</span>
-        <span class="badge">v1.0.1 GA</span>
+        <span class="badge">v2.0.0</span>
       </div>
       <nav class="nav-links">
         <a href="#scorecards">Live Reports</a>
@@ -75,10 +75,9 @@
   <main class="container">
     <section class="hero">
       <span class="badge">Zero-server Rust CLI · MIT Licensed</span>
-      <h1>Define AI agent governance once. Compile everywhere. Prove it in CI.</h1>
+      <h1>Define AI workflows, guardrails, and proof once. Compile everywhere. Verify in CI.</h1>
       <p class="lead">
-        Base compiles canonical rules, subagents, skills, gated pipelines, fail-closed workflow hooks, and verifiers into
-        native configs for <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>GitHub Copilot</strong>, <strong>Cursor</strong>, <strong>Gemini CLI</strong>, and <strong>Antigravity</strong> — while retaining HMAC-signed, SHA-256-verified manifests over human approvals, work-item verdicts, and verifier receipts in Git.
+        Base compiles your repository's AI <strong>workflows</strong>, <strong>guardrails</strong>, and <strong>proof</strong> from Git into native setups for <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>GitHub Copilot</strong>, <strong>Cursor</strong>, <strong>Gemini CLI</strong>, and <strong>Antigravity</strong> — enforcing fail-closed runtime boundaries and producing verifiable in-toto/DSSE change receipts in CI.
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="#install">Install Base CLI</a>
@@ -92,7 +91,7 @@
           <button type="button" class="tab" data-cmd="irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex">Windows (PowerShell)</button>
           <button type="button" class="tab" data-cmd="scoop bucket add smithdak https://github.com/smithdak/homebrew-tap && scoop install smithdak/base">Scoop (Windows)</button>
           <button type="button" class="tab" data-cmd="brew install smithdak/tap/base">Homebrew</button>
-          <button type="button" class="tab" data-cmd="uses: smithdak/base@v1">GitHub Action</button>
+          <button type="button" class="tab" data-cmd="uses: smithdak/base@v2">GitHub Action</button>
         </div>
         <div class="cmd-row">
           <code id="install-cmd" class="cmd-code">curl -fsSL https://raw.githubusercontent.com/smithdak/base/main/scripts/install.sh | sh</code>

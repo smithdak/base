@@ -1,19 +1,23 @@
 # Adapter surfaces and fidelity
 
-Surface selection was verified against official product documentation on 2026-11-28. Harness
+Surface selection was verified against official product documentation on 2026-12-02. Harness
 surfaces are volatile; re-verify this mapping before changing an adapter contract.
 
-| Canon kind | Claude Code | Codex | GitHub Copilot | Cursor | Gemini CLI | Antigravity |
+| Canon kind / surface | Claude Code | Codex | GitHub Copilot | Cursor | Gemini CLI | Antigravity |
 |---|---|---|---|---|---|---|
-| rules | `CLAUDE.md` | `AGENTS.md` | `.github/copilot-instructions.md` | `.cursor/rules/base.mdc` | `AGENTS.md` (via `.gemini/settings.json`) | `AGENTS.md` (shared) |
+| global rules | `CLAUDE.md` | `AGENTS.md` | `.github/copilot-instructions.md` | `.cursor/rules/base.mdc` | `AGENTS.md` (via `.gemini/settings.json`) | `AGENTS.md` (shared) |
+| path-scoped rules (`paths:`) | `.claude/rules/<id>.md` (`native`) | `AGENTS.md` (`advisory`) | `.github/instructions/<id>.instructions.md` (`native`) | `.cursor/rules/<id>.mdc` (`native`) | `AGENTS.md` (`advisory`) | `AGENTS.md` (`advisory`) |
 | agents | `.claude/agents/<id>.md` | `.codex/agents/<id>.toml` | `.github/agents/<id>.agent.md` | `.cursor/agents/<id>.md` | `.gemini/agents/<id>.md` | `AGENTS.md` (`advisory`) |
 | skills | `.claude/skills/<id>/` | `.agents/skills/<id>/` | `.agents/skills/<id>/` | `.cursor/skills/<id>/` | `.agents/skills/<id>/` | `.agents/skills/<id>/` |
 | pipelines | `.claude/skills/<id>/SKILL.md` | `.agents/skills/<id>/SKILL.md` | Agent Skill for CLI/cloud plus `.github/prompts/<id>.prompt.md` for VS Code | `.cursor/skills/<id>/SKILL.md` | `.agents/skills/<id>/SKILL.md` | `.agents/skills/<id>/SKILL.md` |
-| policies | `.claude/settings.json` | `.codex/hooks.json` | `.github/hooks/base.json` | `.cursor/hooks.json` | `.gemini/settings.json` | `.agents/hooks.json` |
+| policies & flight recorder | `.claude/settings.json` | `.codex/hooks.json` | `.github/hooks/base.json` | `.cursor/hooks.json` | `.gemini/settings.json` | `.agents/hooks.json` |
+| `[mcp]` servers (optional) | `.mcp.json` (`native`) | `.codex/config.toml` (`native`) | `.vscode/mcp.json` (`native`) | `.cursor/mcp.json` (`native`) | `.gemini/settings.json` (`native`) | `AGENTS.md` (`advisory`) |
+| `[security.sandbox]` (optional) | `.claude/settings.json` (`native`) | `.codex/config.toml` (`native`) | `.github/copilot-instructions.md` (`advisory`) | `.cursor/rules/base.mdc` (`advisory`) | `AGENTS.md` (`advisory`) | `AGENTS.md` (`advisory`) |
 | default-branch guard | permission deny + `PreToolUse` | `PreToolUse` + project rules as defense in depth | `PreToolUse` repository hook | `beforeShellExecution` repository hook | `BeforeTool` repository hook | `PreToolUse` workspace hook |
 | artifact stage gate | `PreToolUse` repository hook | trusted `PreToolUse` repository hook | `PreToolUse` repository hook | `beforeShellExecution` repository hook | `BeforeTool` repository hook | `PreToolUse` workspace hook |
 | verifiers | `base verify` instruction | `base verify` instruction | `base verify` instruction | `base verify` instruction | `base verify` instruction | `base verify` instruction |
-| knowledge/state | instruction pointers + session context | instruction pointers + trusted session context | instruction pointers + session context | instruction pointers + session context | instruction pointers + session context | instruction pointers + session context |
+| knowledge/state | instruction pointers + multi-session context | instruction pointers + trusted session context | instruction pointers + session context | instruction pointers + session context | instruction pointers + session context | instruction pointers + session context |
+| Forge/SCM (`[scm]`) | `base scm export` / `base scm check` compile and verify authoritative GitHub Repository Rulesets across all targets | — | — | — | — | — |
 
 Codex, GitHub Copilot, Gemini CLI, and Antigravity share `.agents/skills/`, and Codex, Gemini CLI,
 and Antigravity share `AGENTS.md`. Base owns every shared generated path once.

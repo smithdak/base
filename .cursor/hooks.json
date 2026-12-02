@@ -1,5 +1,11 @@
 {
   "hooks": {
+    "afterShellExecution": [
+      {
+        "command": "base __hook observe --target cursor",
+        "timeout": 5
+      }
+    ],
     "beforeShellExecution": [
       {
         "command": "base __hook pre-tool --target cursor --default-branch 'main'",

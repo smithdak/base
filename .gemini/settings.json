@@ -6,6 +6,18 @@
     ]
   },
   "hooks": {
+    "AfterTool": [
+      {
+        "hooks": [
+          {
+            "command": "base __hook observe --target gemini",
+            "name": "base-observe",
+            "timeout": 5000,
+            "type": "command"
+          }
+        ]
+      }
+    ],
     "BeforeTool": [
       {
         "hooks": [

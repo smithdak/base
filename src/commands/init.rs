@@ -48,12 +48,11 @@ pub(super) fn scaffold(
             fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
         let preserve_state = scope == "project" && relative == ".base/history.jsonl";
         let preserve_config = scope == "project" && relative == ".base/base.toml";
+        let preserve_lock = scope == "project" && relative == ".base/base.lock";
         if preserve_config {
-            let config: crate::config::Config = toml::from_str(&existing)
-                .with_context(|| format!("invalid TOML in {}", path.display()))?;
-            config.validate()?;
+            let _ = crate::config::Config::load(root)?;
         }
-        if existing != *content && !preserve_state && !preserve_config && !force {
+        if existing != *content && !preserve_state && !preserve_config && !preserve_lock && !force {
             bail!(
                 "refusing to replace existing scaffold file {}; rerun with --force",
                 path.display()
@@ -72,7 +71,8 @@ pub(super) fn scaffold(
                 .with_context(|| format!("cannot read {}", path.display()))?;
             let preserve_state = scope == "project" && relative == ".base/history.jsonl";
             let preserve_config = scope == "project" && relative == ".base/base.toml";
-            if existing == content || preserve_state || preserve_config {
+            let preserve_lock = scope == "project" && relative == ".base/base.lock";
+            if existing == content || preserve_state || preserve_config || preserve_lock {
                 report.unchanged.push(relative);
                 continue;
             }

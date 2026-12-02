@@ -17,7 +17,7 @@ fi
 
 case "$VERSION" in
   ""|-*|.*|*..*|*[!0-9A-Za-z._+-]*)
-    echo "error: invalid BASE_VERSION '$VERSION': expected a release tag such as v1.0.0" >&2
+    echo "error: invalid BASE_VERSION '$VERSION': expected a release tag such as v2.0.0" >&2
     exit 1
     ;;
 esac

@@ -1,7 +1,6 @@
 # Base
 
-**Describe your team's way of working once. Base compiles it into the native setup of every AI
-coding agent.**
+**Define AI workflows, guardrails, and proof once in Git. Compile natively to every coding harness. Verify in CI.**
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Commands](#commands) ·
 [Project layout](#project-layout) · [Docs](#documentation)
@@ -12,9 +11,15 @@ Every agent harness ships its own configuration format. Your rules get copy-past
 `CLAUDE.md`, `AGENTS.md`, and Copilot instructions — then drift apart. Nothing enforces your
 process, no two tools behave the same, and every session starts from zero context.
 
-Base fixes this. You define rules, agents, skills, pipelines, policies, and verifiers in one
-place; Base compiles them into each harness's native project files. Work items, run history, and
-evidence stay as plain, diffable files in git.
+Base fixes this. You define your repository's AI **workflows, guardrails, and proof** once in Git;
+Base compiles them into each harness's native setup and verifies they were followed in CI — without
+running an agent loop.
+
+| Pillar | What it covers | Underlying primitives |
+|---|---|---|
+| **Workflows** | How agents work and carry context across sessions | agents, skills, pipelines, knowledge, work & handoff state |
+| **Guardrails** | What agents must follow and cannot silently bypass | rules, `[security]`, sandbox & SCM rulesets, lifecycle hooks, approval gates |
+| **Proof** | Verifiable evidence of what ran and who approved it | verifiers, runs, signed approvals, in-toto/DSSE change receipts |
 
 - **Author once, render everywhere** — one set of definitions, six native targets: Claude Code,
   Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity.
@@ -22,11 +27,11 @@ evidence stay as plain, diffable files in git.
   a hosted service.
 - **Enforcement with honest outcomes** — gates, hooks, and verifiers report `pass`, `fail`, or
   `inconclusive`; a missing tool is never quietly treated as success.
-- **Reusable starting points** — versioned packs you adopt by copy, including a bundled
-  software-delivery operating model.
+- **Reusable starting points** — versioned, optionally signed packs you adopt by copy, including a
+  bundled software-delivery operating model.
 
 Base does not run an agent loop — your harness owns the model. Base is the CLI that composes,
-validates, renders, gates, verifies, and records.
+validates, renders, gates, verifies, attests, and records.
 
 ## Quick start
 
@@ -56,7 +61,7 @@ scoop install smithdak/base
 irm https://raw.githubusercontent.com/smithdak/base/main/scripts/install.ps1 | iex
 ```
 
-See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v1.0.1`)](https://github.com/smithdak/base/releases/tag/v1.0.1). Generate shell completions anytime with `base completions <bash|zsh|fish|powershell|elvish>`.
+See the **[Product Showcase & Live Scorecards](https://smithdak.github.io/base/)** or download archives with `SHA256SUMS.txt` from [GitHub Releases (`v2.0.0`)](https://github.com/smithdak/base/releases/tag/v2.0.0). Generate shell completions anytime with `base completions <bash|zsh|fish|powershell|elvish>`.
 
 Then initialize any repository in one command:
 
@@ -140,24 +145,26 @@ base log --verify --require-signed
 
 ### Enforce in GitHub Actions
 
-Prevent configuration drift, enforce a minimum governance score, and run the compliance audit gate on every pull request or release:
+Prevent configuration drift, enforce a minimum governance score, verify DSSE change receipts and SCM branch protection rulesets, and run the compliance audit gate on every pull request or release:
 
 ```yaml
-- uses: smithdak/base@v1
+- uses: smithdak/base@v2
   with:
     min-score: 80
     doctor: true
+    upgrade-check: true
+    scm-check: true
     verify-log: true
     require-signed: true
-    signing-key: ${{ secrets.BASE_SIGNING_KEY }}
+    public-key: ${{ vars.BASE_PUBLIC_KEY }}
     report-path: base-scorecard.html
     audit-packet-path: audit-packet.html
     comment-pr: true
 ```
 
-See [`action.yml`](action.yml) for all inputs (`version`, `base-bin`, `path`, `check-sync`, `scorecard`, `fleet`, `baseline`, `fail-on-regression`, `min-score`, `report-path`, `summary`, `comment-pr`, `doctor`, `verify-log`, `require-signed`, `signing-key`, `audit-packet-path`, `token`) and outputs (`overall`, `grade`, `sprawl`, `portability`, `governance`, `report-path`, `audit-posture`, `root-digest`).
+See [`action.yml`](action.yml) for all inputs and outputs (`overall`, `grade`, `sprawl`, `portability`, `governance`, `report-path`, `audit-posture`, `root-digest`).
 
-Upgrading from `v0.x` to `v1.0` (or migrating `v0.1` to `v0.2`)? Follow [docs/UPGRADING.md](docs/UPGRADING.md).
+Upgrading from `v1.x` to `v2.0` (or `v0.x` to `v1.0`)? Follow [docs/UPGRADING.md](docs/UPGRADING.md) or run `base upgrade`.
 
 ## How it works
 
@@ -199,24 +206,28 @@ sessions, run folders with retained evidence, and an append-only history ledger.
 
 ## Commands
 
-Fifteen verbs, one binary. Every command accepts `--json`.
+Nineteen verbs, one binary. Every command accepts `--json`.
 
 | Command | Job |
 |---|---|
 | `base start [--pack] [--no-pack] [--migrate-native] [--migrate] [--force]` | onboard a repo (and optionally migrate definitions + security rules) |
-| `base init [--global\|--project] [--packs-only] [--force]` | scaffold the global library or a project |
+| `base init [--global\|--project] [--packs-only] [--force]` | scaffold the global library or a schema v3 project |
+| `base upgrade [--check] [--dry-run]` | migrate a legacy schema v2 repo atomically to v3 (`.base/base.toml` + `.base/base.lock`) |
 | `base canon <new\|list> [--pack <id>]` | scaffold a definition; list what composes today |
-| `base sync [--check] [--force] [--diff]` | compile canon to active harness surfaces or preview unified diffs |
-| `base check [--simulate] [--expect]` | validate composition, report adapter/security fidelity, or simulate a pre-tool call |
-| `base adopt [<pack>] [--upgrade] [--from <source>] [--ref <ref>] [--check-updates]` | vendor, check upstream updates, or upgrade a versioned pack |
-| `base ingest <path> [--run] [--report <path>] [--scaffold <dir>] [--baseline <file>] [--fail-on-regression] [--min-score <n>] [--fleet]` | audit a repo or org fleet, lift canon definitions, or diff fleet regressions |
-| `base pack <new\|check>` | scaffold or validate a library pack |
+| `base sync [--check] [--force] [--diff]` | compile workflows, guardrails, MCP, and sandboxes to active targets or preview diffs |
+| `base check [--simulate] [--expect]` | validate composition, audit context token budgets, report fidelity, or dry-run simulate pre-tool calls |
+| `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates] [--require-signed] [--public-key]` | vendor, verify pack capabilities & DSSE signatures, check updates, or upgrade a versioned pack |
+| `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet] [--remediate]` | audit a repo or org fleet, lift canon definitions, diff regressions, or emit GitOps remediation plans |
+| `base pack <new\|check\|sign>` | scaffold, validate capabilities/signatures, or Ed25519 DSSE-sign a library pack |
 | `base work <list\|new\|show\|move\|board>` | manage work items (`--run`, `--require-verifier`, `--key-file` on `move`) and the kanban board |
-| `base state <show\|set\|clear\|context>` | manage current work and session context |
-| `base verify <suite> [--run] [--sign] [--key-file]` | run verifier checks, retain evidence, and optionally sign receipts |
-| `base approve <run> <gate> [--deny] [--by] [--note] [--require-verifier] [--sign] [--key-file]` | record an evidence-bound, optionally signed operator gate verdict |
-| `base log [<slug>] [--export <path>] [--verify] [--key-file <path>] [--require-signed]` | inspect run history, export an audit packet, or verify digests & HMAC signatures |
-| `base doctor [--fix]` | diagnose installation and project health, optionally repairing global home or sync drift |
+| `base state <show\|set\|clear\|context\|list> [--session]` | manage single or multi-worktree/session current work, active run bindings, and session context |
+| `base verify <suite> [--run] [--sign] [--key-file]` | run verifier checks, retain evidence, and sign receipts with Ed25519 DSSE or HMAC |
+| `base approve <run> <gate> [--deny] [--by] [--note] [--require-verifier] [--sign] [--key-file]` | record an evidence-bound, optionally Ed25519 DSSE or HMAC signed operator gate verdict |
+| `base log [<slug>] [--export] [--verify] [--key-file] [--public-key] [--require-signed]` | inspect run history, export an audit packet, or verify unified DSSE & HMAC proofs |
+| `base keygen [--out] [--label] [--force]` | generate an Ed25519 keypair for DSSE change receipts, verifiers, approvals, and signed packs |
+| `base attest <create\|verify\|reconcile\|vectors>` | create (with `--run` auto-harvest), offline-verify, or single/fleet SCM-reconcile DSSE receipts |
+| `base scm <export\|check>` | export GitHub Repository Rulesets from `.base/base.toml` or drift-check branch protection |
+| `base doctor [--fix]` | diagnose installation, schema v3 lockfile, sync drift, and hook readiness |
 | `base completions <shell>` | generate shell completion scripts (`bash`, `elvish`, `fish`, `powershell`, `zsh`) |
 
 `base sync --check` fails when any generated file is missing, stale, or hand-edited, so CI and
@@ -230,21 +241,21 @@ group; their only verdicts are `pass`, `fail`, and `inconclusive`.
   canon/packs/<id>/          versioned pack library
 
 <repo>/.base/
-  base.toml                  targets, gates, packs, generated hashes
+  base.toml                  human-authored intent (targets, gates, [security], [trust], [mcp], [scm], [context], packs)
+  base.lock                  machine-owned SHA-256 lockfile (pack file hashes, pack signatures, generated manifest)
   packs/<id>/                immutable repository-vendored packs
   native/                    migrated harness-specific files (composed on sync; originals archived in migrated/)
   canon/                     project overlay — your definitions, wins last
-    rules/                   portable project rules
+    rules/                   global and path-scoped (`paths:`) project rules
     agents/                  roles and access posture
     skills/<id>/SKILL.md     Agent Skills plus resources
     pipelines/               staged workflows
     policies/                lifecycle hook contracts
     verifiers/               executable verification contracts
     knowledge/               project lessons
-  state/current-work         pointer to the active W-NNNN item
-  state/handoff.md           validated handoff bound to a work item and run
+  state/                     current-work, active-run, handoff.md, and parallel sessions/<id>/
   work/                      work-item folders plus team ID reservations
-  runs/                      run artifacts and retained evidence
+  runs/                      run artifacts, verifier/approval DSSE receipts, and session.jsonl flight logs
   history.jsonl              append-only run ledger
 ```
 
@@ -252,10 +263,10 @@ group; their only verdicts are `pass`, `fail`, and `inconclusive`.
 
 | Document | Answers |
 |---|---|
-| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v1.0 architecture contract? |
-| [docs/CANON.md](docs/CANON.md) | How do I author each kind of definition? |
+| [docs/SPEC.md](docs/SPEC.md) | What is the shipped v2.0 architecture contract? |
+| [docs/CANON.md](docs/CANON.md) | How do I author workflows, guardrails, and proof definitions? |
 | [docs/ADAPTERS.md](docs/ADAPTERS.md) | What surface does each harness get, and where is fidelity reduced? |
-| [docs/UPGRADING.md](docs/UPGRADING.md) | How do I upgrade from v0.x to v1.0 (or migrate v0.1 to v0.2)? |
+| [docs/UPGRADING.md](docs/UPGRADING.md) | How do I upgrade from v1.x to v2.0 (or v0.x to v1.0)? |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Why is Base built this way? |
 
 Start at the [documentation index](docs/README.md) for a guided path.

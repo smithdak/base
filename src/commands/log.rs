@@ -102,6 +102,8 @@ struct ApprovalAuditRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     signature_alg: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    signer_key_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     signature: Option<String>,
     binding_status: String,
     signature_status: String,
@@ -195,7 +197,8 @@ fn run_audit(project_root: &Path, args: &LogArgs, history: Vec<Value>, json: boo
         args.slug.as_deref(),
         history,
         signing_key.as_deref(),
-        args.require_signed || args.key_file.is_some(),
+        &args.public_keys,
+        args.require_signed || args.key_file.is_some() || !args.public_keys.is_empty(),
     )?;
 
     if let Some(export_path) = &args.export {
@@ -251,9 +254,16 @@ fn build_audit_packet(
     slug: Option<&str>,
     history: Vec<Value>,
     signing_key: Option<&[u8]>,
+    public_keys: &[String],
     require_signed: bool,
 ) -> Result<AuditPacket> {
     let config = Config::load(project_root)?;
+    let trusted_keys = crate::attest::load_project_trusted_keys(
+        project_root,
+        &config.trust.trusted_keys,
+        public_keys,
+    )?;
+    let effective_require_signed = require_signed || config.trust.require_verifier_signature;
     let mut manifest_map: BTreeMap<String, String> = BTreeMap::new();
     let mut posture_notes = Vec::new();
 
@@ -267,6 +277,12 @@ fn build_audit_packet(
     } else {
         posture_notes
             .push(".base/base.toml is missing or traverses a symlink/reparse point".to_owned());
+    }
+    if let Some(bytes) = read_safe_relative_file(project_root, ".base/base.lock")? {
+        manifest_map.insert(".base/base.lock".to_owned(), digest(&bytes));
+    } else if config.version == crate::config::CONFIG_SCHEMA_V3 {
+        posture_notes
+            .push(".base/base.lock is missing or traverses a symlink/reparse point".to_owned());
     }
 
     hash_tree(
@@ -333,12 +349,16 @@ fn build_audit_packet(
         Some((name, dir)) => vec![(name.clone(), dir.clone())],
         None => collect_all_run_dirs(project_root, &mut posture_notes)?,
     };
+    let verify_opts = ApprovalVerifyOpts {
+        signing_key,
+        trusted_keys: &trusted_keys,
+        require_signed: effective_require_signed,
+    };
     let artifacts = collect_run_artifacts(
         project_root,
         &run_dirs,
         &config.gates,
-        signing_key,
-        require_signed,
+        verify_opts,
         &mut manifest_map,
         &mut posture_notes,
     )?;
@@ -352,10 +372,7 @@ fn build_audit_packet(
         &mut approvals,
         &verifiers,
         &artifacts.request_digests,
-        ApprovalVerifyOpts {
-            signing_key,
-            require_signed,
-        },
+        verify_opts,
         &mut posture_notes,
     );
 
@@ -434,8 +451,8 @@ fn build_audit_packet(
     }
 
     let signature_summary = SignatureAuditSummary {
-        key_configured: signing_key.is_some(),
-        require_signed,
+        key_configured: signing_key.is_some() || !trusted_keys.is_empty(),
+        require_signed: effective_require_signed,
         total: approvals.len(),
         verified: approvals
             .iter()
@@ -847,11 +864,15 @@ fn collect_run_artifacts(
     project_root: &Path,
     run_dirs: &[(String, PathBuf)],
     gates: &[Gate],
-    signing_key: Option<&[u8]>,
-    require_signed: bool,
+    opts: ApprovalVerifyOpts<'_>,
     manifest: &mut BTreeMap<String, String>,
     posture_notes: &mut Vec<String>,
 ) -> Result<RunArtifactsCollection> {
+    let ApprovalVerifyOpts {
+        signing_key,
+        trusted_keys,
+        require_signed,
+    } = opts;
     let mut approvals = Vec::new();
     let mut pending_requests = Vec::new();
     let mut verifiers = Vec::new();
@@ -981,6 +1002,10 @@ fn collect_run_artifacts(
                         posture_notes.push(format!("`{rel}` traverses a symlink or reparse point"));
                         continue;
                     };
+                    if rel.ends_with(".dsse.json") {
+                        manifest.insert(rel, digest(&bytes));
+                        continue;
+                    }
                     let is_verify_file = rel.contains("/evidence/verifications/");
                     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
                         if is_verify_file {
@@ -1025,6 +1050,7 @@ fn collect_run_artifacts(
                             &value,
                             &rel,
                             signing_key,
+                            trusted_keys,
                             require_signed,
                         ) {
                             Ok(status) => status.to_owned(),
@@ -1032,7 +1058,9 @@ fn collect_run_artifacts(
                                 posture_notes.push(format!(
                                     "verifier evidence `{rel}` signature issue: {sig_err}"
                                 ));
-                                if sig_err.contains("without `--key-file`") {
+                                if sig_err.contains("without `--key-file`")
+                                    || sig_err.contains("without `--public-key`")
+                                {
                                     "unverified-no-key".to_owned()
                                 } else if sig_err.contains("unsigned") {
                                     "unsigned".to_owned()
@@ -1093,8 +1121,10 @@ fn collect_run_artifacts(
     })
 }
 
+#[derive(Clone, Copy)]
 struct ApprovalVerifyOpts<'a> {
     signing_key: Option<&'a [u8]>,
+    trusted_keys: &'a [crate::attest::TrustedKey],
     require_signed: bool,
 }
 
@@ -1109,6 +1139,7 @@ fn verify_approvals(
 ) {
     let ApprovalVerifyOpts {
         signing_key,
+        trusted_keys,
         require_signed,
     } = opts;
     let gate_map: BTreeMap<&str, &Gate> = gates.iter().map(|g| (g.id.as_str(), g)).collect();
@@ -1356,52 +1387,92 @@ fn verify_approvals(
             "unbound".to_owned()
         };
 
-        let has_sig_metadata = approval.signature.is_some() || approval.signature_alg.is_some();
+        let has_sig_metadata = approval.signature.is_some()
+            || approval.signature_alg.is_some()
+            || approval.signer_key_id.is_some();
         if has_sig_metadata {
-            let valid_format = approval.signature_alg.as_deref() == Some("hmac-sha256")
-                && approval.signature.as_deref().is_some_and(is_sha256)
-                && approval.request_sha256.as_deref().is_some_and(is_sha256)
+            let alg = approval.signature_alg.as_deref();
+            let base_valid = approval.request_sha256.as_deref().is_some_and(is_sha256)
                 && !approval.verdict.eq_ignore_ascii_case("malformed")
                 && !approval.non_canonical_lines
                 && !approval.empty_note;
-            if !valid_format {
-                approval.signature_status = "invalid".to_owned();
-                posture_notes.push(format!(
-                    "approval `{}` has invalid or non-canonical signed metadata",
-                    approval.path
-                ));
-            } else if let Some(key) = signing_key {
-                let sig = approval.signature.as_deref().expect("checked");
-                let req_sha = approval.request_sha256.as_deref().expect("checked");
-                let payload = canonical_approval_signing_payload(&ApprovalSigningFields {
-                    run: &approval.run,
-                    gate: &approval.gate,
-                    verdict: &approval.verdict,
-                    by: &approval.by,
-                    at: &approval.at,
-                    note: approval.note.as_deref(),
-                    request_sha256: req_sha,
-                    required_verifier: approval.required_verifier.as_deref(),
-                    evidence_path: approval.evidence_path.as_deref(),
-                    evidence_sha256: approval.evidence_sha256.as_deref(),
-                    git_head: approval.git_head.as_deref(),
-                });
-                let expected = hmac_sha256_hex(key, &payload);
-                if constant_time_eq(sig.as_bytes(), expected.as_bytes()) {
-                    approval.signature_status = "verified".to_owned();
-                } else {
+            let req_sha = approval.request_sha256.as_deref().unwrap_or("");
+            let payload = canonical_approval_signing_payload(&ApprovalSigningFields {
+                run: &approval.run,
+                gate: &approval.gate,
+                verdict: &approval.verdict,
+                by: &approval.by,
+                at: &approval.at,
+                note: approval.note.as_deref(),
+                request_sha256: req_sha,
+                required_verifier: approval.required_verifier.as_deref(),
+                evidence_path: approval.evidence_path.as_deref(),
+                evidence_sha256: approval.evidence_sha256.as_deref(),
+                git_head: approval.git_head.as_deref(),
+            });
+            match alg {
+                Some("ed25519-dsse")
+                    if base_valid
+                        && approval
+                            .signature
+                            .as_deref()
+                            .is_some_and(|s| !s.trim().is_empty()) =>
+                {
+                    if trusted_keys.is_empty() {
+                        approval.signature_status = "unverified-no-key".to_owned();
+                        posture_notes.push(format!(
+                            "Ed25519-signed approval `{}` could not be verified without `--public-key` or `[trust].trusted-keys`",
+                            approval.path
+                        ));
+                    } else {
+                        let sig = approval.signature.as_deref().expect("checked");
+                        match crate::attest::verify_ed25519_bytes(
+                            &payload,
+                            sig,
+                            approval.signer_key_id.as_deref(),
+                            trusted_keys,
+                        ) {
+                            Ok(_) => approval.signature_status = "verified".to_owned(),
+                            Err(err) => {
+                                approval.signature_status = "invalid".to_owned();
+                                posture_notes.push(format!(
+                                    "Ed25519 signature verification failed for `{}`: {err}",
+                                    approval.path
+                                ));
+                            }
+                        }
+                    }
+                }
+                Some("hmac-sha256")
+                    if base_valid && approval.signature.as_deref().is_some_and(is_sha256) =>
+                {
+                    if let Some(key) = signing_key {
+                        let sig = approval.signature.as_deref().expect("checked");
+                        let expected = hmac_sha256_hex(key, &payload);
+                        if constant_time_eq(sig.as_bytes(), expected.as_bytes()) {
+                            approval.signature_status = "verified".to_owned();
+                        } else {
+                            approval.signature_status = "invalid".to_owned();
+                            posture_notes.push(format!(
+                                "HMAC-SHA256 signature verification failed for `{}`",
+                                approval.path
+                            ));
+                        }
+                    } else {
+                        approval.signature_status = "unverified-no-key".to_owned();
+                        posture_notes.push(format!(
+                            "signed approval `{}` could not be verified without `--key-file` or `BASE_SIGNING_KEY`",
+                            approval.path
+                        ));
+                    }
+                }
+                _ => {
                     approval.signature_status = "invalid".to_owned();
                     posture_notes.push(format!(
-                        "HMAC-SHA256 signature verification failed for `{}`",
+                        "approval `{}` has invalid or non-canonical signed metadata",
                         approval.path
                     ));
                 }
-            } else {
-                approval.signature_status = "unverified-no-key".to_owned();
-                posture_notes.push(format!(
-                    "signed approval `{}` could not be verified without `--key-file` or `BASE_SIGNING_KEY`",
-                    approval.path
-                ));
             }
         } else {
             approval.signature_status = "unsigned".to_owned();
@@ -1435,6 +1506,7 @@ fn parse_approval_record(
     let mut evidence_sha256 = None;
     let mut git_head = None;
     let mut signature_alg = None;
+    let mut signer_key_id = None;
     let mut signature = None;
     let mut seen_keys: BTreeSet<&'static str> = BTreeSet::new();
     let mut duplicate_keys = false;
@@ -1490,6 +1562,9 @@ fn parse_approval_record(
         } else if let Some(rest) = trimmed.strip_prefix("- signature-alg:") {
             assign_unique("signature-alg", &mut seen_keys, &mut duplicate_keys);
             signature_alg = Some(rest.trim().to_owned());
+        } else if let Some(rest) = trimmed.strip_prefix("- signer-key-id:") {
+            assign_unique("signer-key-id", &mut seen_keys, &mut duplicate_keys);
+            signer_key_id = Some(rest.trim().to_owned());
         } else if let Some(rest) = trimmed.strip_prefix("- signature:") {
             assign_unique("signature", &mut seen_keys, &mut duplicate_keys);
             signature = Some(rest.trim().to_owned());
@@ -1539,6 +1614,7 @@ fn parse_approval_record(
         evidence_sha256,
         git_head,
         signature_alg,
+        signer_key_id,
         signature,
         binding_status: "unbound".to_owned(),
         signature_status: "unsigned".to_owned(),
