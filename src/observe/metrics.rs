@@ -48,6 +48,9 @@ pub struct MetricDescriptor {
 pub struct Diagnostics {
     pub self_asserted_events: usize,
     pub orphan_events: usize,
+    /// Done items with no receipt-bound verifier result. They count in the denominator but have no
+    /// evidence, so the rate is only interpretable alongside this number.
+    pub items_without_evidence: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -242,6 +245,14 @@ pub fn compute(
         .collect();
 
     let window_ref = window.clone();
+    diagnostics.items_without_evidence = done_items
+        .keys()
+        .filter(|item| {
+            results
+                .get(*item)
+                .is_none_or(|points| !points.iter().any(|point| point.bound))
+        })
+        .count();
     let mut metrics = Vec::new();
 
     metrics.push(indicator(
@@ -331,10 +342,12 @@ pub fn compute(
         }
     }
 
-    let total_cost: Option<f64> = if costs.iter().any(Option::is_none) {
-        None
+    let (total_cost, cost_reason): (Option<f64>, Option<&'static str>) = if costs.is_empty() {
+        (None, Some("missing_input"))
+    } else if costs.iter().any(Option::is_none) {
+        (None, Some("pricing_unknown"))
     } else {
-        Some(costs.iter().flatten().sum())
+        (Some(costs.iter().flatten().sum()), None)
     };
     metrics.push(indicator(
         "cost_per_shipped_change",
@@ -346,13 +359,11 @@ pub fn compute(
         },
         passing.len(),
         "sum(cost.tick.usd) / shipped_changes",
-        if total_cost.is_none() {
-            Some("pricing_unknown")
-        } else if passing.is_empty() {
+        cost_reason.or(if passing.is_empty() {
             Some("insufficient_n")
         } else {
             None
-        },
+        }),
     ));
 
     let mut green_hours: Vec<f64> = Vec::new();

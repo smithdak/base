@@ -1,0 +1,111 @@
+{
+  "schema": "base.metrics.report/v1",
+  "generated_at": "2026-12-02T16:53:40.654Z",
+  "window": {
+    "from": "2026-01-01",
+    "to": "2026-12-02"
+  },
+  "metrics": [
+    {
+      "schema": "base.metrics/v1",
+      "id": "verified_change_rate",
+      "unit": "ratio",
+      "window": {
+        "from": "2026-01-01",
+        "to": "2026-12-02"
+      },
+      "value": 0.0204,
+      "status": "ok",
+      "n": 49,
+      "formula": "verified_changes / shipped_changes",
+      "inputs": [
+        "base.event/v1"
+      ]
+    },
+    {
+      "schema": "base.metrics/v1",
+      "id": "rework_rate",
+      "unit": "ratio",
+      "window": {
+        "from": "2026-01-01",
+        "to": "2026-12-02"
+      },
+      "status": "inconclusive",
+      "n": 1,
+      "formula": "reworked_items / passing_items",
+      "inputs": [
+        "base.event/v1"
+      ],
+      "reason": "insufficient_n"
+    },
+    {
+      "schema": "base.metrics/v1",
+      "id": "gate_block_rate",
+      "unit": "per-100",
+      "window": {
+        "from": "2026-01-01",
+        "to": "2026-12-02"
+      },
+      "status": "inconclusive",
+      "n": 0,
+      "formula": "denies / tool_events * 100",
+      "inputs": [
+        "base.event/v1"
+      ],
+      "reason": "missing_input"
+    },
+    {
+      "schema": "base.metrics/v1",
+      "id": "cost_per_shipped_change",
+      "unit": "usd",
+      "window": {
+        "from": "2026-01-01",
+        "to": "2026-12-02"
+      },
+      "status": "inconclusive",
+      "n": 1,
+      "formula": "sum(cost.tick.usd) / shipped_changes",
+      "inputs": [
+        "base.event/v1"
+      ],
+      "reason": "missing_input"
+    },
+    {
+      "schema": "base.metrics/v1",
+      "id": "time_to_green_hours",
+      "unit": "hours",
+      "window": {
+        "from": "2026-01-01",
+        "to": "2026-12-02"
+      },
+      "status": "inconclusive",
+      "n": 0,
+      "formula": "median(run.start -> first passing verifier)",
+      "inputs": [
+        "base.event/v1"
+      ],
+      "reason": "insufficient_n"
+    },
+    {
+      "schema": "base.metrics/v1",
+      "id": "human_minutes_per_approval",
+      "unit": "minutes",
+      "window": {
+        "from": "2026-01-01",
+        "to": "2026-12-02"
+      },
+      "status": "inconclusive",
+      "n": 0,
+      "formula": "median(approval.request -> human approval.decision)",
+      "inputs": [
+        "base.event/v1"
+      ],
+      "reason": "insufficient_n"
+    }
+  ],
+  "diagnostics": {
+    "self_asserted_events": 0,
+    "orphan_events": 0,
+    "items_without_evidence": 48
+  }
+}

@@ -194,8 +194,10 @@ fn print_text(report: &MetricsReport) {
     }
     println!();
     println!(
-        "diagnostics: self_asserted={} orphan={}",
-        report.diagnostics.self_asserted_events, report.diagnostics.orphan_events
+        "diagnostics: self_asserted={} orphan={} items_without_evidence={}",
+        report.diagnostics.self_asserted_events,
+        report.diagnostics.orphan_events,
+        report.diagnostics.items_without_evidence
     );
 }
 
@@ -245,8 +247,10 @@ fn render_html(report: &MetricsReport) -> String {
     }
     out.push_str("</tbody></table>");
     out.push_str(&format!(
-        "<p class=\"diag\">self_asserted={} orphan={}</p></body></html>",
-        report.diagnostics.self_asserted_events, report.diagnostics.orphan_events
+        "<p class=\"diag\">self_asserted={} orphan={} items_without_evidence={}</p></body></html>",
+        report.diagnostics.self_asserted_events,
+        report.diagnostics.orphan_events,
+        report.diagnostics.items_without_evidence
     ));
     out
 }

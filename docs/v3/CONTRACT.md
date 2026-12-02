@@ -120,7 +120,7 @@ extension. New fields require `base.event/v2`.
 | `run.end` | `outcome` `completed\|aborted\|failed`, `duration_ms` int, `receipt_sha256` str (optional) | `run`, `work_item` |
 | `verifier.result` | `suite` str, `outcome` `pass\|fail\|inconclusive`, `checks_total` int, `checks_failed` int, `duration_ms` int, `receipt_sha256` str | `run`, `work_item` |
 | `approval.request` | `gate` str, `tier` `low\|medium\|high` (optional) | `run`, `work_item` |
-| `approval.decision` | `gate` str, `verdict` `approved\|denied`, `actor` `human\|auto`, `tier` (optional), `policy_sha256` str (optional) | `run`, `work_item` |
+| `approval.decision` | `gate` str, `verdict` `approved\|denied`, `actor` `human\|auto`, `tier` (optional), `policy_sha256` str (optional), `receipt_sha256` str | `run`, `work_item` |
 | `work.move` | `from` status, `to` status, `verdict` `pass\|fail` (optional) | `work_item` |
 | `cost.tick` | `tokens_in` int, `tokens_out` int, `model` str, `usd` decimal-string (optional), `source` `measured\|estimated` | `run` |
 
@@ -207,7 +207,12 @@ in `diagnostics.orphan_events`.
 ### 3.3 Report
 
 `base observe report --format json` emits
-`{schema:"base.metrics.report/v1", generated_at, repo, window, metrics:[descriptor], diagnostics:{dropped_events, orphan_events, unparsed_lines, self_asserted_events, duplicate_events}}`.
+`{schema:"base.metrics.report/v1", generated_at, window, metrics:[descriptor], diagnostics:{self_asserted_events, orphan_events, items_without_evidence}}`.
+
+Ingest-level facts (`dropped_events`, `malformed`, `duplicate_events`) stay on the `observe ingest`
+report, where they are known; the metrics report carries only what the computation can observe.
+`items_without_evidence` counts done items with no receipt-bound verifier result — they remain in
+the denominator, and the number exists so a low rate is never read without that context.
 
 ---
 
@@ -515,3 +520,4 @@ all three operating systems before G5. An interface is not verified until its te
 |---|---|---|---|
 | 1 | 2026-12-02 | Initial freeze draft | D-049–D-053 |
 | 2 | 2026-12-02 | Independent review fixes: gate sequencing, `requires-base` migration, closed-attribute contradictions, event authenticity, registry trust pinning and rollback, runner descriptor unification, exit-code mapping, canonical JSON, retention/rollups | D-054 |
+| 3 | 2026-12-02 | Metrics report diagnostics clarified against implementation; `approval.decision` gains the `receipt_sha256` attribute its metric-bearing status requires | D-055 |

@@ -8,3 +8,4 @@
 /mutants-*.out/
 /mutants.out*/
 /mutants-cap*.out*/
+.base/observe/spool/

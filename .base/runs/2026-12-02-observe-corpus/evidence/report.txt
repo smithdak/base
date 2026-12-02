@@ -1,0 +1,10 @@
+Base observe report — 2026-01-01 → 2026-12-02
+
+verified_change_rate                                                   0.0204  n=49
+rework_rate                                          inconclusive (insufficient_n)  n=1
+gate_block_rate                                      inconclusive (missing_input)  n=0
+cost_per_shipped_change                              inconclusive (missing_input)  n=1
+time_to_green_hours                                  inconclusive (insufficient_n)  n=0
+human_minutes_per_approval                           inconclusive (insufficient_n)  n=0
+
+diagnostics: self_asserted=0 orphan=0 items_without_evidence=48
