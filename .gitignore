@@ -3,3 +3,6 @@
 *.local.json
 
 *.stackdump
+/mutants.out/
+/mutants-cap*.out/
+/mutants-*.out/

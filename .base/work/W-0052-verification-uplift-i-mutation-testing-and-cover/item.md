@@ -1,7 +1,7 @@
 ---
 id: W-0052
 title: Verification uplift I mutation testing and coverage gates
-status: todo
+status: doing
 verdict: pending
 created: 2026-12-02
 tags:
