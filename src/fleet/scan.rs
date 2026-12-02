@@ -20,9 +20,9 @@ pub(crate) fn build(
     cache: CacheStats,
 ) -> FleetSnapshot {
     let mut snapshot = FleetSnapshot {
-        schema: SCHEMA,
+        schema: SCHEMA.to_owned(),
         org: org.to_owned(),
-        source,
+        source: source.to_owned(),
         generated_at: chrono::Utc::now()
             .format("%Y-%m-%dT%H:%M:%S%.3fZ")
             .to_string(),

@@ -603,6 +603,22 @@ pub enum FleetCommand {
         #[arg(long)]
         incremental: bool,
     },
+    /// Render the current posture and the change since the previous scan.
+    Report {
+        /// Output format.
+        #[arg(long, value_enum, default_value_t = FleetFormat::Html)]
+        format: FleetFormat,
+
+        /// Write the report to this path instead of stdout.
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum FleetFormat {
+    Html,
+    Json,
 }
 
 #[derive(Debug, Args)]

@@ -1,9 +1,10 @@
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 
-use crate::cli::{FleetArgs, FleetCommand};
+use crate::cli::{FleetArgs, FleetCommand, FleetFormat};
 use crate::fleet::cache::{DEFAULT_TTL_MINUTES, scan_incremental};
+use crate::fleet::report::{build, load_snapshots, render_html, save_snapshot};
 use crate::fleet::source::{FleetSource, GhSource, OfflineSource};
 
 use super::print_json;
@@ -27,6 +28,7 @@ pub fn run(directory: &Path, args: FleetArgs, json: bool) -> Result<()> {
                 DEFAULT_TTL_MINUTES,
                 incremental,
             )?;
+            save_snapshot(directory, &snapshot)?;
             if json {
                 return print_json(&snapshot);
             }
@@ -68,6 +70,31 @@ pub fn run(directory: &Path, args: FleetArgs, json: bool) -> Result<()> {
                     "not written"
                 }
             );
+            Ok(())
+        }
+        FleetCommand::Report { format, out } => {
+            let mut snapshots = load_snapshots(directory)?;
+            let current = snapshots.pop().ok_or_else(|| {
+                anyhow!(
+                    "no fleet snapshots under .base/fleet/snapshots; run `base fleet scan` first"
+                )
+            })?;
+            let previous = snapshots.pop();
+            let report = build(current, previous);
+            let rendered = match format {
+                FleetFormat::Json => serde_json::to_string_pretty(&report)?,
+                FleetFormat::Html => render_html(&report),
+            };
+            match out {
+                Some(path) => {
+                    if let Some(parent) = path.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(&path, rendered)?;
+                    eprintln!("wrote {}", path.display());
+                }
+                None => println!("{rendered}"),
+            }
             Ok(())
         }
     }

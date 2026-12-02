@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 
 pub const SCHEMA: &str = "base.fleet/v1";
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct FleetSnapshot {
-    pub schema: &'static str,
+    pub schema: String,
     pub org: String,
-    pub source: &'static str,
+    pub source: String,
     pub generated_at: String,
     pub repos: Vec<RepoPosture>,
     pub summary: Summary,
@@ -30,7 +30,7 @@ pub struct RepoPosture {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Summary {
     pub total: usize,
     pub governed: usize,
@@ -39,7 +39,7 @@ pub struct Summary {
     pub errors: usize,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct CacheStats {
     pub hits: usize,
     pub misses: usize,
