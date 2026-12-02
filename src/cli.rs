@@ -561,6 +561,15 @@ pub enum ObserveCommand {
         #[arg(long, value_name = "ID")]
         rule: Option<String>,
     },
+    /// Delete event partitions older than a cutoff, with a receipt.
+    Prune {
+        /// Cutoff date (`YYYY-MM-DD`); defaults to 90 days ago.
+        #[arg(long, value_name = "DATE")]
+        before: Option<String>,
+        /// Report the plan without deleting anything.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

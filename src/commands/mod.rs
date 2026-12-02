@@ -70,7 +70,8 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Observe(args) => {
             let root = find_project_root(&start)?;
             let mode = match &args.command {
-                crate::cli::ObserveCommand::Ingest { .. } => LockMode::Exclusive,
+                crate::cli::ObserveCommand::Ingest { .. }
+                | crate::cli::ObserveCommand::Prune { .. } => LockMode::Exclusive,
                 crate::cli::ObserveCommand::Report { .. }
                 | crate::cli::ObserveCommand::Attribution { .. } => LockMode::Shared,
             };

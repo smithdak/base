@@ -84,6 +84,33 @@ pub fn run(project_root: &Path, args: ObserveArgs, json: bool) -> Result<()> {
             print_attribution(&report);
             Ok(())
         }
+        ObserveCommand::Prune { before, dry_run } => {
+            let cutoff = before.unwrap_or_else(|| {
+                (chrono::Utc::now().date_naive() - chrono::Duration::days(90))
+                    .format("%Y-%m-%d")
+                    .to_string()
+            });
+            let report = crate::observe::store::prune(project_root, &cutoff, dry_run)?;
+            if json {
+                return print_json(&report);
+            }
+            println!(
+                "observe prune{}: cutoff {}, {} file(s){}",
+                if dry_run { " (dry run)" } else { "" },
+                report.cutoff,
+                report.deleted.len(),
+                if dry_run {
+                    " would be deleted"
+                } else {
+                    " deleted"
+                }
+            );
+            for file in &report.deleted {
+                println!("  {file}");
+            }
+            println!("receipt: {}", report.receipt);
+            Ok(())
+        }
     }
 }
 

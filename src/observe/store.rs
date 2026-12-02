@@ -123,6 +123,95 @@ fn append_event(events_root: &Path, date: &str, event: &Event) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Serialize)]
+pub struct PruneReport {
+    pub cutoff: String,
+    pub dry_run: bool,
+    pub deleted: Vec<String>,
+    pub receipt: String,
+}
+
+/// Delete whole event partitions strictly older than `cutoff`, and rollups for months strictly
+/// before it. Never deletes the cutoff partition itself, so a mid-month retention boundary is safe.
+pub fn prune(project_root: &Path, cutoff: &str, dry_run: bool) -> Result<PruneReport> {
+    chrono::NaiveDate::parse_from_str(cutoff, "%Y-%m-%d")
+        .with_context(|| format!("cutoff `{cutoff}` must be YYYY-MM-DD"))?;
+    let mut deleted = Vec::new();
+
+    let events = project_root.join(".base/observe/events");
+    if events.is_dir() {
+        let mut files: Vec<PathBuf> = fs::read_dir(&events)
+            .with_context(|| format!("cannot read {}", events.display()))?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+            .collect();
+        files.sort();
+        for file in files {
+            let Some(stem) = file.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            if chrono::NaiveDate::parse_from_str(stem, "%Y-%m-%d").is_err() || stem >= cutoff {
+                continue;
+            }
+            deleted.push(format!(".base/observe/events/{stem}.jsonl"));
+            if !dry_run {
+                fs::remove_file(&file)
+                    .with_context(|| format!("cannot remove {}", file.display()))?;
+            }
+        }
+    }
+
+    let rollups = project_root.join(".base/observe/rollups");
+    if rollups.is_dir() {
+        let cutoff_month = &cutoff[..7];
+        let mut files: Vec<PathBuf> = fs::read_dir(&rollups)
+            .with_context(|| format!("cannot read {}", rollups.display()))?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        files.sort();
+        for file in files {
+            let Some(stem) = file.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            if stem.len() == 7 && stem < cutoff_month {
+                deleted.push(format!(".base/observe/rollups/{stem}.json"));
+                if !dry_run {
+                    fs::remove_file(&file)
+                        .with_context(|| format!("cannot remove {}", file.display()))?;
+                }
+            }
+        }
+    }
+
+    let receipts = project_root.join(".base/observe/prune");
+    fs::create_dir_all(&receipts)
+        .with_context(|| format!("cannot create {}", receipts.display()))?;
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.3fZ").to_string();
+    let receipt_path = receipts.join(format!("{stamp}.json"));
+    let receipt = serde_json::json!({
+        "schema": "base.observe.prune/v1",
+        "cutoff": cutoff,
+        "dry_run": dry_run,
+        "deleted": deleted,
+        "generated_at": chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+    });
+    fs::write(
+        &receipt_path,
+        serde_json::to_string_pretty(&receipt).context("cannot encode prune receipt")?,
+    )
+    .with_context(|| format!("cannot write {}", receipt_path.display()))?;
+
+    Ok(PruneReport {
+        cutoff: cutoff.to_owned(),
+        dry_run,
+        deleted,
+        receipt: format!(".base/observe/prune/{stamp}.json"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,5 +274,42 @@ mod tests {
         write_spool(root.path(), "s1.jsonl", &[TOOL]);
         let report = ingest(root.path(), &[], Some("2026-12-03")).unwrap();
         assert_eq!(report.committed, 0);
+    }
+
+    #[test]
+    fn prune_deletes_only_older_partitions_and_writes_a_receipt() {
+        let root = tempfile::tempdir().unwrap();
+        let events = root.path().join(".base/observe/events");
+        fs::create_dir_all(&events).unwrap();
+        fs::write(events.join("2026-01-01.jsonl"), "{}\n").unwrap();
+        fs::write(events.join("2026-06-15.jsonl"), "{}\n").unwrap();
+
+        let dry = prune(root.path(), "2026-06-01", true).unwrap();
+        assert_eq!(
+            dry.deleted,
+            vec![".base/observe/events/2026-01-01.jsonl".to_owned()]
+        );
+        assert!(
+            events.join("2026-01-01.jsonl").is_file(),
+            "dry run must not delete"
+        );
+        assert!(root.path().join(&dry.receipt).is_file());
+
+        let real = prune(root.path(), "2026-06-01", false).unwrap();
+        assert_eq!(real.deleted.len(), 1);
+        assert!(!events.join("2026-01-01.jsonl").exists());
+        assert!(
+            events.join("2026-06-15.jsonl").is_file(),
+            "newer partition must survive"
+        );
+        assert!(root.path().join(&real.receipt).is_file());
+    }
+
+    #[test]
+    fn prune_on_an_empty_store_is_receipted() {
+        let root = tempfile::tempdir().unwrap();
+        let report = prune(root.path(), "2026-06-01", false).unwrap();
+        assert!(report.deleted.is_empty());
+        assert!(root.path().join(&report.receipt).is_file());
     }
 }
