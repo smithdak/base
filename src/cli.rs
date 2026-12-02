@@ -541,6 +541,27 @@ pub enum ObserveCommand {
         #[arg(long, value_name = "DATE")]
         since: Option<String>,
     },
+    /// Render the outcome metrics for a window.
+    Report {
+        /// Output format.
+        #[arg(long, value_enum, default_value_t = ReportFormat::Text)]
+        format: ReportFormat,
+
+        /// Start of the window (`YYYY-MM-DD`); defaults to 30 days ago.
+        #[arg(long, value_name = "DATE")]
+        since: Option<String>,
+
+        /// Read another checkout without writing to it.
+        #[arg(long, value_name = "PATH")]
+        repo: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ReportFormat {
+    Text,
+    Json,
+    Html,
 }
 
 #[derive(Debug, Args)]

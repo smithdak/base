@@ -216,7 +216,7 @@ Twenty verbs, one binary. Every command accepts `--json`.
 | `base canon <new\|list> [--pack <id>]` | scaffold a definition; list what composes today |
 | `base sync [--check] [--force] [--diff]` | compile workflows, guardrails, MCP, and sandboxes to active targets or preview diffs |
 | `base check [--simulate] [--expect]` | validate composition, audit context token budgets, report fidelity, or dry-run simulate pre-tool calls |
-| `base observe <ingest>` | commit secret-free spooled telemetry into the append-only observe store (`--since <date>` bounds it) |
+| `base observe <ingest\|report>` | commit secret-free spooled telemetry, or render outcome metrics as text, JSON, or HTML |
 | `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates] [--require-signed] [--public-key]` | vendor, verify pack capabilities & DSSE signatures, check updates, or upgrade a versioned pack |
 | `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet] [--remediate]` | audit a repo or org fleet, lift canon definitions, diff regressions, or emit GitOps remediation plans |
 | `base pack <new\|check\|sign>` | scaffold, validate capabilities/signatures, or Ed25519 DSSE-sign a library pack |

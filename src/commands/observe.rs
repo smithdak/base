@@ -1,8 +1,9 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 
-use crate::cli::{ObserveArgs, ObserveCommand};
+use crate::cli::{ObserveArgs, ObserveCommand, ReportFormat};
+use crate::observe::metrics::{self, EvidenceIndex, MetricsReport, Window};
 
 use super::print_json;
 
@@ -29,5 +30,145 @@ pub fn run(project_root: &Path, args: ObserveArgs, json: bool) -> Result<()> {
             );
             Ok(())
         }
+        ObserveCommand::Report {
+            format,
+            since,
+            repo,
+        } => {
+            let root: PathBuf = match repo {
+                Some(path) => crate::find_project_root(&path)?,
+                None => project_root.to_path_buf(),
+            };
+            let window = resolve_window(since.as_deref())?;
+            let events = metrics::load_events(&root)?;
+            let evidence = EvidenceIndex::scan(&root)?;
+            let generated_at = chrono::Utc::now()
+                .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                .to_string();
+            let report = metrics::compute(&events, &window, &evidence, generated_at);
+            let format = if json && format == ReportFormat::Text {
+                ReportFormat::Json
+            } else {
+                format
+            };
+            match format {
+                ReportFormat::Json => print_json(&report),
+                ReportFormat::Text => {
+                    print_text(&report);
+                    Ok(())
+                }
+                ReportFormat::Html => {
+                    println!("{}", render_html(&report));
+                    Ok(())
+                }
+            }
+        }
     }
+}
+
+fn resolve_window(since: Option<&str>) -> Result<Window> {
+    let today = chrono::Utc::now().date_naive();
+    let to = today.format("%Y-%m-%d").to_string();
+    let from = match since {
+        Some(date) => {
+            chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+                .with_context(|| format!("--since `{date}` must be YYYY-MM-DD"))?;
+            date.to_owned()
+        }
+        None => (today - chrono::Duration::days(30))
+            .format("%Y-%m-%d")
+            .to_string(),
+    };
+    if from > to {
+        bail!("--since `{from}` is after the report end `{to}`");
+    }
+    Ok(Window { from, to })
+}
+
+fn print_text(report: &MetricsReport) {
+    println!(
+        "Base observe report — {} → {}",
+        report.window.from, report.window.to
+    );
+    println!();
+    for metric in &report.metrics {
+        let label = match &metric.group {
+            Some(group) => format!("{}[{}={}]", metric.id, group.dimension, group.value),
+            None => metric.id.to_owned(),
+        };
+        let value = match metric.value {
+            Some(value) => format!("{value}"),
+            None => format!(
+                "inconclusive ({})",
+                metric.reason.unwrap_or("insufficient evidence")
+            ),
+        };
+        println!("{label:<52} {value:>24}  n={}", metric.n);
+    }
+    println!();
+    println!(
+        "diagnostics: self_asserted={} orphan={}",
+        report.diagnostics.self_asserted_events, report.diagnostics.orphan_events
+    );
+}
+
+fn render_html(report: &MetricsReport) -> String {
+    let mut out = String::new();
+    out.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">");
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
+    out.push_str("<title>Base observe report</title><style>");
+    out.push_str(
+        "body{font:16px/1.5 system-ui,sans-serif;margin:2rem;max-width:70rem;color:#1f2328}\
+         h1{font-size:1.4rem;margin:0 0 .25rem}p.window{color:#59636e;margin:0 0 1.5rem}\
+         table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem .75rem;\
+         border-bottom:1px solid #d1d9e0}td.num{text-align:right;font-variant-numeric:tabular-nums}\
+         .inconclusive{color:#9a6700}.diag{color:#59636e;margin-top:1rem;font-size:.9rem}",
+    );
+    out.push_str("</style></head><body><h1>Base observe report</h1>");
+    out.push_str(&format!(
+        "<p class=\"window\">Window {} → {}</p>",
+        escape(&report.window.from),
+        escape(&report.window.to)
+    ));
+    out.push_str("<table><thead><tr><th>Metric</th><th>Value</th><th>n</th></tr></thead><tbody>");
+    for metric in &report.metrics {
+        let label = match &metric.group {
+            Some(group) => format!(
+                "{}[{}={}]",
+                metric.id,
+                group.dimension,
+                escape(&group.value)
+            ),
+            None => metric.id.to_owned(),
+        };
+        let (cell_class, value) = match metric.value {
+            Some(value) => (" class=\"num\"", format!("{value}")),
+            None => (
+                " class=\"num inconclusive\"",
+                format!(
+                    "inconclusive ({})",
+                    escape(metric.reason.unwrap_or("insufficient evidence"))
+                ),
+            ),
+        };
+        out.push_str(&format!(
+            "<tr><td>{label}</td><td{cell_class}>{value}</td><td class=\"num\">{}</td></tr>",
+            metric.n
+        ));
+    }
+    out.push_str("</tbody></table>");
+    out.push_str(&format!(
+        "<p class=\"diag\">self_asserted={} orphan={}</p></body></html>",
+        report.diagnostics.self_asserted_events, report.diagnostics.orphan_events
+    ));
+    out
+}
+
+fn escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
