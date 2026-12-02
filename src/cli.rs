@@ -631,6 +631,20 @@ pub enum FleetCommand {
         #[arg(long, value_name = "DIR")]
         offline: Option<PathBuf>,
     },
+    /// Check the fleet against an organization policy, or plan the rollout.
+    Policy {
+        /// Check compliance (the default).
+        #[arg(long)]
+        check: bool,
+
+        /// Emit a plan-only rollout.
+        #[arg(long, conflicts_with = "check")]
+        rollout: bool,
+
+        /// Policy pack id; must match the policy file.
+        #[arg(long, value_name = "ID")]
+        pack: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]

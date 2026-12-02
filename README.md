@@ -217,7 +217,7 @@ Twenty-one verbs, one binary. Every command accepts `--json`.
 | `base sync [--check] [--force] [--diff]` | compile workflows, guardrails, MCP, and sandboxes to active targets or preview diffs |
 | `base check [--simulate] [--expect]` | validate composition, audit context token budgets, report fidelity, or dry-run simulate pre-tool calls |
 | `base observe <ingest\|report\|attribution\|prune>` | commit secret-free spooled telemetry, render outcome metrics as text/JSON/HTML, attribute rule cost against denials, or prune old event partitions |
-| `base fleet <scan\|report\|remediate>` | read organization posture, report the change since the previous scan, or plan/apply capped remediation campaigns |
+| `base fleet <scan\|report\|remediate\|policy>` | read organization posture, report the change since the previous scan, plan/apply capped remediation, or check repos against a versioned org policy |
 | `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates] [--require-signed] [--public-key]` | vendor, verify pack capabilities & DSSE signatures, check updates, or upgrade a versioned pack |
 | `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet] [--remediate]` | audit a repo or org fleet, lift canon definitions, diff regressions, or emit GitOps remediation plans |
 | `base pack <new\|check\|sign>` | scaffold, validate capabilities/signatures, or Ed25519 DSSE-sign a library pack |

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 
 use crate::cli::{FleetArgs, FleetCommand, FleetFormat};
 use crate::fleet::cache::{DEFAULT_TTL_MINUTES, scan_incremental};
@@ -153,6 +153,74 @@ pub fn run(directory: &Path, args: FleetArgs, json: bool) -> Result<()> {
                 println!();
                 println!("receipt: {receipt}");
             }
+            Ok(())
+        }
+        FleetCommand::Policy {
+            check: _check,
+            rollout,
+            pack,
+        } => {
+            let (policy, digest) = crate::fleet::policy::load(directory)?;
+            if let Some(id) = &pack
+                && *id != policy.id
+            {
+                bail!(
+                    "policy pack `{id}` not found; the policy file declares `{}`",
+                    policy.id
+                );
+            }
+            let mut snapshots = load_snapshots(directory)?;
+            let snapshot = snapshots.pop().ok_or_else(|| {
+                anyhow!(
+                    "no fleet snapshots under .base/fleet/snapshots; run `base fleet scan` first"
+                )
+            })?;
+            if rollout {
+                let mut plan = crate::fleet::policy::rollout(&snapshot, &policy, &digest);
+                crate::fleet::policy::write_receipt(directory, &mut plan)?;
+                if json {
+                    return print_json(&plan);
+                }
+                println!(
+                    "Fleet policy rollout — {} {} ({})",
+                    plan.policy.id, plan.policy.version, plan.policy.digest
+                );
+                for action in &plan.actions {
+                    println!(
+                        "{:<32} {:<18} {}",
+                        action.repo, action.action, action.detail
+                    );
+                }
+                if let Some(receipt) = &plan.receipt {
+                    println!();
+                    println!("receipt: {receipt}");
+                }
+                return Ok(());
+            }
+            let report = crate::fleet::policy::check(&snapshot, &policy, &digest);
+            if json {
+                return print_json(&report);
+            }
+            println!(
+                "Fleet policy — {} {} ({})",
+                report.policy.id, report.policy.version, report.policy.digest
+            );
+            println!();
+            for repo in &report.repos {
+                if repo.compliant {
+                    println!("{:<32} compliant", repo.repo);
+                } else {
+                    println!("{:<32} NON-COMPLIANT", repo.repo);
+                    for violation in &repo.violations {
+                        println!("  - {violation}");
+                    }
+                }
+            }
+            println!();
+            println!(
+                "summary: {} total, {} compliant, {} non-compliant",
+                report.summary.total, report.summary.compliant, report.summary.non_compliant
+            );
             Ok(())
         }
     }
