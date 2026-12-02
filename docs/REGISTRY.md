@@ -58,6 +58,10 @@ Verification checks the schema, every pack digest via the canonical tree checksu
 own `requires-base` (not only the index's copy), and the DSSE signature when keys are supplied.
 Unsigned indexes report `unsigned`, never `verified`.
 
+`--verify` always reads the project's vendored `.base/registry/index`. If `publish --index <dir>`
+wrote somewhere else, vendor it with `registry index --from <dir>` first. The `--directory` passed to
+`--from` or `--verify` must already exist.
+
 `.base/registry/index.lock` records the high-water mark. A lower `index_version` is rejected as a
 rollback; the same version with different bytes is rejected as an unpinned mutation; identical bytes
 are idempotent. An unparseable lock is an error — it is never treated as "no lock".

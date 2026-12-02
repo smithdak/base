@@ -1,0 +1,21 @@
+{
+  "schema": "base.run/v1",
+  "run": "2026-12-02-w-0085",
+  "work_item": "W-0085",
+  "runner": "dsh-probe",
+  "started_at": "2026-12-02T19:52:09.912Z",
+  "finished_at": "2026-12-02T19:52:10.106Z",
+  "outcome": "completed",
+  "exit_code": 0,
+  "events": 3,
+  "budget_usd": 1.0,
+  "dry_run": false,
+  "spent_usd": 0.0,
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "budget_exceeded": false,
+  "cost_incomplete": false,
+  "risk_tier": "medium",
+  "risk_paths": [],
+  "resumed": false
+}

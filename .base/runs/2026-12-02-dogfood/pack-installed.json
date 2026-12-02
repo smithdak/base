@@ -1,0 +1,29 @@
+{
+  "pack": "software-delivery",
+  "version": "1.2.0",
+  "schema": null,
+  "requires_base": null,
+  "dependencies": 0,
+  "checksum": null,
+  "root": ".base/packs/software-delivery",
+  "files": 18,
+  "rules": 1,
+  "agents": 3,
+  "skills": 4,
+  "stages": 5,
+  "pipelines": 1,
+  "policies": 1,
+  "verifiers": 1,
+  "knowledge": 1,
+  "capabilities": {
+    "hooks": true,
+    "verifiers": true,
+    "commands": [
+      "base"
+    ],
+    "network": false
+  },
+  "signature": {
+    "status": "unsigned"
+  }
+}

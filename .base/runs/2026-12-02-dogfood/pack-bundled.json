@@ -1,0 +1,29 @@
+{
+  "pack": "software-delivery",
+  "version": "1.2.0",
+  "schema": "base.pack/v2",
+  "requires_base": ">=3.0.0, <4.0.0",
+  "dependencies": 0,
+  "checksum": "sha256:178eaad30d1fc0f46c0c1777cccd6ab2c3e65bfe99d62c87d7f3479ec97d3352",
+  "root": "assets/packs/software-delivery",
+  "files": 18,
+  "rules": 1,
+  "agents": 3,
+  "skills": 4,
+  "stages": 5,
+  "pipelines": 1,
+  "policies": 1,
+  "verifiers": 1,
+  "knowledge": 1,
+  "capabilities": {
+    "hooks": true,
+    "verifiers": true,
+    "commands": [
+      "base"
+    ],
+    "network": false
+  },
+  "signature": {
+    "status": "unsigned"
+  }
+}

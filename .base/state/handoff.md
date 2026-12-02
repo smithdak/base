@@ -1,34 +1,29 @@
 ---
-work-item: W-0084
-run: 2026-12-02-release-rc
+work-item: W-0085
+run: 2026-12-02-dogfood
 ---
 
 # Handoff
 
-**State:** **Base v3.0.0 is cut locally** (`git tag v3.0.0`, not pushed). The release gate reports
-`ready` with `tagged: true` and no blocking failures.
+**State:** **Base v3.0.0 is cut locally** (`git tag v3.0.0`, not pushed), the release gate is `ready`,
+and `W-0085` dogfood is complete on this repository. `W-0086` is a v3.1 backlog item.
 
-## Release facts
+## Dogfood outcome
 
-- `Cargo.toml` = `3.0.0`; default `requires-base` = `">=3.0.0, <4.0.0"`.
-- Conformance goldens updated (only the requirement string changed).
-- This repository's `.base/base.toml` migrated and surfaces re-synced.
-- Changelog dated `## [3.0.0] - 2026-12-02`.
-- `scripts/release_check.py --strict-clean` → `ready`, blockers `[]`, S1–S8 pass, S4 pass, S10
-  configured (three-OS CI runs on a push).
-- S5 proven by live run `2026-12-02-w-0001`.
+Observe, fleet, pack check, registry publish/verify, and a budgeted probe run all worked at 3.0.0.
+Five friction points recorded in `.base/runs/2026-12-02-dogfood/dogfood.md`:
 
-## Next action
+1. Installed packs stay v1 (backlog `W-0086`).
+2. `registry index --verify` needs a prior `--from` vendor (documented).
+3. `--directory` must exist (documented as expected).
+4. Fleet counts worktrees as repos (expected, noted).
+5. Observe works without an `[observe]` table (no friction).
 
-`W-0085` — post-release dogfood. Start with **this repository**: adopt v3.0.0 in its own workflow,
-run observe/fleet/registry/run against it, and record friction. External repositories remain blocked
-by credentials.
+## Remaining program gaps
 
-## Still open / residual
-
-- `v3.0.0` is **not pushed**; publishing archives needs a remote.
-- Mutation/fuzz gates need native Linux CI; live GitHub fleet remains unverified.
-- Registry control-plane symlinks and `pack check`/`adopt` `requires-base` remain residual.
-- No credential is on disk.
+- The tag is local; archives/installers and three-OS CI require a push.
+- Mutation/fuzz need native Linux CI; live GitHub fleet needs credentials.
+- Residual security items from audit #2 are recorded in `docs/REGISTRY.md` and the audit report.
+- External-repository dogfood was not possible here.
 
 Resume with `.\target\debug\base.exe state context`, `base work board`, `git describe`.

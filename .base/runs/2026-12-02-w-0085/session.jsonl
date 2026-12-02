@@ -1,0 +1,3 @@
+{"schema":"base.event/v1","ts":"2026-12-02T19:52:10.085Z","type":"run.start","run":"2026-12-02-w-0085","work_item":"W-0085","attrs":{"pipeline":"dsh","runner":"dsh"}}
+{"schema":"base.event/v1","ts":"2026-12-02T19:52:10.085Z","type":"session.tool","run":"2026-12-02-w-0085","work_item":"W-0085","attrs":{"tool":"dsh","capability":"fs.read","decision":"allow"}}
+{"schema":"base.event/v1","ts":"2026-12-02T19:52:10.085Z","type":"run.end","run":"2026-12-02-w-0085","work_item":"W-0085","attrs":{"outcome":"completed"}}

@@ -1,0 +1,9 @@
+schema = "base.runner/v1"
+name = "dsh-probe"
+command = "C:/Python313/python.exe"
+args = ["D:/github/base/.agents/worktrees/dsh-8c435b37-fccf/integrations/dsh/runner.py", "--work-item", "{work_item}", "--event-file", "{event_file}", "--canon-file", "{run_dir}/canon.json", "--base", "D:/github/base/.agents/worktrees/dsh-8c435b37-fccf/target/debug/base.exe"]
+cwd = "{repo}"
+event-source = "file"
+event-file = "{run_dir}/session.jsonl"
+heartbeat-seconds = 60
+capabilities = ["fs.read"]

@@ -1,0 +1,18 @@
+{
+  "schema": "base.registry/v1",
+  "index_version": 1,
+  "updated_at": "2026-12-02T19:51:58.507Z",
+  "packs": [
+    {
+      "id": "software-delivery",
+      "versions": [
+        {
+          "version": "1.2.0",
+          "path": "packs/software-delivery/1.2.0",
+          "digest": "sha256:178eaad30d1fc0f46c0c1777cccd6ab2c3e65bfe99d62c87d7f3479ec97d3352",
+          "requires_base": ">=3.0.0, <4.0.0"
+        }
+      ]
+    }
+  ]
+}

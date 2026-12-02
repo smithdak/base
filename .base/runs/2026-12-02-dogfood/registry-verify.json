@@ -1,0 +1,20 @@
+{
+  "vendor": {
+    "source": "C:/Users/dakot/AppData/Local/Temp/dogfood-reg-0371e85e798c4f25917dc3e8c4e82c6c/index",
+    "commit": null,
+    "index_sha256": "c53fe6a32b7961aa973ae3234313edbf0ecde57512a6478687657a63d6d02264",
+    "packs": 1
+  },
+  "verify": {
+    "schema": "base.registry.verify/v1",
+    "index_version": 1,
+    "index_sha256": "c53fe6a32b7961aa973ae3234313edbf0ecde57512a6478687657a63d6d02264",
+    "packs": 1,
+    "versions": 1,
+    "signature": {
+      "status": "verified",
+      "key_id": "ed25519:5158ea35ce2136fb"
+    },
+    "lock_written": true
+  }
+}

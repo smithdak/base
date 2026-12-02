@@ -1,0 +1,10 @@
+{
+  "payloadType": "application/vnd.base.registry.index.v1+json",
+  "payload": "ewogICJzY2hlbWEiOiAiYmFzZS5yZWdpc3RyeS92MSIsCiAgImluZGV4X3ZlcnNpb24iOiAxLAogICJ1cGRhdGVkX2F0IjogIjIwMjYtMTItMDJUMTk6NTE6NTguNTA3WiIsCiAgInBhY2tzIjogWwogICAgewogICAgICAiaWQiOiAic29mdHdhcmUtZGVsaXZlcnkiLAogICAgICAidmVyc2lvbnMiOiBbCiAgICAgICAgewogICAgICAgICAgInZlcnNpb24iOiAiMS4yLjAiLAogICAgICAgICAgInBhdGgiOiAicGFja3Mvc29mdHdhcmUtZGVsaXZlcnkvMS4yLjAiLAogICAgICAgICAgImRpZ2VzdCI6ICJzaGEyNTY6MTc4ZWFhZDMwZDFmYzBmNDZjMGMxNzc3Y2NjZDZhYjJjM2U2NWJmZTk5ZDYyYzg3ZDdmMzQ3OWVjOTdkMzM1MiIsCiAgICAgICAgICAicmVxdWlyZXNfYmFzZSI6ICI+PTMuMC4wLCA8NC4wLjAiCiAgICAgICAgfQogICAgICBdCiAgICB9CiAgXQp9",
+  "signatures": [
+    {
+      "keyid": "ed25519:5158ea35ce2136fb",
+      "sig": "+Tv7FL5d2WJ9y/1qolCFJmuioC9nrt0pbddTXHvB0xlc6rkDMUGpw3uppQ0BSuxWQnJOE07BzkTta9ppjHDoAw=="
+    }
+  ]
+}

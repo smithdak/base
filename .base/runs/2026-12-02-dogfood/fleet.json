@@ -1,0 +1,140 @@
+{
+  "schema": "base.fleet/v1",
+  "org": "self",
+  "source": "offline",
+  "generated_at": "2026-12-02T19:52:18.323Z",
+  "repos": [
+    {
+      "name": "dsh-8c435b37-fccf",
+      "status": "governed",
+      "schema": 3,
+      "targets": [
+        "claude",
+        "codex",
+        "copilot",
+        "cursor",
+        "gemini",
+        "antigravity",
+        "dsh"
+      ],
+      "packs": [
+        "software-delivery"
+      ],
+      "has_lock": true
+    },
+    {
+      "name": "v3-fleet",
+      "status": "governed",
+      "schema": 3,
+      "targets": [
+        "claude",
+        "codex",
+        "copilot",
+        "cursor",
+        "gemini",
+        "antigravity"
+      ],
+      "packs": [
+        "software-delivery"
+      ],
+      "has_lock": true
+    },
+    {
+      "name": "v3-observe",
+      "status": "governed",
+      "schema": 3,
+      "targets": [
+        "claude",
+        "codex",
+        "copilot",
+        "cursor",
+        "gemini",
+        "antigravity"
+      ],
+      "packs": [
+        "software-delivery"
+      ],
+      "has_lock": true
+    },
+    {
+      "name": "v3-platform",
+      "status": "governed",
+      "schema": 3,
+      "targets": [
+        "claude",
+        "codex",
+        "copilot",
+        "cursor",
+        "gemini",
+        "antigravity"
+      ],
+      "packs": [
+        "software-delivery"
+      ],
+      "has_lock": true
+    },
+    {
+      "name": "v3-registry",
+      "status": "governed",
+      "schema": 3,
+      "targets": [
+        "claude",
+        "codex",
+        "copilot",
+        "cursor",
+        "gemini",
+        "antigravity"
+      ],
+      "packs": [
+        "software-delivery"
+      ],
+      "has_lock": true
+    },
+    {
+      "name": "v3-runtime",
+      "status": "governed",
+      "schema": 3,
+      "targets": [
+        "claude",
+        "codex",
+        "copilot",
+        "cursor",
+        "gemini",
+        "antigravity"
+      ],
+      "packs": [
+        "software-delivery"
+      ],
+      "has_lock": true
+    },
+    {
+      "name": "v3-verify",
+      "status": "governed",
+      "schema": 3,
+      "targets": [
+        "claude",
+        "codex",
+        "copilot",
+        "cursor",
+        "gemini",
+        "antigravity"
+      ],
+      "packs": [
+        "software-delivery"
+      ],
+      "has_lock": true
+    }
+  ],
+  "summary": {
+    "total": 7,
+    "governed": 7,
+    "legacy": 0,
+    "unmanaged": 0,
+    "errors": 0
+  },
+  "cache": {
+    "hits": 0,
+    "misses": 7,
+    "written": true
+  }
+}
