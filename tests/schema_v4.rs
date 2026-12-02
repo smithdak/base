@@ -87,3 +87,53 @@ fn unsupported_targets_and_downgrades_are_refused() {
     assert!(!downgrade.status.success());
     assert!(String::from_utf8_lossy(&downgrade.stderr).contains("refusing to downgrade"));
 }
+
+#[test]
+fn upgrade_with_an_adopted_pack_is_idempotent() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    assert!(
+        base(project.path(), home.path(), &["init", "--project"])
+            .status
+            .success()
+    );
+    let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join(".base/packs");
+    let adopted = base(
+        project.path(),
+        home.path(),
+        &[
+            "adopt",
+            "software-delivery",
+            "--from",
+            packs.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        adopted.status.success(),
+        "adopt failed: {}",
+        String::from_utf8_lossy(&adopted.stderr)
+    );
+
+    let first = base(
+        project.path(),
+        home.path(),
+        &["upgrade", "--to", "4", "--json"],
+    );
+    assert!(
+        first.status.success(),
+        "first upgrade failed: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let second = base(
+        project.path(),
+        home.path(),
+        &["upgrade", "--to", "4", "--json"],
+    );
+    assert!(
+        second.status.success(),
+        "v4 load must hydrate the lockfile: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&second.stdout).expect("json");
+    assert_eq!(report["already_upgraded"], true);
+}

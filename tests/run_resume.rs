@@ -129,3 +129,53 @@ fn crash_then_resume_appends_and_deduplicates() {
     assert!(!again.status.success());
     assert!(String::from_utf8_lossy(&again.stderr).contains("already completed"));
 }
+
+#[test]
+fn resume_carries_spend_from_a_stdout_runner() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let item = setup(project.path(), home.path());
+
+    fs::write(
+        project.path().join(".base/runners/stdout.toml"),
+        format!(
+            "schema = \"base.runner/v1\"\nname = \"stdout\"\ncommand = \"{}\"\n\
+             args = [\"{}\", \"--work-item\", \"{{work_item}}\", \"--scenario\", \"usd4\"]\n\
+             cwd = \"{{repo}}\"\nevent-source = \"stdout\"\nheartbeat-seconds = 30\ncapabilities = [\"fs.read\"]\n",
+            python(),
+            script()
+        ),
+    )
+    .unwrap();
+
+    let first = base(
+        project.path(),
+        home.path(),
+        &[
+            "run", "start", &item, "--runner", "stdout", "--budget", "5", "--json",
+        ],
+    );
+    assert!(!first.status.success());
+    let first: serde_json::Value = serde_json::from_slice(&first.stdout).expect("json");
+    assert_eq!(first["spent_usd"], 4.0);
+    let run = first["run"].as_str().unwrap().to_owned();
+
+    let resumed = base(
+        project.path(),
+        home.path(),
+        &[
+            "run", "resume", &run, "--runner", "ok", "--budget", "5", "--json",
+        ],
+    );
+    assert!(
+        resumed.status.success(),
+        "resume failed: {}",
+        String::from_utf8_lossy(&resumed.stderr)
+    );
+    let resumed: serde_json::Value = serde_json::from_slice(&resumed.stdout).expect("json");
+    assert_eq!(resumed["outcome"], "completed");
+    assert_eq!(
+        resumed["spent_usd"], 4.0,
+        "prior spend must not reset on resume"
+    );
+}

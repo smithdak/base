@@ -248,6 +248,9 @@ pub fn upgrade_manifest_v2(root: &Path) -> Result<String> {
 /// Write (or replace) the `checksum:` line in `pack.md` and return the sealed value.
 pub fn seal_manifest(root: &Path) -> Result<String> {
     let path = root.join("pack.md");
+    // Validate the whole tree first: a path error after the checksum-stripping write would leave a
+    // previously sealed pack unsealed.
+    collect_files(root)?;
     let source = crate::integrity::read_to_string_no_link(&path)
         .with_context(|| format!("cannot read pack manifest {}", path.display()))?;
     let (frontmatter, body) = split_frontmatter(&source)

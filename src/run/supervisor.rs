@@ -101,14 +101,14 @@ impl Meter {
             .get("tokens_in")
             .and_then(serde_json::Value::as_u64)
         {
-            self.tokens_in += value;
+            self.tokens_in = self.tokens_in.saturating_add(value);
         }
         if let Some(value) = event
             .attrs
             .get("tokens_out")
             .and_then(serde_json::Value::as_u64)
         {
-            self.tokens_out += value;
+            self.tokens_out = self.tokens_out.saturating_add(value);
         }
         match event.attrs.get("usd") {
             Some(value) => {
@@ -116,13 +116,62 @@ impl Meter {
                     .as_f64()
                     .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
                 {
-                    Some(usd) => self.spent += usd,
+                    Some(usd) if usd.is_finite() && usd >= 0.0 => self.spent += usd,
+                    Some(_) => {
+                        return Err("cost.tick usd must be finite and non-negative".to_owned());
+                    }
                     None => self.cost_incomplete = true,
                 }
             }
             None => self.cost_incomplete = true,
         }
         Ok(())
+    }
+}
+
+/// Terminate the runner and its descendants. The direct child alone is not enough: a shell-out
+/// runner leaves grandchildren spending after the cap breach.
+pub fn kill_pid_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    #[cfg(unix)]
+    {
+        use std::collections::HashMap;
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        if let Ok(output) = std::process::Command::new("ps")
+            .args(["-eo", "pid=,ppid="])
+            .output()
+        {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                let mut parts = line.split_whitespace();
+                if let (Some(child), Some(parent)) = (parts.next(), parts.next())
+                    && let (Ok(child), Ok(parent)) = (child.parse::<u32>(), parent.parse::<u32>())
+                {
+                    children.entry(parent).or_default().push(child);
+                }
+            }
+        }
+        let mut stack = vec![pid];
+        let mut descendants = vec![pid];
+        while let Some(current) = stack.pop() {
+            if let Some(next) = children.get(&current) {
+                stack.extend(next.iter().copied());
+                descendants.extend(next.iter().copied());
+            }
+        }
+        for target in descendants {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &target.to_string()])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
     }
 }
 
@@ -278,10 +327,23 @@ fn attempt(
         }
     }
 
+    if resume {
+        // Carry prior spend so a resumed run cannot re-spend the cap; stdout runners have no event
+        // file to replay, so the receipt totals are the only record of the first attempt.
+        meter.spent = meter.spent.max(receipt.spent_usd);
+        meter.tokens_in = meter.tokens_in.max(receipt.tokens_in);
+        meter.tokens_out = meter.tokens_out.max(receipt.tokens_out);
+        meter.events = meter.events.max(receipt.events);
+        meter.cost_incomplete |= receipt.cost_incomplete;
+    }
+
     let mut command = protocol::child_command(descriptor, &context)?;
     let mut child = command
         .spawn()
         .with_context(|| format!("cannot spawn runner `{}`", receipt.runner))?;
+    let pid = child.id();
+    let pid_path = run_dir.join("run.pid");
+    let _ = fs::write(&pid_path, format!("{pid}\n"));
 
     let (sender, receiver) = mpsc::channel::<String>();
     if let Some(stdout) = child.stdout.take() {
@@ -293,13 +355,14 @@ fn attempt(
             }
         });
     }
-    let stderr_thread = child.stderr.take().map(|stderr| {
+    let (stderr_sender, stderr_receiver) = mpsc::channel::<String>();
+    if let Some(stderr) = child.stderr.take() {
         thread::spawn(move || {
             let mut captured = Vec::new();
             let _ = stderr.take(64 * 1024).read_to_end(&mut captured);
-            String::from_utf8_lossy(&captured).trim().to_owned()
-        })
-    });
+            let _ = stderr_sender.send(String::from_utf8_lossy(&captured).trim().to_owned());
+        });
+    }
 
     let started = Instant::now();
     let mut parse_error: Option<String> = None;
@@ -336,11 +399,12 @@ fn attempt(
     }
 
     let exit = if breach.is_some() {
-        let _ = child.kill();
+        kill_pid_tree(pid);
         child.wait().ok()
     } else {
         child.wait().ok()
     };
+    let _ = fs::remove_file(&pid_path);
 
     while let Ok(line) = receiver.try_recv() {
         let _ = meter.ingest(&line);
@@ -354,8 +418,8 @@ fn attempt(
         }
     }
 
-    let stderr = stderr_thread
-        .map(|handle| handle.join().unwrap_or_default())
+    let stderr = stderr_receiver
+        .recv_timeout(Duration::from_secs(2))
         .unwrap_or_default();
 
     let (outcome, budget_exceeded, reason) = if let Some(error) = parse_error {
@@ -383,6 +447,20 @@ fn attempt(
     receipt.cost_incomplete = meter.cost_incomplete;
     receipt.reason = reason;
     receipt.budget_usd = Some(caps.usd);
+
+    // An operator abort wins over the supervisor's own final write: never rewrite an aborted run
+    // as completed after the runner happened to exit.
+    if run_dir.join("aborted").is_file() {
+        receipt.outcome = "aborted".to_owned();
+        receipt.finished_at = Some(now());
+        if receipt.reason.is_none() {
+            receipt.reason = Some("aborted by operator".to_owned());
+        }
+        receipt.budget_exceeded = false;
+        write_receipt(&run_dir, &receipt)?;
+        return Ok(receipt);
+    }
+
     write_receipt(&run_dir, &receipt)?;
     Ok(receipt)
 }
@@ -479,6 +557,16 @@ pub fn abort(root: &Path, run: &str, reason: Option<&str>) -> Result<RunReceipt>
             receipt.outcome
         );
     }
+    // The kill switch must actually kill: the supervisor records its pid at spawn.
+    if let Ok(text) = fs::read_to_string(run_dir.join("run.pid"))
+        && let Ok(pid) = text.trim().parse::<u32>()
+    {
+        kill_pid_tree(pid);
+    }
+    let marker = run_dir.join("aborted");
+    fs::write(&marker, reason.unwrap_or("aborted by operator"))
+        .with_context(|| format!("cannot write {}", marker.display()))?;
+
     receipt.outcome = "aborted".to_owned();
     receipt.finished_at = Some(now());
     receipt.reason = reason.map(str::to_owned);
@@ -496,7 +584,14 @@ fn read_receipt(run_dir: &Path) -> Result<RunReceipt> {
 fn write_receipt(run_dir: &Path, receipt: &RunReceipt) -> Result<()> {
     let path = run_dir.join("run.json");
     let text = serde_json::to_string_pretty(receipt).context("cannot encode run receipt")?;
-    fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?;
+    let temporary = run_dir.join("run.json.tmp");
+    fs::write(&temporary, text).with_context(|| format!("cannot write {}", temporary.display()))?;
+    if fs::rename(&temporary, &path).is_err() {
+        // Windows refuses to rename over an existing file.
+        let _ = fs::remove_file(&path);
+        fs::rename(&temporary, &path)
+            .with_context(|| format!("cannot replace {}", path.display()))?;
+    }
     Ok(())
 }
 

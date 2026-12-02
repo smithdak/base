@@ -5,7 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
 use super::event::{Event, compute_id};
@@ -49,6 +49,7 @@ pub fn ingest(
 
     for file in files {
         report.files += 1;
+        let mut file_problems = 0usize;
         let text = fs::read_to_string(&file)
             .with_context(|| format!("cannot read spool {}", file.display()))?;
         for line in text.lines() {
@@ -59,11 +60,13 @@ pub fn ingest(
                 Ok(event) => event,
                 Err(_) => {
                     report.malformed += 1;
+                    file_problems += 1;
                     continue;
                 }
             };
             if event.validate().is_err() {
                 report.rejected += 1;
+                file_problems += 1;
                 continue;
             }
             if let Some(since) = since
@@ -80,6 +83,18 @@ pub fn ingest(
             }
             event.id = compute_id(&event)?;
             let date = event.date().to_owned();
+            for relative in [
+                ".base/observe/events".to_owned(),
+                format!(".base/observe/events/{date}.jsonl"),
+            ] {
+                if let crate::integrity::RelativePathState::LinkOrReparse(path) =
+                    crate::integrity::probe_relative_path(project_root, &relative)?
+                {
+                    bail!(
+                        "refusing to write observe events through a symlink/reparse point: {path}"
+                    );
+                }
+            }
             let ids = seen
                 .entry(date.clone())
                 .or_insert_with(|| existing_ids(&events_root, &date));
@@ -89,6 +104,11 @@ pub fn ingest(
             }
             append_event(&events_root, &date, &event)?;
             report.committed += 1;
+        }
+        // Mark the spool file consumed so a later prune cannot be undone by re-ingesting it.
+        if file_problems == 0 {
+            let done = file.with_extension("jsonl.done");
+            let _ = fs::rename(&file, done);
         }
     }
     Ok(report)
@@ -134,7 +154,12 @@ pub struct PruneReport {
 /// Delete whole event partitions strictly older than `cutoff`, and rollups for months strictly
 /// before it. Never deletes the cutoff partition itself, so a mid-month retention boundary is safe.
 pub fn prune(project_root: &Path, cutoff: &str, dry_run: bool) -> Result<PruneReport> {
-    chrono::NaiveDate::parse_from_str(cutoff, "%Y-%m-%d")
+    // chrono's `%Y-%m-%d` accepts variable-width components; require the canonical form so a
+    // `date +%y-%m-%d` cutoff cannot silently compare as a string or panic on slicing.
+    if cutoff.len() != 10 {
+        bail!("cutoff `{cutoff}` must be YYYY-MM-DD");
+    }
+    let cutoff_date = chrono::NaiveDate::parse_from_str(cutoff, "%Y-%m-%d")
         .with_context(|| format!("cutoff `{cutoff}` must be YYYY-MM-DD"))?;
     let mut deleted = Vec::new();
 
@@ -151,10 +176,20 @@ pub fn prune(project_root: &Path, cutoff: &str, dry_run: bool) -> Result<PruneRe
             let Some(stem) = file.file_stem().and_then(|stem| stem.to_str()) else {
                 continue;
             };
-            if chrono::NaiveDate::parse_from_str(stem, "%Y-%m-%d").is_err() || stem >= cutoff {
+            let Ok(partition) = chrono::NaiveDate::parse_from_str(stem, "%Y-%m-%d") else {
+                continue;
+            };
+            if stem.len() != 10 || partition >= cutoff_date {
                 continue;
             }
-            deleted.push(format!(".base/observe/events/{stem}.jsonl"));
+            let relative = format!(".base/observe/events/{stem}.jsonl");
+            if matches!(
+                crate::integrity::probe_relative_path(project_root, &relative)?,
+                crate::integrity::RelativePathState::LinkOrReparse(_)
+            ) {
+                continue;
+            }
+            deleted.push(relative);
             if !dry_run {
                 fs::remove_file(&file)
                     .with_context(|| format!("cannot remove {}", file.display()))?;
@@ -164,7 +199,7 @@ pub fn prune(project_root: &Path, cutoff: &str, dry_run: bool) -> Result<PruneRe
 
     let rollups = project_root.join(".base/observe/rollups");
     if rollups.is_dir() {
-        let cutoff_month = &cutoff[..7];
+        let cutoff_month = cutoff_date.format("%Y-%m").to_string();
         let mut files: Vec<PathBuf> = fs::read_dir(&rollups)
             .with_context(|| format!("cannot read {}", rollups.display()))?
             .filter_map(Result::ok)
@@ -176,12 +211,20 @@ pub fn prune(project_root: &Path, cutoff: &str, dry_run: bool) -> Result<PruneRe
             let Some(stem) = file.file_stem().and_then(|stem| stem.to_str()) else {
                 continue;
             };
-            if stem.len() == 7 && stem < cutoff_month {
-                deleted.push(format!(".base/observe/rollups/{stem}.json"));
-                if !dry_run {
-                    fs::remove_file(&file)
-                        .with_context(|| format!("cannot remove {}", file.display()))?;
-                }
+            if stem.len() != 7 || stem >= cutoff_month.as_str() {
+                continue;
+            }
+            let relative = format!(".base/observe/rollups/{stem}.json");
+            if matches!(
+                crate::integrity::probe_relative_path(project_root, &relative)?,
+                crate::integrity::RelativePathState::LinkOrReparse(_)
+            ) {
+                continue;
+            }
+            deleted.push(relative);
+            if !dry_run {
+                fs::remove_file(&file)
+                    .with_context(|| format!("cannot remove {}", file.display()))?;
             }
         }
     }
@@ -247,8 +290,9 @@ mod tests {
         }
 
         let second = ingest(root.path(), &[".env".to_owned()], None).unwrap();
+        assert_eq!(second.files, 0, "the spool file was consumed");
         assert_eq!(second.committed, 0);
-        assert_eq!(second.duplicates, 2);
+        assert_eq!(second.duplicates, 0);
     }
 
     #[test]

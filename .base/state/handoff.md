@@ -1,32 +1,38 @@
 ---
-work-item: W-0081
-run: 2026-12-02-schema-v4
+work-item: W-0082
+run: 2026-12-02-audit-2
 ---
 
 # Handoff
 
-**State:** `W-0081` (schema v4) is implemented. Next: adversarial audit #2, docs, then release — which
-remains blocked by unverified S5.
+**State:** `W-0082` is in `review`. The audit found one critical and six high defects; all are fixed
+with regressions, and the residuals are recorded.
 
-## Landed this round
+## Fixed this round
 
-- Config v4 tables (`observe` + pricing, `fleet`, `run` + runners/risk-tiers, `budget`, `registry`)
-  with `deny_unknown_fields` and round-tripping through the intent view.
-- `base upgrade --to 4`: atomic, idempotent, rewrites `requires-base` to `>=3.0.0, <4.0.0`, writes
-  `[observe] enabled = false`, never enables fleet or run.
-- Verifier Pass (258 tests).
+- **Critical**: budget kill now terminates the runner's descendants; the stderr reader has a timeout.
+- **High**: `run abort` kills a live runner and the aborted receipt wins over the final write.
+- **High**: resume carries prior spend for stdout runners.
+- **High**: token overflow saturates instead of panicking; negative USD is rejected.
+- **High**: prune parses dates (a `26-1-1` cutoff no longer deletes newer partitions or panics).
+- **High**: schema v4 hydrates `.base/base.lock`.
+- **High**: `[observe] enabled = false` refuses ingest/report; redaction fails closed on non-string
+  paths and honours `[observe] redact-paths`.
+- **Mediums**: configured `[budget]` narrowing, risk-path normalization, retention/spool drain,
+  registry path traversal, fail-closed index lock, pack-manifest `requires-base` on verify, atomic
+  vendor and seal.
 
-## Deferred with a reason
+Audit report: `.base/runs/2026-12-02-audit-2/audit.md`. Verifier Pass (262 tests).
 
-`[run].default-runner` and `[budget]` consumption in `base run` waits for the 3.0.0 version bump
-(`W-0084`); v4's contract requirement is intentionally incompatible with this 2.0.0 dev binary.
+## Residual risk (recorded, not fixed)
+
+Registry control-plane symlinks; `pack check`/`adopt` not enforcing `requires-base`; partial observe
+symlink coverage; live DSH and live GitHub unverified.
 
 ## Next action
 
-1. `W-0082` — adversarial audit #2 across the full surface (red-team the new verbs, sealed packs,
-   registry trust, run supervisor, redaction).
-2. `W-0083` docs/changelog; `W-0084` release (blocked by S5); `W-0085` dogfood.
-3. Still open: `W-0052`/`W-0053` native Linux CI; live GitHub unverified; low-risk auto-approval
-   deferred; observe ingest throughput follow-up.
+1. `W-0083` — docs, changelog, migration guide for v3.
+2. `W-0084` — release v3.0.0 (**blocked by unverified S5**); `W-0085` post-release dogfood.
+3. Still open: `W-0052`/`W-0053` native Linux CI; low-risk stage-gate auto-approval deferred.
 
 Resume with `.\target\debug\base.exe state context`, `base work board`, `git log --oneline -3`.

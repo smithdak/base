@@ -11,11 +11,12 @@ pub fn run(project_root: &Path, args: ObserveArgs, json: bool) -> Result<()> {
     match args.command {
         ObserveCommand::Ingest { since } => {
             let config = crate::config::Config::load(project_root)?;
-            let report = crate::observe::store::ingest(
-                project_root,
-                &config.security.deny_read_paths,
-                since.as_deref(),
-            )?;
+            ensure_observe_enabled(&config)?;
+            let mut deny = config.security.deny_read_paths.clone();
+            if let Some(observe) = &config.observe {
+                deny.extend(observe.redact_paths.iter().cloned());
+            }
+            let report = crate::observe::store::ingest(project_root, &deny, since.as_deref())?;
             if json {
                 return print_json(&report);
             }
@@ -35,6 +36,8 @@ pub fn run(project_root: &Path, args: ObserveArgs, json: bool) -> Result<()> {
             since,
             repo,
         } => {
+            let config = crate::config::Config::load(project_root)?;
+            ensure_observe_enabled(&config)?;
             let root: PathBuf = match repo {
                 Some(path) => crate::find_project_root(&path)?,
                 None => project_root.to_path_buf(),
@@ -65,6 +68,7 @@ pub fn run(project_root: &Path, args: ObserveArgs, json: bool) -> Result<()> {
         }
         ObserveCommand::Attribution { rule } => {
             let config = crate::config::Config::load(project_root)?;
+            ensure_observe_enabled(&config)?;
             let canon = crate::canon::Canon::load(&crate::base_home()?, project_root, &config)?;
             let window = resolve_window(None)?;
             let events = metrics::load_events(project_root)?;
@@ -85,10 +89,17 @@ pub fn run(project_root: &Path, args: ObserveArgs, json: bool) -> Result<()> {
             Ok(())
         }
         ObserveCommand::Prune { before, dry_run } => {
+            let config = crate::config::Config::load(project_root)?;
+            let retention_days = config
+                .observe
+                .as_ref()
+                .and_then(|observe| observe.retention_days)
+                .unwrap_or(90);
             let cutoff = before.unwrap_or_else(|| {
-                (chrono::Utc::now().date_naive() - chrono::Duration::days(90))
-                    .format("%Y-%m-%d")
-                    .to_string()
+                (chrono::Utc::now().date_naive()
+                    - chrono::Duration::days(i64::from(retention_days)))
+                .format("%Y-%m-%d")
+                .to_string()
             });
             let report = crate::observe::store::prune(project_root, &cutoff, dry_run)?;
             if json {
@@ -112,6 +123,15 @@ pub fn run(project_root: &Path, args: ObserveArgs, json: bool) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn ensure_observe_enabled(config: &crate::config::Config) -> Result<()> {
+    if config.observe.as_ref().and_then(|observe| observe.enabled) == Some(false) {
+        bail!(
+            "observe is disabled in `.base/base.toml` (`[observe] enabled = false`); set `enabled = true` to collect or report telemetry"
+        );
+    }
+    Ok(())
 }
 
 fn print_attribution(report: &crate::observe::attribution::AttributionReport) {

@@ -31,6 +31,10 @@ fn script() -> String {
 }
 
 fn setup(project: &Path, home: &Path, scenario: &str) -> String {
+    setup_extra(project, home, scenario, "")
+}
+
+fn setup_extra(project: &Path, home: &Path, scenario: &str, extra: &str) -> String {
     assert!(base(project, home, &["init", "--project"]).status.success());
     assert!(
         base(project, home, &["work", "new", "Budget test", "--json"])
@@ -43,7 +47,7 @@ fn setup(project: &Path, home: &Path, scenario: &str) -> String {
         runners.join("scripted.toml"),
         format!(
             "schema = \"base.runner/v1\"\nname = \"scripted\"\ncommand = \"{}\"\n\
-             args = [\"{}\", \"--work-item\", \"{{work_item}}\", \"--event-file\", \"{{event_file}}\", \"--scenario\", \"{scenario}\"]\n\
+             args = [\"{}\", \"--work-item\", \"{{work_item}}\", \"--event-file\", \"{{event_file}}\", \"--scenario\", \"{scenario}\"{extra}]\n\
              cwd = \"{{repo}}\"\nevent-source = \"file\"\nevent-file = \"{{run_dir}}/session.jsonl\"\n\
              heartbeat-seconds = 30\ncapabilities = [\"fs.read\"]\n",
             python(),
@@ -144,4 +148,115 @@ fn missing_usd_pricing_is_flagged_not_invented() {
     assert_eq!(receipt["outcome"], "completed");
     assert_eq!(receipt["cost_incomplete"], true);
     assert_eq!(receipt["spent_usd"], 0.0);
+}
+
+#[test]
+fn negative_cost_is_rejected_not_credited() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let item = setup(project.path(), home.path(), "negative");
+
+    let output = base(
+        project.path(),
+        home.path(),
+        &[
+            "run", "start", &item, "--runner", "scripted", "--budget", "5", "--json",
+        ],
+    );
+    assert!(!output.status.success());
+    let receipt: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["outcome"], "failure");
+    assert!(
+        receipt["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("non-negative"),
+        "receipt: {receipt}"
+    );
+}
+
+#[test]
+fn huge_token_counts_do_not_panic_the_supervisor() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let item = setup(project.path(), home.path(), "overflow");
+
+    let output = base(
+        project.path(),
+        home.path(),
+        &[
+            "run", "start", &item, "--runner", "scripted", "--budget", "5", "--json",
+        ],
+    );
+    assert!(
+        output.status.code() != Some(101),
+        "the supervisor must not panic: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success());
+    let receipt: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["tokens_in"], u64::MAX);
+}
+
+#[test]
+fn a_descendant_does_not_survive_the_budget_kill() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let marker = project.path().join("survived.txt");
+    let marker_arg = marker.to_string_lossy().replace('\\', "/");
+    let item = setup_extra(
+        project.path(),
+        home.path(),
+        "tree",
+        &format!(", \"--marker\", \"{marker_arg}\""),
+    );
+
+    let started = Instant::now();
+    let output = base(
+        project.path(),
+        home.path(),
+        &[
+            "run", "start", &item, "--runner", "scripted", "--budget", "1", "--json",
+        ],
+    );
+    let elapsed = started.elapsed();
+    assert!(!output.status.success());
+    assert!(
+        elapsed.as_secs() < 10,
+        "the supervisor waited for the descendant: {elapsed:?}"
+    );
+
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    assert!(
+        !marker.exists(),
+        "a descendant wrote its marker after the budget kill"
+    );
+}
+#[test]
+fn configured_budget_narrows_the_flag_and_default_runner_is_used() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let item = setup(project.path(), home.path(), "ok");
+
+    let config_path = project.path().join(".base/base.toml");
+    let mut config = fs::read_to_string(&config_path).unwrap();
+    config.push_str("\n[run]\ndefault-runner = \"scripted\"\n\n[budget]\nmax-usd = 0.1\n");
+    fs::write(&config_path, config).unwrap();
+
+    let output = base(
+        project.path(),
+        home.path(),
+        &["run", "start", &item, "--budget", "100", "--json"],
+    );
+    assert!(
+        output.status.success(),
+        "start failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let receipt: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["runner"], "scripted");
+    assert_eq!(
+        receipt["budget_usd"], 0.1,
+        "the flag must narrow to the configured cap, never raise it"
+    );
 }

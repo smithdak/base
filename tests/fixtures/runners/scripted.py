@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -11,6 +12,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--work-item", required=True)
 parser.add_argument("--scenario", default="ok")
 parser.add_argument("--event-file")
+parser.add_argument("--marker")
 args = parser.parse_args()
 
 work_item = args.work_item
@@ -60,7 +62,7 @@ events = [
 if args.scenario == "crash":
     events = events[:1]
 
-if args.scenario in ("spend", "tokens"):
+if args.scenario in ("spend", "tokens", "tree"):
     cost = {
         "schema": "base.event/v1",
         "ts": "2026-12-02T12:00:01.500Z",
@@ -74,9 +76,49 @@ if args.scenario in ("spend", "tokens"):
             "source": "measured",
         },
     }
-    if args.scenario == "spend":
+    if args.scenario in ("spend", "tree"):
         cost["attrs"]["usd"] = 6.0
     events.insert(1, cost)
+
+if args.scenario == "usd4":
+    events.insert(
+        1,
+        {
+            "schema": "base.event/v1",
+            "ts": "2026-12-02T12:00:01.500Z",
+            "type": "cost.tick",
+            "run": "scripted-run",
+            "work_item": work_item,
+            "attrs": {"usd": 4.0, "source": "measured"},
+        },
+    )
+
+if args.scenario == "negative":
+    events.insert(
+        1,
+        {
+            "schema": "base.event/v1",
+            "ts": "2026-12-02T12:00:01.500Z",
+            "type": "cost.tick",
+            "run": "scripted-run",
+            "work_item": work_item,
+            "attrs": {"usd": -1000.0, "source": "measured"},
+        },
+    )
+
+if args.scenario == "overflow":
+    for offset in range(2):
+        events.insert(
+            1 + offset,
+            {
+                "schema": "base.event/v1",
+                "ts": "2026-12-02T12:00:01.500Z",
+                "type": "cost.tick",
+                "run": "scripted-run",
+                "work_item": work_item,
+                "attrs": {"tokens_in": 18446744073709551615, "source": "measured"},
+            },
+        )
 
 lines = [json.dumps(event, separators=(",", ":")) for event in events]
 if args.event_file:
@@ -86,8 +128,22 @@ if args.event_file:
 else:
     print("\n".join(lines))
 
-if args.scenario == "crash":
+if args.scenario in ("crash", "usd4"):
     sys.exit(30)
+if args.scenario == "tree":
+    # A descendant that outlives the direct child: the supervisor must kill the whole tree.
+    if args.marker:
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import time; time.sleep(5); open(r'%s','w').write('survived')"
+                % args.marker,
+            ]
+        )
+    time.sleep(30)
+if args.scenario == "sleepy":
+    time.sleep(8)
 if args.scenario == "spend":
     time.sleep(30)
 if args.scenario == "budget":

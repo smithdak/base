@@ -103,6 +103,12 @@ pub fn vendor(source: &Path, directory: &Path) -> Result<VendorReport> {
     if !index.is_file() {
         bail!("registry source `{}` has no index.json", source.display());
     }
+    // Validate the source before touching the previously vendored index: a bad source must not
+    // destroy a good one.
+    let bytes = fs::read(&index).context("cannot read source index.json")?;
+    let parsed: RegistryIndex = serde_json::from_slice(&bytes).context("invalid index.json")?;
+    validate_index(&parsed)?;
+
     let target = index_root(directory);
     if target.exists() {
         fs::remove_dir_all(&target)
@@ -133,8 +139,6 @@ pub fn vendor(source: &Path, directory: &Path) -> Result<VendorReport> {
         }
     }
     let bytes = fs::read(&index).context("cannot read source index.json")?;
-    let parsed: RegistryIndex = serde_json::from_slice(&bytes).context("invalid index.json")?;
-    validate_index(&parsed)?;
     Ok(VendorReport {
         source: source.display().to_string().replace('\\', "/"),
         commit: git_head(source),
@@ -182,6 +186,15 @@ fn validate_index(index: &RegistryIndex) -> Result<()> {
                     "pack `{}` version `{}` has an invalid path",
                     pack.id,
                     version.version
+                );
+            }
+            let expected = format!("packs/{}/{}", pack.id, version.version);
+            if version.path != expected {
+                bail!(
+                    "pack `{}` version `{}` path must be `{expected}`, got `{}`",
+                    pack.id,
+                    version.version,
+                    version.path
                 );
             }
             let hex = version.digest.strip_prefix("sha256:").unwrap_or_default();
@@ -245,6 +258,22 @@ pub fn verify(directory: &Path, public_keys: &[String]) -> Result<VerifyReport> 
                     version.version,
                     dir.display()
                 )),
+            }
+            // Trust the pack's own manifest, not only the index's copy of the requirement.
+            if let Ok(manifest) = crate::pack::read_manifest(&dir)
+                && let Some(requirement) = &manifest.requires_base
+            {
+                match semver::VersionReq::parse(requirement) {
+                    Ok(parsed) if parsed.matches(&current) => {}
+                    Ok(_) => issues.push(format!(
+                        "pack `{}@{}` manifest requires base `{requirement}`, current is {current}",
+                        pack.id, version.version
+                    )),
+                    Err(_) => issues.push(format!(
+                        "pack `{}@{}` manifest has invalid requires-base `{requirement}`",
+                        pack.id, version.version
+                    )),
+                }
             }
             if let Some(requirement) = &version.requires_base {
                 match semver::VersionReq::parse(requirement) {
@@ -339,7 +368,14 @@ fn read_lock(directory: &Path) -> Result<Option<IndexLock>> {
     }
     let text =
         fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
-    Ok(serde_json::from_str(&text).ok())
+    serde_json::from_str(&text)
+        .with_context(|| {
+            format!(
+                "invalid index lock {}; restore it from git or delete it deliberately (deleting resets the anti-rollback high-water mark)",
+                path.display()
+            )
+        })
+        .map(Some)
 }
 
 fn write_lock(directory: &Path, lock: &IndexLock) -> Result<()> {

@@ -1,7 +1,7 @@
 //! W-0075 integration: start, receipt, status, dry-run, abort.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 use tempfile::TempDir;
@@ -225,4 +225,79 @@ fn abort_refuses_finished_runs_and_marks_incomplete_ones() {
     assert_eq!(aborted["reason"], "test abort");
 }
 
-fn _unused(_: PathBuf) {}
+#[test]
+fn abort_kills_a_live_runner_and_the_receipt_stays_aborted() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let item = setup(project.path(), home.path());
+
+    let sleepy = project.path().join(".base/runners/sleepy.toml");
+    fs::write(
+        &sleepy,
+        format!(
+            "schema = \"base.runner/v1\"\nname = \"sleepy\"\ncommand = \"{}\"\n\
+             args = [\"{}\", \"--work-item\", \"{{work_item}}\", \"--event-file\", \"{{event_file}}\", \"--scenario\", \"sleepy\"]\n\
+             cwd = \"{{repo}}\"\nevent-source = \"file\"\nevent-file = \"{{run_dir}}/session.jsonl\"\n\
+             heartbeat-seconds = 30\ncapabilities = [\"fs.read\"]\n",
+            python(),
+            script()
+        ),
+    )
+    .unwrap();
+
+    let starter = Command::new(env!("CARGO_BIN_EXE_base"))
+        .arg("--directory")
+        .arg(project.path())
+        .args([
+            "run", "start", &item, "--runner", "sleepy", "--budget", "5", "--json",
+        ])
+        .env("BASE_HOME", home.path())
+        .env_remove("BASE_SESSION")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("start spawns");
+
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let runs = project.path().join(".base/runs");
+    let slug = fs::read_dir(&runs)
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .expect("a run folder exists");
+
+    let aborted = base(
+        project.path(),
+        home.path(),
+        &[
+            "run",
+            "abort",
+            &slug,
+            "--reason",
+            "operator kill switch",
+            "--json",
+        ],
+    );
+    assert!(
+        aborted.status.success(),
+        "abort failed: {}",
+        String::from_utf8_lossy(&aborted.stderr)
+    );
+
+    let started = starter.wait_with_output().expect("start finishes");
+    assert!(
+        !started.status.success(),
+        "an aborted run must exit non-zero"
+    );
+
+    let receipt: serde_json::Value = serde_json::from_slice(
+        &fs::read(runs.join(&slug).join("run.json")).expect("receipt exists"),
+    )
+    .expect("receipt json");
+    assert_eq!(
+        receipt["outcome"], "aborted",
+        "the supervisor overwrote the abort: {receipt}"
+    );
+    assert!(receipt["finished_at"].is_string());
+}

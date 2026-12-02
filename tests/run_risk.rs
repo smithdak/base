@@ -169,3 +169,40 @@ fn low_and_unknown_scopes_are_recorded() {
         "an unknown scope must never default to low"
     );
 }
+
+#[test]
+fn traversal_and_absolute_spellings_fail_closed_as_high() {
+    let project = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let items = setup(project.path(), home.path());
+
+    for spelling in [
+        "docs/../.github/workflows/ci.yml",
+        "C:/Users/example/.github/workflows/ci.yml",
+        "/etc/.github/workflows/ci.yml",
+        ".github\\workflows\\ci.yml",
+    ] {
+        let refused = base(
+            project.path(),
+            home.path(),
+            &[
+                "run",
+                "start",
+                &items[0],
+                "--runner",
+                "scripted",
+                "--budget",
+                "5",
+                "--risk-path",
+                spelling,
+                "--dry-run",
+            ],
+        );
+        assert!(
+            !refused.status.success(),
+            "spelling `{spelling}` should be high-risk: {}",
+            String::from_utf8_lossy(&refused.stderr)
+        );
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("high-risk"));
+    }
+}

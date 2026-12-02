@@ -19,8 +19,28 @@ pub fn run(root: &Path, args: RunArgs, json: bool) -> Result<()> {
             allow_high_risk,
             dry_run,
         } => {
-            let Some(usd) = budget else {
-                bail!("--budget <usd> is required; a run cannot start without a cap");
+            let config = crate::config::Config::load(root)?;
+            let runner = match runner.or_else(|| {
+                config
+                    .run
+                    .as_ref()
+                    .and_then(|run| run.default_runner.clone())
+            }) {
+                Some(runner) => runner,
+                None => bail!("no runner: pass --runner or set `[run].default-runner`"),
+            };
+            let configured = config.budget.as_ref();
+            let usd = narrow_f64(budget, configured.and_then(|budget| budget.max_usd));
+            let max_tokens =
+                narrow_u64(max_tokens, configured.and_then(|budget| budget.max_tokens));
+            let max_wall_minutes = narrow_u64(
+                max_wall_minutes,
+                configured.and_then(|budget| budget.max_wall_minutes),
+            );
+            let Some(usd) = usd else {
+                bail!(
+                    "a budget cap is required: pass --budget or set `[budget].max-usd` in `.base/base.toml`"
+                );
             };
             let caps = supervisor::Caps {
                 usd,
@@ -106,6 +126,20 @@ pub fn run(root: &Path, args: RunArgs, json: bool) -> Result<()> {
             }
             Ok(())
         }
+    }
+}
+
+fn narrow_f64(flag: Option<f64>, configured: Option<f64>) -> Option<f64> {
+    match (flag, configured) {
+        (Some(flag), Some(configured)) => Some(flag.min(configured)),
+        (flag, configured) => flag.or(configured),
+    }
+}
+
+fn narrow_u64(flag: Option<u64>, configured: Option<u64>) -> Option<u64> {
+    match (flag, configured) {
+        (Some(flag), Some(configured)) => Some(flag.min(configured)),
+        (flag, configured) => flag.or(configured),
     }
 }
 

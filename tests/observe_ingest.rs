@@ -82,7 +82,8 @@ fn ingest_commits_redacts_and_is_idempotent() {
     );
     assert!(second.status.success());
     let report: serde_json::Value = serde_json::from_slice(&second.stdout).expect("json report");
+    assert_eq!(report["files"], 0, "the spool file was consumed");
     assert_eq!(report["committed"], 0);
-    assert_eq!(report["duplicates"], 3);
+    assert_eq!(report["duplicates"], 0);
     assert_eq!(fs::read_to_string(&store).unwrap().lines().count(), 3);
 }

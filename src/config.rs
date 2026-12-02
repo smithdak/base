@@ -359,7 +359,7 @@ impl Config {
             }
         })?;
 
-        if config.version == CONFIG_SCHEMA_V3 {
+        if config.version >= CONFIG_SCHEMA_V3 {
             if !config.generated.is_empty() {
                 bail!(
                     "schema version 3 keeps generated hashes in `.base/base.lock`, not inline `[generated]` in `.base/base.toml`; run `base upgrade` or remove `[generated]` from `.base/base.toml`"

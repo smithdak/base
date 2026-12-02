@@ -25,7 +25,11 @@ impl Redactor<'_> {
         if event.kind == "session.tool"
             && let Some(value) = event.attrs.get("path").cloned()
         {
-            let raw = value.as_str().unwrap_or_default().to_owned();
+            // Fail closed: a non-string path cannot be matched against deny globs, so it is dropped
+            // rather than preserved verbatim.
+            let Value::String(raw) = value else {
+                return Ok(Redaction::Drop);
+            };
             if !raw.is_empty() {
                 match crate::integrity::normalize_repo_path(&raw, Some(self.project_root)) {
                     Some(relative) => {

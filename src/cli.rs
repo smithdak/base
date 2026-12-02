@@ -685,9 +685,9 @@ pub enum RunCommand {
         /// Work item id, e.g. `W-0075`.
         work_item: String,
 
-        /// Declared runner name from `.base/runners/<name>.toml`.
+        /// Declared runner name from `.base/runners/<name>.toml` (or `[run].default-runner`).
         #[arg(long, value_name = "NAME")]
-        runner: String,
+        runner: Option<String>,
 
         /// Budget cap in USD; required.
         #[arg(long, value_name = "USD")]

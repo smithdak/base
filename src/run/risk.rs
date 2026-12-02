@@ -74,12 +74,43 @@ pub fn load(root: &Path) -> Result<LoadedPolicy> {
     })
 }
 
+/// Normalize a declared path; `None` means the spelling is ambiguous and must fail closed.
+fn normalize(path: &str) -> Option<String> {
+    let text = path.replace('\\', "/");
+    let text = text.strip_prefix("./").unwrap_or(&text);
+    if text.is_empty() || text.starts_with('/') {
+        return None;
+    }
+    if text.len() >= 2 && text.as_bytes()[1] == b':' {
+        return None;
+    }
+    if text
+        .split('/')
+        .any(|segment| segment.is_empty() || segment == "..")
+    {
+        return None;
+    }
+    Some(text.to_owned())
+}
+
 /// High wins; a non-empty set that is not all-low is medium; an unknown (empty) scope is medium.
+/// Any path that cannot be normalized is treated as high (fail closed).
 pub fn tier_for(policy: &RiskPolicy, paths: &[String]) -> (RiskTier, Vec<String>) {
     if paths.is_empty() {
         return (RiskTier::Medium, Vec::new());
     }
-    let high: Vec<String> = paths
+    let mut normalized = Vec::new();
+    let mut invalid = Vec::new();
+    for path in paths {
+        match normalize(path) {
+            Some(path) => normalized.push(path),
+            None => invalid.push(path.clone()),
+        }
+    }
+    if !invalid.is_empty() {
+        return (RiskTier::High, invalid);
+    }
+    let high: Vec<String> = normalized
         .iter()
         .filter(|path| {
             policy
@@ -92,14 +123,14 @@ pub fn tier_for(policy: &RiskPolicy, paths: &[String]) -> (RiskTier, Vec<String>
     if !high.is_empty() {
         return (RiskTier::High, high);
     }
-    let all_low = paths.iter().all(|path| {
+    let all_low = normalized.iter().all(|path| {
         policy
             .low
             .iter()
             .any(|glob| crate::integrity::glob_match(glob, path))
     });
     if all_low {
-        (RiskTier::Low, paths.to_vec())
+        (RiskTier::Low, normalized)
     } else {
         (RiskTier::Medium, Vec::new())
     }
