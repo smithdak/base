@@ -1,5 +1,6 @@
-//! Run receipt and streaming supervisor (W-0075, W-0076).
+//! Run receipt and streaming supervisor (W-0075, W-0076, W-0078).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::run::descriptor::{self, EventSource};
+use crate::run::descriptor::{self, EventSource, RunnerDescriptor};
 use crate::run::protocol::{self, RunContext, RunnerOutcome};
 
 pub const SCHEMA: &str = "base.run/v1";
@@ -62,6 +63,8 @@ pub struct RunReceipt {
     pub risk_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub risk_policy_sha256: Option<String>,
+    #[serde(default)]
+    pub resumed: bool,
 }
 
 fn default_tier() -> String {
@@ -75,11 +78,20 @@ struct Meter {
     tokens_in: u64,
     tokens_out: u64,
     cost_incomplete: bool,
+    seen: HashSet<String>,
 }
 
 impl Meter {
     fn ingest(&mut self, line: &str) -> Result<(), String> {
         let event = protocol::parse_event_line(line).map_err(|error| error.to_string())?;
+        let key = if event.id.is_empty() {
+            crate::integrity::digest(line.as_bytes())
+        } else {
+            event.id.clone()
+        };
+        if !self.seen.insert(key) {
+            return Ok(());
+        }
         self.events += 1;
         if event.kind != "cost.tick" {
             return Ok(());
@@ -99,13 +111,15 @@ impl Meter {
             self.tokens_out += value;
         }
         match event.attrs.get("usd") {
-            Some(value) => match value
-                .as_f64()
-                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
-            {
-                Some(usd) => self.spent += usd,
-                None => self.cost_incomplete = true,
-            },
+            Some(value) => {
+                match value
+                    .as_f64()
+                    .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+                {
+                    Some(usd) => self.spent += usd,
+                    None => self.cost_incomplete = true,
+                }
+            }
             None => self.cost_incomplete = true,
         }
         Ok(())
@@ -159,17 +173,16 @@ pub fn start(
     let run_dir = root.join(".base/runs").join(&run);
     if run_dir.exists() {
         bail!(
-            "run `{run}` already exists at {}; choose another work item or clear it",
+            "run `{run}` already exists at {}; use `base run resume {run}` or clear it",
             run_dir.display()
         );
     }
-    let started_at = now();
-    let base_receipt = RunReceipt {
+    let receipt = RunReceipt {
         schema: SCHEMA.to_owned(),
         run: run.clone(),
         work_item: work_item.to_owned(),
         runner: runner_name.to_owned(),
-        started_at: started_at.clone(),
+        started_at: now(),
         finished_at: None,
         outcome: if dry_run { "planned" } else { "running" }.to_owned(),
         exit_code: None,
@@ -185,31 +198,90 @@ pub fn start(
         risk_tier: risk_tier.as_str().to_owned(),
         risk_paths: risk.paths.clone(),
         risk_policy_sha256: loaded_policy.digest.clone(),
+        resumed: false,
     };
     if dry_run {
-        return Ok(base_receipt);
+        return Ok(receipt);
     }
 
     fs::create_dir_all(&run_dir).with_context(|| format!("cannot create {}", run_dir.display()))?;
-    write_receipt(&run_dir, &base_receipt)?;
+    write_receipt(&run_dir, &receipt)?;
+    attempt(root, receipt, &descriptor, caps, false)
+}
 
+pub fn resume(
+    root: &Path,
+    run: &str,
+    caps: Caps,
+    runner_override: Option<&str>,
+) -> Result<RunReceipt> {
+    if caps.usd <= 0.0 {
+        bail!("--budget must be a positive USD cap");
+    }
+    let run_dir = root.join(".base/runs").join(run);
+    let mut receipt = read_receipt(&run_dir)?;
+    if receipt.dry_run {
+        bail!("run `{run}` is a dry-run plan and cannot be resumed");
+    }
+    if receipt.finished_at.is_some() && receipt.outcome == "completed" {
+        bail!("run `{run}` already completed; there is nothing to resume");
+    }
+    let runner_name = runner_override.unwrap_or(&receipt.runner).to_owned();
+    let descriptor = descriptor::load(root, &runner_name)?;
+    receipt.runner = runner_name;
+    receipt.outcome = "running".to_owned();
+    receipt.finished_at = None;
+    receipt.reason = None;
+    receipt.resumed = true;
+    receipt.budget_usd = Some(caps.usd);
+    receipt.budget_exceeded = false;
+    write_receipt(&run_dir, &receipt)?;
+    attempt(root, receipt, &descriptor, caps, true)
+}
+
+fn attempt(
+    root: &Path,
+    mut receipt: RunReceipt,
+    descriptor: &RunnerDescriptor,
+    caps: Caps,
+    resume: bool,
+) -> Result<RunReceipt> {
+    let run_dir = root.join(".base/runs").join(&receipt.run);
     let context = RunContext {
         repo: root.to_path_buf(),
-        run_id: run.clone(),
+        run_id: receipt.run.clone(),
         run_dir: run_dir.clone(),
-        work_item: work_item.to_owned(),
+        work_item: receipt.work_item.clone(),
         session: None,
         budget_usd: Some(format!("{}", caps.usd)),
+        resume,
     };
     let event_file = descriptor
         .event_file
         .as_deref()
         .map(|template| protocol::substitute(template, &context, None))
         .transpose()?;
-    let mut command = protocol::child_command(&descriptor, &context)?;
+
+    let mut meter = Meter::default();
+    let mut offset = 0usize;
+    let mut partial = String::new();
+    if resume
+        && let Some(path) = &event_file
+        && Path::new(path).is_file()
+    {
+        let bytes = fs::read(path).with_context(|| format!("cannot read {path}"))?;
+        offset = bytes.len();
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            if !line.trim().is_empty() {
+                let _ = meter.ingest(line);
+            }
+        }
+    }
+
+    let mut command = protocol::child_command(descriptor, &context)?;
     let mut child = command
         .spawn()
-        .with_context(|| format!("cannot spawn runner `{runner_name}`"))?;
+        .with_context(|| format!("cannot spawn runner `{}`", receipt.runner))?;
 
     let (sender, receiver) = mpsc::channel::<String>();
     if let Some(stdout) = child.stdout.take() {
@@ -230,11 +302,8 @@ pub fn start(
     });
 
     let started = Instant::now();
-    let mut meter = Meter::default();
     let mut parse_error: Option<String> = None;
     let mut breach: Option<&'static str> = None;
-    let mut offset = 0usize;
-    let mut partial = String::new();
 
     loop {
         let mut lines: Vec<String> = Vec::new();
@@ -273,7 +342,6 @@ pub fn start(
         child.wait().ok()
     };
 
-    // Drain anything the runner produced before/while exiting.
     while let Ok(line) = receiver.try_recv() {
         let _ = meter.ingest(&line);
     }
@@ -304,28 +372,17 @@ pub fn start(
         (outcome, false, reason)
     };
 
-    let receipt = RunReceipt {
-        schema: SCHEMA.to_owned(),
-        run: run.clone(),
-        work_item: work_item.to_owned(),
-        runner: runner_name.to_owned(),
-        started_at,
-        finished_at: Some(now()),
-        outcome,
-        exit_code: exit.and_then(|status| status.code()),
-        events: meter.events,
-        budget_usd: Some(caps.usd),
-        dry_run: false,
-        reason,
-        spent_usd: round2(meter.spent),
-        tokens_in: meter.tokens_in,
-        tokens_out: meter.tokens_out,
-        budget_exceeded,
-        cost_incomplete: meter.cost_incomplete,
-        risk_tier: risk_tier.as_str().to_owned(),
-        risk_paths: risk.paths.clone(),
-        risk_policy_sha256: loaded_policy.digest.clone(),
-    };
+    receipt.finished_at = Some(now());
+    receipt.outcome = outcome;
+    receipt.exit_code = exit.and_then(|status| status.code());
+    receipt.events = meter.events;
+    receipt.spent_usd = round2(meter.spent);
+    receipt.tokens_in = meter.tokens_in;
+    receipt.tokens_out = meter.tokens_out;
+    receipt.budget_exceeded = budget_exceeded;
+    receipt.cost_incomplete = meter.cost_incomplete;
+    receipt.reason = reason;
+    receipt.budget_usd = Some(caps.usd);
     write_receipt(&run_dir, &receipt)?;
     Ok(receipt)
 }
@@ -358,7 +415,7 @@ fn read_new_lines(path: &Path, offset: &mut usize, partial: &mut String) -> Vec<
     *offset = bytes.len();
     let mut lines = Vec::new();
     while let Some(position) = partial.find('\n') {
-        let line = partial[..position].to_owned();
+        let line = partial[..position].trim_end_matches('\r').to_owned();
         partial.drain(..=position);
         if !line.trim().is_empty() {
             lines.push(line);

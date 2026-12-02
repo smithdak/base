@@ -62,6 +62,7 @@ fn spawn_runs_the_script_and_streams_valid_events() {
         work_item: "W-0074".to_owned(),
         session: Some("v3-runtime".to_owned()),
         budget_usd: Some("5.00".to_owned()),
+        resume: false,
     };
 
     let mut command = protocol::child_command(&loaded, &context).unwrap();
@@ -101,6 +102,7 @@ fn tokens_substitute_and_exit_codes_map() {
         work_item: "W-0001".to_owned(),
         session: None,
         budget_usd: None,
+        resume: false,
     };
     assert_eq!(
         protocol::substitute("{work_item}@{run_id}", &context, None).unwrap(),

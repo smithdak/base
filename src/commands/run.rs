@@ -70,6 +70,42 @@ pub fn run(root: &Path, args: RunArgs, json: bool) -> Result<()> {
                 Ok(())
             }
         }
+        RunCommand::Resume {
+            run,
+            budget,
+            max_tokens,
+            max_wall_minutes,
+            runner,
+        } => {
+            let Some(usd) = budget else {
+                bail!("--budget <usd> is required; a resumed run cannot start without a cap");
+            };
+            let caps = supervisor::Caps {
+                usd,
+                max_tokens,
+                max_wall_minutes,
+            };
+            let receipt = supervisor::resume(root, &run, caps, runner.as_deref())?;
+            let failed = receipt.outcome != "completed";
+            if json {
+                print_json(&receipt)?;
+            } else {
+                print_receipt(&receipt);
+            }
+            if failed {
+                bail!(
+                    "run `{}` finished with outcome `{}`{}",
+                    receipt.run,
+                    receipt.outcome,
+                    receipt
+                        .reason
+                        .as_deref()
+                        .map(|reason| format!(": {reason}"))
+                        .unwrap_or_default()
+                );
+            }
+            Ok(())
+        }
     }
 }
 

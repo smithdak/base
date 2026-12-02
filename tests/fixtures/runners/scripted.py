@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 import sys
 import time
 
@@ -56,6 +57,9 @@ events = [
     },
 ]
 
+if args.scenario == "crash":
+    events = events[:1]
+
 if args.scenario in ("spend", "tokens"):
     cost = {
         "schema": "base.event/v1",
@@ -76,11 +80,14 @@ if args.scenario in ("spend", "tokens"):
 
 lines = [json.dumps(event, separators=(",", ":")) for event in events]
 if args.event_file:
-    with open(args.event_file, "w", encoding="utf-8") as handle:
+    mode = "a" if os.environ.get("BASE_RESUME") == "1" else "w"
+    with open(args.event_file, mode, encoding="utf-8") as handle:
         handle.write("\n".join(lines) + "\n")
 else:
     print("\n".join(lines))
 
+if args.scenario == "crash":
+    sys.exit(30)
 if args.scenario == "spend":
     time.sleep(30)
 if args.scenario == "budget":

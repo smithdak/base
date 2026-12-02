@@ -18,6 +18,7 @@ pub struct RunContext {
     pub work_item: String,
     pub session: Option<String>,
     pub budget_usd: Option<String>,
+    pub resume: bool,
 }
 
 /// Render a path for a child process: strip the Windows verbatim prefix and use forward slashes.
@@ -77,6 +78,7 @@ pub fn child_command(descriptor: &RunnerDescriptor, context: &RunContext) -> Res
             "BASE_BUDGET_USD",
             context.budget_usd.clone().unwrap_or_default(),
         )
+        .env("BASE_RESUME", if context.resume { "1" } else { "0" })
         .env_remove("BASE_SIGNING_KEY")
         .env_remove("BASE_ATTEST_KEY");
     match &context.session {

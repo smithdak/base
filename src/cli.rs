@@ -727,6 +727,27 @@ pub enum RunCommand {
         #[arg(long, value_name = "TEXT")]
         reason: Option<String>,
     },
+    /// Resume an interrupted or failed run, deduplicating events.
+    Resume {
+        /// Run slug.
+        run: String,
+
+        /// Budget cap in USD; required.
+        #[arg(long, value_name = "USD")]
+        budget: Option<f64>,
+
+        /// Token cap across all `cost.tick` events.
+        #[arg(long, value_name = "N")]
+        max_tokens: Option<u64>,
+
+        /// Wall-clock cap in minutes.
+        #[arg(long = "max-wall-minutes", value_name = "MIN")]
+        max_wall_minutes: Option<u64>,
+
+        /// Runner override; defaults to the receipt's runner.
+        #[arg(long, value_name = "NAME")]
+        runner: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
