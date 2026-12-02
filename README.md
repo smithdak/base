@@ -206,7 +206,7 @@ sessions, run folders with retained evidence, and an append-only history ledger.
 
 ## Commands
 
-Twenty-two verbs, one binary. Every command accepts `--json`.
+Twenty-three verbs, one binary. Every command accepts `--json`.
 
 | Command | Job |
 |---|---|
@@ -219,6 +219,7 @@ Twenty-two verbs, one binary. Every command accepts `--json`.
 | `base observe <ingest\|report\|attribution\|prune>` | commit secret-free spooled telemetry, render outcome metrics as text/JSON/HTML, attribute rule cost against denials, or prune old event partitions |
 | `base fleet <scan\|report\|remediate\|policy>` | read organization posture, report the change since the previous scan, plan/apply capped remediation, or check repos against a versioned org policy |
 | `base registry <index\|publish>` | vendor and verify the signed pack index offline, or publish a sealed pack and sign the index |
+| `base run <start\|status\|abort>` | supervise a declared runner for a work item under a budget cap |
 | `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates] [--require-signed] [--public-key]` | vendor, verify pack capabilities & DSSE signatures, check updates, or upgrade a versioned pack |
 | `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet] [--remediate]` | audit a repo or org fleet, lift canon definitions, diff regressions, or emit GitOps remediation plans |
 | `base pack <new\|check\|sign\|seal>` | scaffold, validate capabilities/checksums/signatures, Ed25519 DSSE-sign, or seal a library pack |

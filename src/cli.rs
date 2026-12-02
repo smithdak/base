@@ -89,6 +89,8 @@ pub enum Command {
     Fleet(FleetArgs),
     /// Vendor or verify the signed pack registry index.
     Registry(RegistryArgs),
+    /// Supervise a declared runner against a work item.
+    Run(RunArgs),
     /// Copy a global-library pack into the project canon.
     Adopt(AdoptArgs),
     /// Inverse-read another system's harness surfaces into a portable inventory.
@@ -668,6 +670,47 @@ pub enum FleetFormat {
 pub struct RegistryArgs {
     #[command(subcommand)]
     pub command: RegistryCommand,
+}
+
+#[derive(Debug, Args)]
+pub struct RunArgs {
+    #[command(subcommand)]
+    pub command: RunCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RunCommand {
+    /// Start a runner for a work item and record the attempt.
+    Start {
+        /// Work item id, e.g. `W-0075`.
+        work_item: String,
+
+        /// Declared runner name from `.base/runners/<name>.toml`.
+        #[arg(long, value_name = "NAME")]
+        runner: String,
+
+        /// Budget cap in USD; required.
+        #[arg(long, value_name = "USD")]
+        budget: Option<f64>,
+
+        /// Print the plan without creating a run.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show the latest or named run.
+    Status {
+        /// Run slug; defaults to the latest run.
+        run: Option<String>,
+    },
+    /// Abort an incomplete run.
+    Abort {
+        /// Run slug.
+        run: String,
+
+        /// Reason recorded on the receipt.
+        #[arg(long, value_name = "TEXT")]
+        reason: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]

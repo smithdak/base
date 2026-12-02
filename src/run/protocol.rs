@@ -20,6 +20,13 @@ pub struct RunContext {
     pub budget_usd: Option<String>,
 }
 
+/// Render a path for a child process: strip the Windows verbatim prefix and use forward slashes.
+fn portable(path: &Path) -> String {
+    let text = path.display().to_string();
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    text.replace('\\', "/")
+}
+
 /// Substitute only declared tokens; anything else that still looks like a token is an error.
 pub fn substitute(
     template: &str,
@@ -28,21 +35,16 @@ pub fn substitute(
 ) -> Result<String> {
     let mut rendered = template.to_owned();
     let pairs = [
-        ("{repo}", context.repo.display().to_string()),
+        ("{repo}", portable(&context.repo)),
         ("{run_id}", context.run_id.clone()),
-        ("{run_dir}", context.run_dir.display().to_string()),
+        ("{run_dir}", portable(&context.run_dir)),
         ("{work_item}", context.work_item.clone()),
         ("{session}", context.session.clone().unwrap_or_default()),
         (
             "{budget_usd}",
             context.budget_usd.clone().unwrap_or_default(),
         ),
-        (
-            "{event_file}",
-            event_file
-                .map(|path| path.display().to_string())
-                .unwrap_or_default(),
-        ),
+        ("{event_file}", event_file.map(portable).unwrap_or_default()),
     ];
     for (token, value) in pairs {
         rendered = rendered.replace(token, &value);
