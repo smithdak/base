@@ -5,6 +5,7 @@ mod canon;
 mod check;
 mod completions;
 mod doctor;
+mod fleet;
 mod hook;
 mod ingest;
 mod init;
@@ -78,6 +79,7 @@ pub fn run(cli: Cli) -> Result<()> {
             let _lock = RepositoryLock::project(&root, mode)?;
             observe::run(&root, args, cli.json)
         }
+        Command::Fleet(args) => fleet::run(&start, args, cli.json),
         Command::Adopt(mut args) => {
             if cli.directory.is_some()
                 && let Some(from) = &args.from

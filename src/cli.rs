@@ -85,6 +85,8 @@ pub enum Command {
     Check(CheckArgs),
     /// Commit secret-free telemetry into the append-only observe store.
     Observe(ObserveArgs),
+    /// Read organization-wide repository posture.
+    Fleet(FleetArgs),
     /// Copy a global-library pack into the project canon.
     Adopt(AdoptArgs),
     /// Inverse-read another system's harness surfaces into a portable inventory.
@@ -577,6 +579,26 @@ pub enum ReportFormat {
     Text,
     Json,
     Html,
+}
+
+#[derive(Debug, Args)]
+pub struct FleetArgs {
+    #[command(subcommand)]
+    pub command: FleetCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FleetCommand {
+    /// Scan an organization from GitHub or an offline directory of checkouts.
+    Scan {
+        /// Organization name, used as the snapshot label.
+        #[arg(long, value_name = "ORG")]
+        org: String,
+
+        /// Read `<dir>/<repo>` checkouts instead of calling GitHub.
+        #[arg(long, value_name = "DIR")]
+        offline: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Args)]

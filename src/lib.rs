@@ -5,6 +5,7 @@ pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod export;
+pub mod fleet;
 pub mod ingest;
 pub mod integrity;
 pub mod lock;

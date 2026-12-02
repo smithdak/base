@@ -126,7 +126,7 @@ fn spec_section_7_matches_the_clap_definition() {
     );
 
     // "…, five verbs in v1" — keep the prose count honest when verbs change.
-    const COUNT_WORDS: [&str; 21] = [
+    const COUNT_WORDS: [&str; 22] = [
         "zero",
         "one",
         "two",
@@ -148,6 +148,7 @@ fn spec_section_7_matches_the_clap_definition() {
         "eighteen",
         "nineteen",
         "twenty",
+        "twenty-one",
     ];
     let word = COUNT_WORDS
         .get(actual.len())

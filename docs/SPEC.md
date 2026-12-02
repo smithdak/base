@@ -147,7 +147,7 @@ verification of legacy RFC 2104 HMAC-SHA256 (`hmac-sha256`) artifacts:
 
 ## 7. The CLI
 
-Rust, single binary, twenty verbs. Every verb supports `--json`; mutations touch Base-owned files,
+Rust, single binary, twenty-one verbs. Every verb supports `--json`; mutations touch Base-owned files,
 managed pack bytes, manifest-listed generated output, or explicitly requested key/receipt/ruleset
 artifacts.
 
@@ -160,6 +160,7 @@ artifacts.
 | `base sync [--check] [--force] [--diff]` | compile workflows, guardrails, MCP, and sandboxes to active targets, check drift, or preview diffs |
 | `base check [--simulate] [--expect]` | validate composition, audit context token budgets, report fidelity, or dry-run simulate a pre-tool call |
 | `base observe <ingest\|report\|attribution\|prune>` | commit secret-free spooled telemetry (`ingest --since <date>`), render outcome metrics (`report --format text\|json\|html`), attribute rule cost against denials (`attribution --rule <id>`), or prune event partitions older than a cutoff (`prune --before <date> --dry-run`) |
+| `base fleet <scan>` | read organization-wide repository posture from GitHub or an offline directory, with explicit auth failures |
 | `base adopt [<pack>] [--upgrade] [--from] [--ref] [--check-updates] [--require-signed] [--public-key]` | vendor, verify pack capabilities & DSSE signatures, check updates, or safely upgrade a versioned pack |
 | `base ingest <path> [--run] [--report] [--scaffold] [--baseline] [--fail-on-regression] [--min-score] [--fleet] [--remediate]` | audit a repository or multi-repo fleet into scorecards, lift canon definitions, diff regressions, or emit GitOps remediation plans |
 | `base pack <new\|check\|sign>` | scaffold, validate capabilities/signatures, or Ed25519 DSSE-sign a library pack |
