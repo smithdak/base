@@ -55,7 +55,17 @@ On a machine with the DSH CLI installed:
 The check requires the marker **and** a completed `run.json` in the same folder, so a hand-written
 marker alone is not enough to fake a release.
 
-## Cutting the tag (after S5)
+## Tag durability
+
+The developer environment's global git config sets `fetch.pruneTags=true`. Any background fetch
+therefore deletes local tags that are not on the remote, which silently removed the unpushed
+`v3.0.0` ref twice (the tag object survived as unreachable). This repository now sets
+`fetch.pruneTags=false` locally, and the tag points at the release-gate commit `dc8d7b6`.
+
+The tag is still **local only**: push it (`git push origin v3 v3.0.0`) to make it durable and to
+trigger the release workflow.
+
+## Cut the tag
 
 1. Bump `Cargo.toml` to `3.0.0` and set the changelog date (`## [3.0.0] - YYYY-MM-DD`).
 2. Run the full verifier and `python scripts/release_check.py --strict-clean`.
