@@ -1,6 +1,6 @@
 [package]
 name = "base-cli"
-version = "3.0.0"
+version = "3.0.1"
 edition = "2024"
 rust-version = "1.93"
 description = "Define AI workflows, guardrails, and proof once in Git — compile natively to Claude Code, Codex, GitHub Copilot, Cursor, Gemini CLI, and Antigravity"

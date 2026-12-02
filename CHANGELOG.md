@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-02
+
 ### Security (v3.0.1 hardening)
 
 - Registry `vendor`, `verify`, and lock writes refuse symlink/reparse redirection under
