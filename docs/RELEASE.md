@@ -1,7 +1,9 @@
 # Release gate and v3.0 status
 
-**Status: release candidate. No `v3.0.0` tag exists.** The G5 decision was to prepare the release and
-leave tagging until the live DeepSeek Harness proof (S5) is attached.
+**Status: release candidate, gate READY, tag pending explicit approval.** S5 was proven on
+2026-12-02 by run `2026-12-02-w-0001`: a live `dsh headless` delivery created `base-e2e.txt` under a
+$5 cap, and the run was receipts-recorded with its transcript. The tag is still absent because
+tagging is a human G5 decision, not because evidence is missing.
 
 `scripts/release_check.py` is the machine gate. It writes `.base/runs/2026-12-02-release-rc/release.json`
 and exits non-zero while any blocking gate fails.
@@ -19,7 +21,7 @@ python scripts/release_check.py --strict-clean   # at tag time
 | S2 | Docs cover spec, run, registry, upgrade | pass |
 | S3 | GitHub Action resolves a v3 release | pass |
 | S4 | Working tree clean (strict at tag time) | warn in the RC rehearsal |
-| **S5** | **Live DSH end-to-end delivery** | **fail — no `dsh` CLI in the reference environment** |
+| **S5** | **Live DSH end-to-end delivery** | **pass — `2026-12-02-w-0001`** |
 | S6 | 1k fleet / 1M observe / incremental sync evidence | pass |
 | S7 | Adversarial audit #2 report | pass |
 | S8 | `3.0.0` changelog section | pass |
@@ -61,8 +63,8 @@ marker alone is not enough to fake a release.
    `Cargo.toml`, then builds and publishes the archives.
 4. `W-0085` (post-release dogfood) starts after the release exists.
 
-## Why no tag now
+## Why no tag yet
 
-Tagging while S5 fails would pass the frozen gate on paper only. The release workflow would build
-binaries, but the program's S5 requirement — a real DSH delivery under budget — would remain unproven.
-The tag is deliberately absent.
+The evidence gate is green, but cutting `v3.0.0` changes the shipped version and `requires-base`
+defaults, and publishes archives. That is a human release decision; the tag remains absent until it
+is approved.

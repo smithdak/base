@@ -3,17 +3,15 @@
   "version": "3.0.0",
   "tag": "v3.0.0",
   "tagged": false,
-  "status": "release-blocked",
-  "blocking_failures": [
-    "S5"
-  ],
+  "status": "ready",
+  "blocking_failures": [],
   "checks": [
     {
       "id": "S1",
       "name": "Full verifier",
       "status": "pass",
       "blocking": true,
-      "detail": ".base\\runs\\2026-12-02-release-rc\\evidence\\verifications\\base-20261202T191000.207Z-s1-p58348.json verdict=pass"
+      "detail": ".base\\runs\\2026-12-02-release-rc\\evidence\\verifications\\base-20261202T194438.895Z-s2-p61856.json verdict=pass"
     },
     {
       "id": "S2",
@@ -34,14 +32,14 @@
       "name": "Clean working tree",
       "status": "warn",
       "blocking": false,
-      "detail": "9 changed path(s)"
+      "detail": "5 changed path(s)"
     },
     {
       "id": "S5",
       "name": "Live DSH end-to-end delivery",
-      "status": "fail",
+      "status": "pass",
       "blocking": true,
-      "detail": "no dsh-live.json marker found"
+      "detail": ".base\\runs\\2026-12-02-w-0001\\dsh-live.json"
     },
     {
       "id": "S6",

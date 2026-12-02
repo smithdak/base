@@ -1,7 +1,7 @@
 ---
 id: W-0084
 title: Release candidate readiness
-status: doing
+status: review
 verdict: pending
 created: 2026-12-02
 tags:
@@ -37,8 +37,11 @@ not tag" at G5.
 ## S5 harness (added after the first gate run)
 
 - The installed DSH **does** expose `dsh headless --json`; the original "no CLI" conclusion was wrong.
-- `integrations/dsh/runner.py` live mode now invokes headless mode and parses its `final` event.
+- `integrations/dsh/runner.py` live mode invokes headless mode (direct Electron entry when the
+  launcher is a `.cmd` shim) and parses its `final` event.
 - `scripts/dsh_live_proof.py` runs a real, budgeted delivery in a throwaway project, verifies
   `base-e2e.txt`, copies the run into `.base/runs/<slug>/`, and writes `dsh-live.json`.
-- Remaining blocker: `DEEPSEEK_API_KEY`. The stored `CLIPROXY_API_KEY` and profile `jev-agent-key` are
-  not valid DeepSeek keys (401). Without a key the harness exits `2` and S5 stays open.
+- **S5 proven 2026-12-02**: run `2026-12-02-w-0001` completed (exit 0, 3 events, $5 cap) and delivered
+  `base-e2e.txt` containing `BASE_DSH_E2E`; evidence retained in
+  `.base/runs/2026-12-02-w-0001/` (`run.json`, `session.jsonl`, `dsh.jsonl`, `dsh-live.json`).
+- `scripts/release_check.py` now reports **`ready`** with no blocking failures.

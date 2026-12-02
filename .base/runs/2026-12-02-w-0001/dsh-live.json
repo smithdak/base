@@ -1,0 +1,10 @@
+{
+  "schema": "base.dsh.live/v1",
+  "mode": "live",
+  "harness": "dsh",
+  "outcome": "completed",
+  "run": "2026-12-02-w-0001",
+  "evidence": ".base/runs/2026-12-02-w-0001/dsh.jsonl",
+  "delivered": "base-e2e.txt",
+  "task": "Create a file named base-e2e.txt in the current directory containing exactly BASE_DSH_E2E and nothing else. Do not modify any other file."
+}
