@@ -8630,6 +8630,7 @@ fn v2_0_scm_rulesets_and_fleet_reconciliation_and_remediation() {
     success(repo.path(), home.path(), &["start"]);
 
     let mut cfg = base_cli::config::Config::load(repo.path()).unwrap();
+    cfg.default_branch = "main".to_owned();
     cfg.scm = Some(base_cli::config::ScmPolicy {
         required_checks: vec!["CI".to_owned()],
         min_approving_reviews: 2,
