@@ -1,6 +1,6 @@
 # Release gate and v3.0 status
 
-**Status: v3.0.1 cut locally on 2026-12-02.** It contains the v3.0.0 release plus the v3.0.1 hardening (registry reparse guards, `requires-base` enforcement, v1→v2 pack migration, batched observe ingest). Tags are pushed separately. S5 was proven on
+**Status: v3.0.1 released and pushed on 2026-12-02.** It contains the v3.0.0 release plus the v3.0.1 hardening (registry reparse guards, `requires-base` enforcement, v1→v2 pack migration, batched observe ingest). Branch `v3` and tags `v3.0.0`, `v3.0.1` are on origin; the release workflow builds the archives. S5 was proven on
 2026-12-02 by run `2026-12-02-w-0001`: a live `dsh headless` delivery created `base-e2e.txt` under a
 $5 cap, and the run was receipts-recorded with its transcript. The tag is still absent because
 tagging is a human G5 decision, not because evidence is missing.

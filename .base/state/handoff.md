@@ -19,6 +19,6 @@ run: 2026-12-02-observe-throughput
 ## Next action
 
 1. Optional: `publish --index` reparse guard if arbitrary index targets are untrusted.
-2. Hand back to the user for: push `v3` + `v3.0.0`, human verdicts, GitHub token, native Linux CI.
+2. Hand back to the user for: human verdicts, GitHub token for fleet dogfood, native Linux CI.
 
 Resume with `.\target\debug\base.exe state context`, `base work board`, `git describe`.
