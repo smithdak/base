@@ -1,0 +1,19 @@
+# Mutation-testing scope (D-053). Run `cargo mutants`; the scheduled workflow enforces the score.
+# Scope: the modules whose invariants the rest of the system trusts.
+examine_globs = [
+    "src/config.rs",
+    "src/capability.rs",
+    "src/integrity.rs",
+    "src/pack.rs",
+]
+
+# Windows CI and dev machines run the test binary slower than Linux; scale the per-mutant timeout.
+timeout_multiplier = 2.0
+minimum_test_timeout = 60
+
+# Equivalent mutants are excluded here, one line each, with the reason. Keep this list short and
+# justified; a real gap must be fixed with a test, not excluded.
+exclude_re = [
+    # Serde-generated derive bodies are not hand-written behavior.
+    "^impl<'de> serde::de::Deserialize",
+]
