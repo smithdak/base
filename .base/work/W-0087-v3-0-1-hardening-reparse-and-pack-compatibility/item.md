@@ -1,8 +1,8 @@
 ---
 id: W-0087
 title: 'v3.0.1 hardening: reparse and pack compatibility'
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-12-02
 tags:
 - v3.0.1

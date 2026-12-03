@@ -1,8 +1,8 @@
 ---
 id: W-0085
 title: Post-release dogfood
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-12-02
 tags:
 - v3

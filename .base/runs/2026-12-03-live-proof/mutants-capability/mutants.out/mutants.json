@@ -1,0 +1,802 @@
+[
+  {
+    "diff": "--- src/capability.rs\n+++ replace Capability::as_str -> &'static str with \"\"\n@@ -19,26 +19,17 @@\n     McpCall,\n     NetFetch,\n     WebSearch,\n     Unknown,\n }\n \n impl Capability {\n     pub fn as_str(self) -> &'static str {\n-        match self {\n-            Self::FsRead => \"fs.read\",\n-            Self::FsWrite => \"fs.write\",\n-            Self::ShellExec => \"shell.exec\",\n-            Self::GitPush => \"git.push\",\n-            Self::McpCall => \"mcp.call\",\n-            Self::NetFetch => \"net.fetch\",\n-            Self::WebSearch => \"web.search\",\n-            Self::Unknown => \"unknown\",\n-        }\n+        \"\" /* ~ changed by cargo-mutants ~ */\n     }\n }\n \n #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]\n #[serde(rename_all = \"kebab-case\")]\n pub enum RuleScopingSupport {\n     NativePathScoped,\n     AdvisoryInline,\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "Capability::as_str",
+      "return_type": "-> &'static str",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 37
+        },
+        "start": {
+          "column": 5,
+          "line": 26
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:27:9: replace Capability::as_str -> &'static str with \"\"",
+    "package": "base-cli",
+    "replacement": "\"\"",
+    "span": {
+      "end": {
+        "column": 10,
+        "line": 36
+      },
+      "start": {
+        "column": 9,
+        "line": 27
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace Capability::as_str -> &'static str with \"xyzzy\"\n@@ -19,26 +19,17 @@\n     McpCall,\n     NetFetch,\n     WebSearch,\n     Unknown,\n }\n \n impl Capability {\n     pub fn as_str(self) -> &'static str {\n-        match self {\n-            Self::FsRead => \"fs.read\",\n-            Self::FsWrite => \"fs.write\",\n-            Self::ShellExec => \"shell.exec\",\n-            Self::GitPush => \"git.push\",\n-            Self::McpCall => \"mcp.call\",\n-            Self::NetFetch => \"net.fetch\",\n-            Self::WebSearch => \"web.search\",\n-            Self::Unknown => \"unknown\",\n-        }\n+        \"xyzzy\" /* ~ changed by cargo-mutants ~ */\n     }\n }\n \n #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]\n #[serde(rename_all = \"kebab-case\")]\n pub enum RuleScopingSupport {\n     NativePathScoped,\n     AdvisoryInline,\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "Capability::as_str",
+      "return_type": "-> &'static str",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 37
+        },
+        "start": {
+          "column": 5,
+          "line": 26
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:27:9: replace Capability::as_str -> &'static str with \"xyzzy\"",
+    "package": "base-cli",
+    "replacement": "\"xyzzy\"",
+    "span": {
+      "end": {
+        "column": 10,
+        "line": 36
+      },
+      "start": {
+        "column": 9,
+        "line": 27
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace adapter_profile -> AdapterProfile with Default::default()\n@@ -72,112 +72,17 @@\n     pub mcp_surface: McpSurface,\n     pub shell_tools: &'static [&'static str],\n     pub write_tools: &'static [&'static str],\n     pub read_tools: &'static [&'static str],\n     pub hook_protocol_event_post_tool: Option<&'static str>,\n }\n \n pub const fn adapter_profile(target: Target) -> AdapterProfile {\n-    match target {\n-        Target::Claude => AdapterProfile {\n-            target,\n-            root_instruction_file: \"CLAUDE.md\",\n-            rule_scoping: RuleScopingSupport::NativePathScoped,\n-            sandbox_support: SandboxSupport::NativeSettings,\n-            mcp_surface: McpSurface::McpJson,\n-            shell_tools: &[\"Bash\"],\n-            write_tools: &[\"Edit\", \"MultiEdit\", \"Write\", \"NotebookEdit\", \"apply_patch\"],\n-            read_tools: &[\"Read\", \"Grep\", \"Glob\"],\n-            hook_protocol_event_post_tool: Some(\"PostToolUse\"),\n-        },\n-        Target::Codex => AdapterProfile {\n-            target,\n-            root_instruction_file: \"AGENTS.md\",\n-            rule_scoping: RuleScopingSupport::AdvisoryInline,\n-            sandbox_support: SandboxSupport::NativeConfigToml,\n-            mcp_surface: McpSurface::CodexConfigToml,\n-            shell_tools: &[\"Bash\"],\n-            write_tools: &[\"apply_patch\"],\n-            read_tools: &[\"Read\", \"Grep\", \"Glob\"],\n-            hook_protocol_event_post_tool: Some(\"PostToolUse\"),\n-        },\n-        Target::Copilot => AdapterProfile {\n-            target,\n-            root_instruction_file: \".github/copilot-instructions.md\",\n-            rule_scoping: RuleScopingSupport::NativePathScoped,\n-            sandbox_support: SandboxSupport::AdvisoryOnly,\n-            mcp_surface: McpSurface::VsCodeMcpJson,\n-            shell_tools: &[\"Bash\"],\n-            write_tools: &[\"Edit\", \"Write\", \"NotebookEdit\"],\n-            read_tools: &[\"Read\", \"Grep\", \"Glob\"],\n-            hook_protocol_event_post_tool: Some(\"PostToolUse\"),\n-        },\n-        Target::Cursor => AdapterProfile {\n-            target,\n-            root_instruction_file: \".cursor/rules/base.mdc\",\n-            rule_scoping: RuleScopingSupport::NativePathScoped,\n-            sandbox_support: SandboxSupport::AdvisoryOnly,\n-            mcp_surface: McpSurface::CursorMcpJson,\n-            shell_tools: &[\"Bash\"],\n-            write_tools: &[\"Edit\", \"Write\"],\n-            read_tools: &[\"Read\", \"Grep\", \"Glob\"],\n-            hook_protocol_event_post_tool: Some(\"afterShellExecution\"),\n-        },\n-        Target::Gemini => AdapterProfile {\n-            target,\n-            root_instruction_file: \"AGENTS.md\",\n-            rule_scoping: RuleScopingSupport::AdvisoryInline,\n-            sandbox_support: SandboxSupport::AdvisoryOnly,\n-            mcp_surface: McpSurface::GeminiSettings,\n-            shell_tools: &[\"run_shell_command\"],\n-            write_tools: &[\"write_file\", \"replace\"],\n-            read_tools: &[\"read_file\", \"grep_search\", \"glob\"],\n-            hook_protocol_event_post_tool: Some(\"AfterTool\"),\n-        },\n-        Target::Antigravity => AdapterProfile {\n-            target,\n-            root_instruction_file: \"AGENTS.md\",\n-            rule_scoping: RuleScopingSupport::AdvisoryInline,\n-            sandbox_support: SandboxSupport::AdvisoryOnly,\n-            mcp_surface: McpSurface::AdvisoryOnly,\n-            shell_tools: &[\"run_command\"],\n-            write_tools: &[\n-                \"write_file\",\n-                \"write_to_file\",\n-                \"create_file\",\n-                \"edit_file\",\n-                \"replace_file_content\",\n-                \"multi_replace_file_content\",\n-            ],\n-            read_tools: &[\n-                \"read_file\",\n-                \"view_file\",\n-                \"view_file_outline\",\n-                \"view_code_item\",\n-                \"grep_search\",\n-                \"find_by_name\",\n-                \"list_dir\",\n-            ],\n-            hook_protocol_event_post_tool: Some(\"PostToolUse\"),\n-        },\n-        Target::Dsh => AdapterProfile {\n-            target,\n-            // Runtime adapter: the DSH plugin reads canon through `base canon export`. The rendered\n-            // fallback shares the AGENTS.md family, so agents and skills stay advisory there.\n-            root_instruction_file: \"AGENTS.md\",\n-            rule_scoping: RuleScopingSupport::AdvisoryInline,\n-            sandbox_support: SandboxSupport::AdvisoryOnly,\n-            mcp_surface: McpSurface::AdvisoryOnly,\n-            shell_tools: &[\"pwsh\", \"bash\", \"wsl\"],\n-            write_tools: &[\"write\", \"edit\"],\n-            read_tools: &[\"read\", \"grep\", \"glob\"],\n-            hook_protocol_event_post_tool: None,\n-        },\n-    }\n+    Default::default() /* ~ changed by cargo-mutants ~ */\n }\n pub fn classify_tool(tool_name: &str) -> Capability {\n     let trimmed = tool_name.trim();\n     if trimmed.is_empty() {\n         return Capability::Unknown;\n     }\n     let lower = trimmed.to_ascii_lowercase();\n     if lower == \"call_mcp_tool\"\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "adapter_profile",
+      "return_type": "-> AdapterProfile",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 176
+        },
+        "start": {
+          "column": 1,
+          "line": 79
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:80:5: replace adapter_profile -> AdapterProfile with Default::default()",
+    "package": "base-cli",
+    "replacement": "Default::default()",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 175
+      },
+      "start": {
+        "column": 5,
+        "line": 80
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace classify_tool -> Capability with Default::default()\n@@ -170,50 +170,17 @@\n             shell_tools: &[\"pwsh\", \"bash\", \"wsl\"],\n             write_tools: &[\"write\", \"edit\"],\n             read_tools: &[\"read\", \"grep\", \"glob\"],\n             hook_protocol_event_post_tool: None,\n         },\n     }\n }\n pub fn classify_tool(tool_name: &str) -> Capability {\n-    let trimmed = tool_name.trim();\n-    if trimmed.is_empty() {\n-        return Capability::Unknown;\n-    }\n-    let lower = trimmed.to_ascii_lowercase();\n-    if lower == \"call_mcp_tool\"\n-        || lower.starts_with(\"mcp__\")\n-        || lower.starts_with(\"mcp_\")\n-        || lower.contains(\"-mcp-server-\")\n-        || lower.starts_with(\"plugin_\")\n-    {\n-        return Capability::McpCall;\n-    }\n-    match lower.as_str() {\n-        \"bash\" | \"pwsh\" | \"powershell\" | \"wsl\" | \"shell\" | \"run_command\" | \"run_shell_command\"\n-        | \"terminal\" => Capability::ShellExec,\n-        \"edit\"\n-        | \"multiedit\"\n-        | \"write\"\n-        | \"notebookedit\"\n-        | \"apply_patch\"\n-        | \"replace\"\n-        | \"write_file\"\n-        | \"write_to_file\"\n-        | \"create_file\"\n-        | \"edit_file\"\n-        | \"replace_file_content\"\n-        | \"multi_replace_file_content\" => Capability::FsWrite,\n-        \"read\" | \"grep\" | \"glob\" | \"read_file\" | \"view_file\" | \"view_file_outline\"\n-        | \"view_code_item\" | \"grep_search\" | \"find_by_name\" | \"list_dir\" => Capability::FsRead,\n-        \"webfetch\" | \"web_fetch\" | \"fetch_url\" => Capability::NetFetch,\n-        \"websearch\" | \"google_web_search\" | \"search_web\" => Capability::WebSearch,\n-        _ => Capability::Unknown,\n-    }\n+    Default::default() /* ~ changed by cargo-mutants ~ */\n }\n \n /// Deterministic token estimate (`ceil(chars / 4)`) for context-budget auditing.\n pub fn estimate_tokens(text: &str) -> usize {\n     text.chars().count().div_ceil(4)\n }\n \n pub fn scoped_rule_path(rule_id: &str, target: Target) -> String {\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "classify_tool",
+      "return_type": "-> Capability",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 212
+        },
+        "start": {
+          "column": 1,
+          "line": 177
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:178:5: replace classify_tool -> Capability with Default::default()",
+    "package": "base-cli",
+    "replacement": "Default::default()",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 211
+      },
+      "start": {
+        "column": 5,
+        "line": 178
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace || with && in classify_tool\n@@ -179,17 +179,17 @@\n     if trimmed.is_empty() {\n         return Capability::Unknown;\n     }\n     let lower = trimmed.to_ascii_lowercase();\n     if lower == \"call_mcp_tool\"\n         || lower.starts_with(\"mcp__\")\n         || lower.starts_with(\"mcp_\")\n         || lower.contains(\"-mcp-server-\")\n-        || lower.starts_with(\"plugin_\")\n+        && /* ~ changed by cargo-mutants ~ */ lower.starts_with(\"plugin_\")\n     {\n         return Capability::McpCall;\n     }\n     match lower.as_str() {\n         \"bash\" | \"pwsh\" | \"powershell\" | \"wsl\" | \"shell\" | \"run_command\" | \"run_shell_command\"\n         | \"terminal\" => Capability::ShellExec,\n         \"edit\"\n         | \"multiedit\"\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "classify_tool",
+      "return_type": "-> Capability",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 212
+        },
+        "start": {
+          "column": 1,
+          "line": 177
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/capability.rs:187:9: replace || with && in classify_tool",
+    "package": "base-cli",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 11,
+        "line": 187
+      },
+      "start": {
+        "column": 9,
+        "line": 187
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace || with && in classify_tool\n@@ -178,17 +178,17 @@\n     let trimmed = tool_name.trim();\n     if trimmed.is_empty() {\n         return Capability::Unknown;\n     }\n     let lower = trimmed.to_ascii_lowercase();\n     if lower == \"call_mcp_tool\"\n         || lower.starts_with(\"mcp__\")\n         || lower.starts_with(\"mcp_\")\n-        || lower.contains(\"-mcp-server-\")\n+        && /* ~ changed by cargo-mutants ~ */ lower.contains(\"-mcp-server-\")\n         || lower.starts_with(\"plugin_\")\n     {\n         return Capability::McpCall;\n     }\n     match lower.as_str() {\n         \"bash\" | \"pwsh\" | \"powershell\" | \"wsl\" | \"shell\" | \"run_command\" | \"run_shell_command\"\n         | \"terminal\" => Capability::ShellExec,\n         \"edit\"\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "classify_tool",
+      "return_type": "-> Capability",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 212
+        },
+        "start": {
+          "column": 1,
+          "line": 177
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/capability.rs:186:9: replace || with && in classify_tool",
+    "package": "base-cli",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 11,
+        "line": 186
+      },
+      "start": {
+        "column": 9,
+        "line": 186
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace || with && in classify_tool\n@@ -177,17 +177,17 @@\n pub fn classify_tool(tool_name: &str) -> Capability {\n     let trimmed = tool_name.trim();\n     if trimmed.is_empty() {\n         return Capability::Unknown;\n     }\n     let lower = trimmed.to_ascii_lowercase();\n     if lower == \"call_mcp_tool\"\n         || lower.starts_with(\"mcp__\")\n-        || lower.starts_with(\"mcp_\")\n+        && /* ~ changed by cargo-mutants ~ */ lower.starts_with(\"mcp_\")\n         || lower.contains(\"-mcp-server-\")\n         || lower.starts_with(\"plugin_\")\n     {\n         return Capability::McpCall;\n     }\n     match lower.as_str() {\n         \"bash\" | \"pwsh\" | \"powershell\" | \"wsl\" | \"shell\" | \"run_command\" | \"run_shell_command\"\n         | \"terminal\" => Capability::ShellExec,\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "classify_tool",
+      "return_type": "-> Capability",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 212
+        },
+        "start": {
+          "column": 1,
+          "line": 177
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/capability.rs:185:9: replace || with && in classify_tool",
+    "package": "base-cli",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 11,
+        "line": 185
+      },
+      "start": {
+        "column": 9,
+        "line": 185
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace || with && in classify_tool\n@@ -176,17 +176,17 @@\n }\n pub fn classify_tool(tool_name: &str) -> Capability {\n     let trimmed = tool_name.trim();\n     if trimmed.is_empty() {\n         return Capability::Unknown;\n     }\n     let lower = trimmed.to_ascii_lowercase();\n     if lower == \"call_mcp_tool\"\n-        || lower.starts_with(\"mcp__\")\n+        && /* ~ changed by cargo-mutants ~ */ lower.starts_with(\"mcp__\")\n         || lower.starts_with(\"mcp_\")\n         || lower.contains(\"-mcp-server-\")\n         || lower.starts_with(\"plugin_\")\n     {\n         return Capability::McpCall;\n     }\n     match lower.as_str() {\n         \"bash\" | \"pwsh\" | \"powershell\" | \"wsl\" | \"shell\" | \"run_command\" | \"run_shell_command\"\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "classify_tool",
+      "return_type": "-> Capability",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 212
+        },
+        "start": {
+          "column": 1,
+          "line": 177
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/capability.rs:184:9: replace || with && in classify_tool",
+    "package": "base-cli",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 11,
+        "line": 184
+      },
+      "start": {
+        "column": 9,
+        "line": 184
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace == with != in classify_tool\n@@ -175,17 +175,17 @@\n     }\n }\n pub fn classify_tool(tool_name: &str) -> Capability {\n     let trimmed = tool_name.trim();\n     if trimmed.is_empty() {\n         return Capability::Unknown;\n     }\n     let lower = trimmed.to_ascii_lowercase();\n-    if lower == \"call_mcp_tool\"\n+    if lower != /* ~ changed by cargo-mutants ~ */ \"call_mcp_tool\"\n         || lower.starts_with(\"mcp__\")\n         || lower.starts_with(\"mcp_\")\n         || lower.contains(\"-mcp-server-\")\n         || lower.starts_with(\"plugin_\")\n     {\n         return Capability::McpCall;\n     }\n     match lower.as_str() {\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "classify_tool",
+      "return_type": "-> Capability",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 212
+        },
+        "start": {
+          "column": 1,
+          "line": 177
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/capability.rs:183:14: replace == with != in classify_tool",
+    "package": "base-cli",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 183
+      },
+      "start": {
+        "column": 14,
+        "line": 183
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ delete match arm \"bash\" | \"pwsh\" | \"powershell\" | \"wsl\" | \"shell\" | \"run_command\" | \"run_shell_command\" | \"terminal\" in classify_tool\n@@ -184,18 +184,17 @@\n         || lower.starts_with(\"mcp__\")\n         || lower.starts_with(\"mcp_\")\n         || lower.contains(\"-mcp-server-\")\n         || lower.starts_with(\"plugin_\")\n     {\n         return Capability::McpCall;\n     }\n     match lower.as_str() {\n-        \"bash\" | \"pwsh\" | \"powershell\" | \"wsl\" | \"shell\" | \"run_command\" | \"run_shell_command\"\n-        | \"terminal\" => Capability::ShellExec,\n+         /* ~ changed by cargo-mutants ~ */\n         \"edit\"\n         | \"multiedit\"\n         | \"write\"\n         | \"notebookedit\"\n         | \"apply_patch\"\n         | \"replace\"\n         | \"write_file\"\n         | \"write_to_file\"\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "classify_tool",
+      "return_type": "-> Capability",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 212
+        },
+        "start": {
+          "column": 1,
+          "line": 177
+        }
+      }
+    },
+    "genre": "MatchArm",
+    "name": "src/capability.rs:192:9: delete match arm \"bash\" | \"pwsh\" | \"powershell\" | \"wsl\" | \"shell\" | \"run_command\" | \"run_shell_command\" | \"terminal\" in classify_tool",
+    "package": "base-cli",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 47,
+        "line": 193
+      },
+      "start": {
+        "column": 9,
+        "line": 192
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ delete match arm \"edit\" | \"multiedit\" | \"write\" | \"notebookedit\" | \"apply_patch\" | \"replace\" | \"write_file\" | \"write_to_file\" | \"create_file\" | \"edit_file\" | \"replace_file_content\" | \"multi_replace_file_content\" in classify_tool\n@@ -186,28 +186,17 @@\n         || lower.contains(\"-mcp-server-\")\n         || lower.starts_with(\"plugin_\")\n     {\n         return Capability::McpCall;\n     }\n     match lower.as_str() {\n         \"bash\" | \"pwsh\" | \"powershell\" | \"wsl\" | \"shell\" | \"run_command\" | \"run_shell_command\"\n         | \"terminal\" => Capability::ShellExec,\n-        \"edit\"\n-        | \"multiedit\"\n-        | \"write\"\n-        | \"notebookedit\"\n-        | \"apply_patch\"\n-        | \"replace\"\n-        | \"write_file\"\n-        | \"write_to_file\"\n-        | \"create_file\"\n-        | \"edit_file\"\n-        | \"replace_file_content\"\n-        | \"multi_replace_file_content\" => Capability::FsWrite,\n+         /* ~ changed by cargo-mutants ~ */\n         \"read\" | \"grep\" | \"glob\" | \"read_file\" | \"view_file\" | \"view_file_outline\"\n         | \"view_code_item\" | \"grep_search\" | \"find_by_name\" | \"list_dir\" => Capability::FsRead,\n         \"webfetch\" | \"web_fetch\" | \"fetch_url\" => Capability::NetFetch,\n         \"websearch\" | \"google_web_search\" | \"search_web\" => Capability::WebSearch,\n         _ => Capability::Unknown,\n     }\n }\n \n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "classify_tool",
+      "return_type": "-> Capability",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 212
+        },
+        "start": {
+          "column": 1,
+          "line": 177
+        }
+      }
+    },
+    "genre": "MatchArm",
+    "name": "src/capability.rs:194:9: delete match arm \"edit\" | \"multiedit\" | \"write\" | \"notebookedit\" | \"apply_patch\" | \"replace\" | \"write_file\" | \"write_to_file\" | \"create_file\" | \"edit_file\" | \"replace_file_content\" | \"multi_replace_file_content\" in classify_tool",
+    "package": "base-cli",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 63,
+        "line": 205
+      },
+      "start": {
+        "column": 9,
+        "line": 194
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ delete match arm \"read\" | \"grep\" | \"glob\" | \"read_file\" | \"view_file\" | \"view_file_outline\" | \"view_code_item\" | \"grep_search\" | \"find_by_name\" | \"list_dir\" in classify_tool\n@@ -198,18 +198,17 @@\n         | \"apply_patch\"\n         | \"replace\"\n         | \"write_file\"\n         | \"write_to_file\"\n         | \"create_file\"\n         | \"edit_file\"\n         | \"replace_file_content\"\n         | \"multi_replace_file_content\" => Capability::FsWrite,\n-        \"read\" | \"grep\" | \"glob\" | \"read_file\" | \"view_file\" | \"view_file_outline\"\n-        | \"view_code_item\" | \"grep_search\" | \"find_by_name\" | \"list_dir\" => Capability::FsRead,\n+         /* ~ changed by cargo-mutants ~ */\n         \"webfetch\" | \"web_fetch\" | \"fetch_url\" => Capability::NetFetch,\n         \"websearch\" | \"google_web_search\" | \"search_web\" => Capability::WebSearch,\n         _ => Capability::Unknown,\n     }\n }\n \n /// Deterministic token estimate (`ceil(chars / 4)`) for context-budget auditing.\n pub fn estimate_tokens(text: &str) -> usize {\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "classify_tool",
+      "return_type": "-> Capability",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 212
+        },
+        "start": {
+          "column": 1,
+          "line": 177
+        }
+      }
+    },
+    "genre": "MatchArm",
+    "name": "src/capability.rs:206:9: delete match arm \"read\" | \"grep\" | \"glob\" | \"read_file\" | \"view_file\" | \"view_file_outline\" | \"view_code_item\" | \"grep_search\" | \"find_by_name\" | \"list_dir\" in classify_tool",
+    "package": "base-cli",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 96,
+        "line": 207
+      },
+      "start": {
+        "column": 9,
+        "line": 206
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ delete match arm \"webfetch\" | \"web_fetch\" | \"fetch_url\" in classify_tool\n@@ -200,17 +200,17 @@\n         | \"write_file\"\n         | \"write_to_file\"\n         | \"create_file\"\n         | \"edit_file\"\n         | \"replace_file_content\"\n         | \"multi_replace_file_content\" => Capability::FsWrite,\n         \"read\" | \"grep\" | \"glob\" | \"read_file\" | \"view_file\" | \"view_file_outline\"\n         | \"view_code_item\" | \"grep_search\" | \"find_by_name\" | \"list_dir\" => Capability::FsRead,\n-        \"webfetch\" | \"web_fetch\" | \"fetch_url\" => Capability::NetFetch,\n+         /* ~ changed by cargo-mutants ~ */\n         \"websearch\" | \"google_web_search\" | \"search_web\" => Capability::WebSearch,\n         _ => Capability::Unknown,\n     }\n }\n \n /// Deterministic token estimate (`ceil(chars / 4)`) for context-budget auditing.\n pub fn estimate_tokens(text: &str) -> usize {\n     text.chars().count().div_ceil(4)\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "classify_tool",
+      "return_type": "-> Capability",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 212
+        },
+        "start": {
+          "column": 1,
+          "line": 177
+        }
+      }
+    },
+    "genre": "MatchArm",
+    "name": "src/capability.rs:208:9: delete match arm \"webfetch\" | \"web_fetch\" | \"fetch_url\" in classify_tool",
+    "package": "base-cli",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 72,
+        "line": 208
+      },
+      "start": {
+        "column": 9,
+        "line": 208
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ delete match arm \"websearch\" | \"google_web_search\" | \"search_web\" in classify_tool\n@@ -201,17 +201,17 @@\n         | \"write_to_file\"\n         | \"create_file\"\n         | \"edit_file\"\n         | \"replace_file_content\"\n         | \"multi_replace_file_content\" => Capability::FsWrite,\n         \"read\" | \"grep\" | \"glob\" | \"read_file\" | \"view_file\" | \"view_file_outline\"\n         | \"view_code_item\" | \"grep_search\" | \"find_by_name\" | \"list_dir\" => Capability::FsRead,\n         \"webfetch\" | \"web_fetch\" | \"fetch_url\" => Capability::NetFetch,\n-        \"websearch\" | \"google_web_search\" | \"search_web\" => Capability::WebSearch,\n+         /* ~ changed by cargo-mutants ~ */\n         _ => Capability::Unknown,\n     }\n }\n \n /// Deterministic token estimate (`ceil(chars / 4)`) for context-budget auditing.\n pub fn estimate_tokens(text: &str) -> usize {\n     text.chars().count().div_ceil(4)\n }\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "classify_tool",
+      "return_type": "-> Capability",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 212
+        },
+        "start": {
+          "column": 1,
+          "line": 177
+        }
+      }
+    },
+    "genre": "MatchArm",
+    "name": "src/capability.rs:209:9: delete match arm \"websearch\" | \"google_web_search\" | \"search_web\" in classify_tool",
+    "package": "base-cli",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 83,
+        "line": 209
+      },
+      "start": {
+        "column": 9,
+        "line": 209
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace estimate_tokens -> usize with 0\n@@ -208,17 +208,17 @@\n         \"webfetch\" | \"web_fetch\" | \"fetch_url\" => Capability::NetFetch,\n         \"websearch\" | \"google_web_search\" | \"search_web\" => Capability::WebSearch,\n         _ => Capability::Unknown,\n     }\n }\n \n /// Deterministic token estimate (`ceil(chars / 4)`) for context-budget auditing.\n pub fn estimate_tokens(text: &str) -> usize {\n-    text.chars().count().div_ceil(4)\n+    0 /* ~ changed by cargo-mutants ~ */\n }\n \n pub fn scoped_rule_path(rule_id: &str, target: Target) -> String {\n     match target {\n         Target::Claude => format!(\".claude/rules/{rule_id}.md\"),\n         Target::Cursor => format!(\".cursor/rules/{rule_id}.mdc\"),\n         Target::Copilot => format!(\".github/instructions/{rule_id}.instructions.md\"),\n         Target::Codex | Target::Gemini | Target::Antigravity | Target::Dsh => {\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "estimate_tokens",
+      "return_type": "-> usize",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 217
+        },
+        "start": {
+          "column": 1,
+          "line": 214
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:216:5: replace estimate_tokens -> usize with 0",
+    "package": "base-cli",
+    "replacement": "0",
+    "span": {
+      "end": {
+        "column": 37,
+        "line": 216
+      },
+      "start": {
+        "column": 5,
+        "line": 216
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace estimate_tokens -> usize with 1\n@@ -208,17 +208,17 @@\n         \"webfetch\" | \"web_fetch\" | \"fetch_url\" => Capability::NetFetch,\n         \"websearch\" | \"google_web_search\" | \"search_web\" => Capability::WebSearch,\n         _ => Capability::Unknown,\n     }\n }\n \n /// Deterministic token estimate (`ceil(chars / 4)`) for context-budget auditing.\n pub fn estimate_tokens(text: &str) -> usize {\n-    text.chars().count().div_ceil(4)\n+    1 /* ~ changed by cargo-mutants ~ */\n }\n \n pub fn scoped_rule_path(rule_id: &str, target: Target) -> String {\n     match target {\n         Target::Claude => format!(\".claude/rules/{rule_id}.md\"),\n         Target::Cursor => format!(\".cursor/rules/{rule_id}.mdc\"),\n         Target::Copilot => format!(\".github/instructions/{rule_id}.instructions.md\"),\n         Target::Codex | Target::Gemini | Target::Antigravity | Target::Dsh => {\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "estimate_tokens",
+      "return_type": "-> usize",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 217
+        },
+        "start": {
+          "column": 1,
+          "line": 214
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:216:5: replace estimate_tokens -> usize with 1",
+    "package": "base-cli",
+    "replacement": "1",
+    "span": {
+      "end": {
+        "column": 37,
+        "line": 216
+      },
+      "start": {
+        "column": 5,
+        "line": 216
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace scoped_rule_path -> String with String::new()\n@@ -212,24 +212,17 @@\n }\n \n /// Deterministic token estimate (`ceil(chars / 4)`) for context-budget auditing.\n pub fn estimate_tokens(text: &str) -> usize {\n     text.chars().count().div_ceil(4)\n }\n \n pub fn scoped_rule_path(rule_id: &str, target: Target) -> String {\n-    match target {\n-        Target::Claude => format!(\".claude/rules/{rule_id}.md\"),\n-        Target::Cursor => format!(\".cursor/rules/{rule_id}.mdc\"),\n-        Target::Copilot => format!(\".github/instructions/{rule_id}.instructions.md\"),\n-        Target::Codex | Target::Gemini | Target::Antigravity | Target::Dsh => {\n-            \"AGENTS.md\".to_owned()\n-        }\n-    }\n+    String::new() /* ~ changed by cargo-mutants ~ */\n }\n \n pub fn mcp_output_path(target: Target) -> Option<&'static str> {\n     match adapter_profile(target).mcp_surface {\n         McpSurface::McpJson => Some(\".mcp.json\"),\n         McpSurface::CursorMcpJson => Some(\".cursor/mcp.json\"),\n         McpSurface::VsCodeMcpJson => Some(\".vscode/mcp.json\"),\n         McpSurface::GeminiSettings => Some(\".gemini/settings.json\"),\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "scoped_rule_path",
+      "return_type": "-> String",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 228
+        },
+        "start": {
+          "column": 1,
+          "line": 219
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:220:5: replace scoped_rule_path -> String with String::new()",
+    "package": "base-cli",
+    "replacement": "String::new()",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 227
+      },
+      "start": {
+        "column": 5,
+        "line": 220
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace scoped_rule_path -> String with \"xyzzy\".into()\n@@ -212,24 +212,17 @@\n }\n \n /// Deterministic token estimate (`ceil(chars / 4)`) for context-budget auditing.\n pub fn estimate_tokens(text: &str) -> usize {\n     text.chars().count().div_ceil(4)\n }\n \n pub fn scoped_rule_path(rule_id: &str, target: Target) -> String {\n-    match target {\n-        Target::Claude => format!(\".claude/rules/{rule_id}.md\"),\n-        Target::Cursor => format!(\".cursor/rules/{rule_id}.mdc\"),\n-        Target::Copilot => format!(\".github/instructions/{rule_id}.instructions.md\"),\n-        Target::Codex | Target::Gemini | Target::Antigravity | Target::Dsh => {\n-            \"AGENTS.md\".to_owned()\n-        }\n-    }\n+    \"xyzzy\".into() /* ~ changed by cargo-mutants ~ */\n }\n \n pub fn mcp_output_path(target: Target) -> Option<&'static str> {\n     match adapter_profile(target).mcp_surface {\n         McpSurface::McpJson => Some(\".mcp.json\"),\n         McpSurface::CursorMcpJson => Some(\".cursor/mcp.json\"),\n         McpSurface::VsCodeMcpJson => Some(\".vscode/mcp.json\"),\n         McpSurface::GeminiSettings => Some(\".gemini/settings.json\"),\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "scoped_rule_path",
+      "return_type": "-> String",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 228
+        },
+        "start": {
+          "column": 1,
+          "line": 219
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:220:5: replace scoped_rule_path -> String with \"xyzzy\".into()",
+    "package": "base-cli",
+    "replacement": "\"xyzzy\".into()",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 227
+      },
+      "start": {
+        "column": 5,
+        "line": 220
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace mcp_output_path -> Option<&'static str> with None\n@@ -223,24 +223,17 @@\n         Target::Copilot => format!(\".github/instructions/{rule_id}.instructions.md\"),\n         Target::Codex | Target::Gemini | Target::Antigravity | Target::Dsh => {\n             \"AGENTS.md\".to_owned()\n         }\n     }\n }\n \n pub fn mcp_output_path(target: Target) -> Option<&'static str> {\n-    match adapter_profile(target).mcp_surface {\n-        McpSurface::McpJson => Some(\".mcp.json\"),\n-        McpSurface::CursorMcpJson => Some(\".cursor/mcp.json\"),\n-        McpSurface::VsCodeMcpJson => Some(\".vscode/mcp.json\"),\n-        McpSurface::GeminiSettings => Some(\".gemini/settings.json\"),\n-        McpSurface::CodexConfigToml => Some(\".codex/config.toml\"),\n-        McpSurface::AdvisoryOnly => None,\n-    }\n+    None /* ~ changed by cargo-mutants ~ */\n }\n \n pub fn sandbox_fidelity(target: Target) -> (&'static str, &'static str) {\n     match adapter_profile(target).sandbox_support {\n         SandboxSupport::NativeSettings => (\"native\", \".claude/settings.json\"),\n         SandboxSupport::NativeConfigToml => (\"native\", \".codex/config.toml\"),\n         SandboxSupport::AdvisoryOnly => (\"advisory\", adapter_profile(target).root_instruction_file),\n     }\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "mcp_output_path",
+      "return_type": "-> Option<&'static str>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 239
+        },
+        "start": {
+          "column": 1,
+          "line": 230
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:231:5: replace mcp_output_path -> Option<&'static str> with None",
+    "package": "base-cli",
+    "replacement": "None",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 238
+      },
+      "start": {
+        "column": 5,
+        "line": 231
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace mcp_output_path -> Option<&'static str> with Some(\"\")\n@@ -223,24 +223,17 @@\n         Target::Copilot => format!(\".github/instructions/{rule_id}.instructions.md\"),\n         Target::Codex | Target::Gemini | Target::Antigravity | Target::Dsh => {\n             \"AGENTS.md\".to_owned()\n         }\n     }\n }\n \n pub fn mcp_output_path(target: Target) -> Option<&'static str> {\n-    match adapter_profile(target).mcp_surface {\n-        McpSurface::McpJson => Some(\".mcp.json\"),\n-        McpSurface::CursorMcpJson => Some(\".cursor/mcp.json\"),\n-        McpSurface::VsCodeMcpJson => Some(\".vscode/mcp.json\"),\n-        McpSurface::GeminiSettings => Some(\".gemini/settings.json\"),\n-        McpSurface::CodexConfigToml => Some(\".codex/config.toml\"),\n-        McpSurface::AdvisoryOnly => None,\n-    }\n+    Some(\"\") /* ~ changed by cargo-mutants ~ */\n }\n \n pub fn sandbox_fidelity(target: Target) -> (&'static str, &'static str) {\n     match adapter_profile(target).sandbox_support {\n         SandboxSupport::NativeSettings => (\"native\", \".claude/settings.json\"),\n         SandboxSupport::NativeConfigToml => (\"native\", \".codex/config.toml\"),\n         SandboxSupport::AdvisoryOnly => (\"advisory\", adapter_profile(target).root_instruction_file),\n     }\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "mcp_output_path",
+      "return_type": "-> Option<&'static str>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 239
+        },
+        "start": {
+          "column": 1,
+          "line": 230
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:231:5: replace mcp_output_path -> Option<&'static str> with Some(\"\")",
+    "package": "base-cli",
+    "replacement": "Some(\"\")",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 238
+      },
+      "start": {
+        "column": 5,
+        "line": 231
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace mcp_output_path -> Option<&'static str> with Some(\"xyzzy\")\n@@ -223,24 +223,17 @@\n         Target::Copilot => format!(\".github/instructions/{rule_id}.instructions.md\"),\n         Target::Codex | Target::Gemini | Target::Antigravity | Target::Dsh => {\n             \"AGENTS.md\".to_owned()\n         }\n     }\n }\n \n pub fn mcp_output_path(target: Target) -> Option<&'static str> {\n-    match adapter_profile(target).mcp_surface {\n-        McpSurface::McpJson => Some(\".mcp.json\"),\n-        McpSurface::CursorMcpJson => Some(\".cursor/mcp.json\"),\n-        McpSurface::VsCodeMcpJson => Some(\".vscode/mcp.json\"),\n-        McpSurface::GeminiSettings => Some(\".gemini/settings.json\"),\n-        McpSurface::CodexConfigToml => Some(\".codex/config.toml\"),\n-        McpSurface::AdvisoryOnly => None,\n-    }\n+    Some(\"xyzzy\") /* ~ changed by cargo-mutants ~ */\n }\n \n pub fn sandbox_fidelity(target: Target) -> (&'static str, &'static str) {\n     match adapter_profile(target).sandbox_support {\n         SandboxSupport::NativeSettings => (\"native\", \".claude/settings.json\"),\n         SandboxSupport::NativeConfigToml => (\"native\", \".codex/config.toml\"),\n         SandboxSupport::AdvisoryOnly => (\"advisory\", adapter_profile(target).root_instruction_file),\n     }\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "mcp_output_path",
+      "return_type": "-> Option<&'static str>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 239
+        },
+        "start": {
+          "column": 1,
+          "line": 230
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:231:5: replace mcp_output_path -> Option<&'static str> with Some(\"xyzzy\")",
+    "package": "base-cli",
+    "replacement": "Some(\"xyzzy\")",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 238
+      },
+      "start": {
+        "column": 5,
+        "line": 231
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace sandbox_fidelity -> (&'static str, &'static str) with (\"\", \"\")\n@@ -234,21 +234,17 @@\n         McpSurface::VsCodeMcpJson => Some(\".vscode/mcp.json\"),\n         McpSurface::GeminiSettings => Some(\".gemini/settings.json\"),\n         McpSurface::CodexConfigToml => Some(\".codex/config.toml\"),\n         McpSurface::AdvisoryOnly => None,\n     }\n }\n \n pub fn sandbox_fidelity(target: Target) -> (&'static str, &'static str) {\n-    match adapter_profile(target).sandbox_support {\n-        SandboxSupport::NativeSettings => (\"native\", \".claude/settings.json\"),\n-        SandboxSupport::NativeConfigToml => (\"native\", \".codex/config.toml\"),\n-        SandboxSupport::AdvisoryOnly => (\"advisory\", adapter_profile(target).root_instruction_file),\n-    }\n+    (\"\", \"\") /* ~ changed by cargo-mutants ~ */\n }\n \n #[cfg(test)]\n mod tests {\n     use super::*;\n \n     #[test]\n     fn classifies_tools_across_all_harnesses() {\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "sandbox_fidelity",
+      "return_type": "-> (&'static str, &'static str)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 247
+        },
+        "start": {
+          "column": 1,
+          "line": 241
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with (\"\", \"\")",
+    "package": "base-cli",
+    "replacement": "(\"\", \"\")",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 246
+      },
+      "start": {
+        "column": 5,
+        "line": 242
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace sandbox_fidelity -> (&'static str, &'static str) with (\"\", \"xyzzy\")\n@@ -234,21 +234,17 @@\n         McpSurface::VsCodeMcpJson => Some(\".vscode/mcp.json\"),\n         McpSurface::GeminiSettings => Some(\".gemini/settings.json\"),\n         McpSurface::CodexConfigToml => Some(\".codex/config.toml\"),\n         McpSurface::AdvisoryOnly => None,\n     }\n }\n \n pub fn sandbox_fidelity(target: Target) -> (&'static str, &'static str) {\n-    match adapter_profile(target).sandbox_support {\n-        SandboxSupport::NativeSettings => (\"native\", \".claude/settings.json\"),\n-        SandboxSupport::NativeConfigToml => (\"native\", \".codex/config.toml\"),\n-        SandboxSupport::AdvisoryOnly => (\"advisory\", adapter_profile(target).root_instruction_file),\n-    }\n+    (\"\", \"xyzzy\") /* ~ changed by cargo-mutants ~ */\n }\n \n #[cfg(test)]\n mod tests {\n     use super::*;\n \n     #[test]\n     fn classifies_tools_across_all_harnesses() {\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "sandbox_fidelity",
+      "return_type": "-> (&'static str, &'static str)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 247
+        },
+        "start": {
+          "column": 1,
+          "line": 241
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with (\"\", \"xyzzy\")",
+    "package": "base-cli",
+    "replacement": "(\"\", \"xyzzy\")",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 246
+      },
+      "start": {
+        "column": 5,
+        "line": 242
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace sandbox_fidelity -> (&'static str, &'static str) with (\"xyzzy\", \"\")\n@@ -234,21 +234,17 @@\n         McpSurface::VsCodeMcpJson => Some(\".vscode/mcp.json\"),\n         McpSurface::GeminiSettings => Some(\".gemini/settings.json\"),\n         McpSurface::CodexConfigToml => Some(\".codex/config.toml\"),\n         McpSurface::AdvisoryOnly => None,\n     }\n }\n \n pub fn sandbox_fidelity(target: Target) -> (&'static str, &'static str) {\n-    match adapter_profile(target).sandbox_support {\n-        SandboxSupport::NativeSettings => (\"native\", \".claude/settings.json\"),\n-        SandboxSupport::NativeConfigToml => (\"native\", \".codex/config.toml\"),\n-        SandboxSupport::AdvisoryOnly => (\"advisory\", adapter_profile(target).root_instruction_file),\n-    }\n+    (\"xyzzy\", \"\") /* ~ changed by cargo-mutants ~ */\n }\n \n #[cfg(test)]\n mod tests {\n     use super::*;\n \n     #[test]\n     fn classifies_tools_across_all_harnesses() {\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "sandbox_fidelity",
+      "return_type": "-> (&'static str, &'static str)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 247
+        },
+        "start": {
+          "column": 1,
+          "line": 241
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with (\"xyzzy\", \"\")",
+    "package": "base-cli",
+    "replacement": "(\"xyzzy\", \"\")",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 246
+      },
+      "start": {
+        "column": 5,
+        "line": 242
+      }
+    }
+  },
+  {
+    "diff": "--- src/capability.rs\n+++ replace sandbox_fidelity -> (&'static str, &'static str) with (\"xyzzy\", \"xyzzy\")\n@@ -234,21 +234,17 @@\n         McpSurface::VsCodeMcpJson => Some(\".vscode/mcp.json\"),\n         McpSurface::GeminiSettings => Some(\".gemini/settings.json\"),\n         McpSurface::CodexConfigToml => Some(\".codex/config.toml\"),\n         McpSurface::AdvisoryOnly => None,\n     }\n }\n \n pub fn sandbox_fidelity(target: Target) -> (&'static str, &'static str) {\n-    match adapter_profile(target).sandbox_support {\n-        SandboxSupport::NativeSettings => (\"native\", \".claude/settings.json\"),\n-        SandboxSupport::NativeConfigToml => (\"native\", \".codex/config.toml\"),\n-        SandboxSupport::AdvisoryOnly => (\"advisory\", adapter_profile(target).root_instruction_file),\n-    }\n+    (\"xyzzy\", \"xyzzy\") /* ~ changed by cargo-mutants ~ */\n }\n \n #[cfg(test)]\n mod tests {\n     use super::*;\n \n     #[test]\n     fn classifies_tools_across_all_harnesses() {\n",
+    "file": "src/capability.rs",
+    "function": {
+      "function_name": "sandbox_fidelity",
+      "return_type": "-> (&'static str, &'static str)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 247
+        },
+        "start": {
+          "column": 1,
+          "line": 241
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with (\"xyzzy\", \"xyzzy\")",
+    "package": "base-cli",
+    "replacement": "(\"xyzzy\", \"xyzzy\")",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 246
+      },
+      "start": {
+        "column": 5,
+        "line": 242
+      }
+    }
+  }
+]

@@ -1,8 +1,8 @@
 ---
 id: W-0082
 title: Adversarial audit 2
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-12-02
 tags:
 - v3

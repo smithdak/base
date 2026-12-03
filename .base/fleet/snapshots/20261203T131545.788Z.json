@@ -1,0 +1,34 @@
+{
+  "schema": "base.fleet/v1",
+  "org": "rezidnt",
+  "source": "gh",
+  "generated_at": "2026-12-03T13:15:45.787Z",
+  "repos": [
+    {
+      "name": "rezidnt",
+      "status": "unmanaged",
+      "targets": [],
+      "packs": [],
+      "has_lock": false
+    },
+    {
+      "name": "rezidnt-operator",
+      "status": "unmanaged",
+      "targets": [],
+      "packs": [],
+      "has_lock": false
+    }
+  ],
+  "summary": {
+    "total": 2,
+    "governed": 0,
+    "legacy": 0,
+    "unmanaged": 2,
+    "errors": 0
+  },
+  "cache": {
+    "hits": 0,
+    "misses": 2,
+    "written": true
+  }
+}

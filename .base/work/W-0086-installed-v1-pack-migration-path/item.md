@@ -1,8 +1,8 @@
 ---
 id: W-0086
 title: Installed v1 pack migration path
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-12-02
 tags:
 - v3.1

@@ -1,8 +1,8 @@
 ---
 id: W-0080
 title: 'Scale: fleet, observe, incremental sync'
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-12-02
 tags:
 - v3

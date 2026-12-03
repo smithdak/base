@@ -1,0 +1,78 @@
+{
+  "schema": "base.fleet.report/v1",
+  "generated_at": "2026-12-03T13:15:57.827Z",
+  "current": {
+    "schema": "base.fleet/v1",
+    "org": "twofold-lab",
+    "source": "gh",
+    "generated_at": "2026-12-03T13:15:54.303Z",
+    "repos": [
+      {
+        "name": "harness",
+        "status": "unmanaged",
+        "targets": [],
+        "packs": [],
+        "has_lock": false
+      }
+    ],
+    "summary": {
+      "total": 1,
+      "governed": 0,
+      "legacy": 0,
+      "unmanaged": 1,
+      "errors": 0
+    },
+    "cache": {
+      "hits": 0,
+      "misses": 1,
+      "written": true
+    }
+  },
+  "previous": {
+    "schema": "base.fleet/v1",
+    "org": "rezidnt",
+    "source": "gh",
+    "generated_at": "2026-12-03T13:15:53.164Z",
+    "repos": [
+      {
+        "name": "rezidnt",
+        "status": "unmanaged",
+        "targets": [],
+        "packs": [],
+        "has_lock": false
+      },
+      {
+        "name": "rezidnt-operator",
+        "status": "unmanaged",
+        "targets": [],
+        "packs": [],
+        "has_lock": false
+      }
+    ],
+    "summary": {
+      "total": 2,
+      "governed": 0,
+      "legacy": 0,
+      "unmanaged": 2,
+      "errors": 0
+    },
+    "cache": {
+      "hits": 2,
+      "misses": 0,
+      "written": true
+    }
+  },
+  "delta": {
+    "governed": 0,
+    "legacy": 0,
+    "unmanaged": -1,
+    "errors": 0,
+    "added": [
+      "harness"
+    ],
+    "removed": [
+      "rezidnt",
+      "rezidnt-operator"
+    ]
+  }
+}

@@ -1,8 +1,8 @@
 ---
 id: W-0081
 title: Schema v4 migration
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-12-02
 tags:
 - v3

@@ -1,8 +1,8 @@
 ---
 id: W-0088
 title: Observe ingest batching
-status: doing
-verdict: pending
+status: done
+verdict: pass
 created: 2026-12-02
 tags:
 - v3.0.1

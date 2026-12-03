@@ -1,8 +1,8 @@
 ---
 id: W-0083
 title: Docs changelog and migration for v3
-status: review
-verdict: pending
+status: done
+verdict: pass
 created: 2026-12-02
 tags:
 - v3
