@@ -1,0 +1,22 @@
+[package]
+name = "base-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+
+[dependencies.base-cli]
+path = ".."
+
+[[bin]]
+name = "hook_pre_tool"
+path = "fuzz_targets/hook_pre_tool.rs"
+test = false
+doc = false
+bench = false
