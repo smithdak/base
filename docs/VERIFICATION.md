@@ -55,8 +55,10 @@ the scoped run to 23 caught / 0 missed / 2 unviable (**1.000**, gate PASS). The 
 
 ## Fuzzing
 
-Targets are intended under `fuzz/` on a nightly toolchain (libFuzzer). **No fuzz targets or corpus are
-committed yet (`W-0053` is open)**, so this section describes the intended gate, not a proven one.
+Targets live under `fuzz/` (currently `hook_pre_tool`, which drives the pre-tool evaluator on
+arbitrary JSON) with seeds under `fuzz/corpus/<target>/`. The `Fuzz` workflow runs them weekly and on
+demand on Linux. On the reference Windows machine the target **builds** with nightly + cargo-fuzz but
+cannot **run** (no ASan runtime DLL; WSL has no clang), so local execution is not claimed.
 
 ```console
 cargo +nightly fuzz run hook_pre_tool -- -max_total_time=60

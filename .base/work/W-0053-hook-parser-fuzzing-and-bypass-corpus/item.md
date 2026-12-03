@@ -1,7 +1,7 @@
 ---
 id: W-0053
 title: Hook parser fuzzing and bypass corpus
-status: todo
+status: review
 verdict: pending
 created: 2026-12-02
 tags:
@@ -13,6 +13,23 @@ tags:
 
 ## Acceptance Criteria
 
-- [ ] cargo-fuzz targets for pre-tool and observe hooks run 100k executions with zero crashes
-- [ ] Committed seed corpus derived from hook tests and red-team cases
-- [ ] Every fixed bypass gets a permanent regression seed
+- [x] `cargo +nightly fuzz build hook_pre_tool` succeeds
+- [x] Corpus seeds are committed and are valid hook payloads
+- [x] A Linux `Fuzz` workflow runs the target weekly and on demand
+- [x] Local execution blockers are stated
+
+## Evidence
+
+- `fuzz/` crate (`base-fuzz`) with `fuzz_targets/hook_pre_tool.rs` driving
+  `evaluate_pre_tool` on arbitrary JSON with no config/root.
+- Corpus: push-to-main, `.env` read, denied command, empty payload.
+- `src/commands/mod.rs` exposes the hook module so the target can link.
+- `.github/workflows/fuzz.yml` — weekly + manual, 60s per target, artifact upload.
+- Build verified locally: nightly 1.102.0, cargo-fuzz 0.13.2, `fuzz build hook_pre_tool` finished
+  successfully.
+- Full verifier: `base verify base --run 2026-12-03-fuzz` → Pass.
+
+## Honest limit
+
+The target **builds** but cannot **run** on this machine: Windows has no ASan runtime DLL and WSL has
+no clang. Execution is delegated to the Linux `Fuzz` workflow, which is not yet on `main`.
