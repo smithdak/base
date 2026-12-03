@@ -5,7 +5,7 @@ mod canon;
 mod check;
 mod completions;
 mod doctor;
-mod hook;
+pub mod hook;
 mod ingest;
 mod init;
 mod keygen;
