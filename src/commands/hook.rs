@@ -4440,9 +4440,13 @@ fn xargs_options_from_segment(tokens: &[String]) -> (usize, Option<String>, bool
 }
 
 fn strip_trailing_fd_number(current: &mut String) {
+    // `rfind`/`find` return byte offsets; advancing by one byte inside a multi-byte character
+    // panics on the slice below (found by `hook_pre_tool` fuzzing).
     let digit_start = current
-        .rfind(|c: char| !c.is_ascii_digit())
-        .map_or(0, |idx| idx + 1);
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !c.is_ascii_digit())
+        .map_or(0, |(idx, c)| idx + c.len_utf8());
     if digit_start < current.len() {
         let before = &current[..digit_start];
         if before.is_empty()
@@ -6084,5 +6088,18 @@ mod tests {
         }
         assert!(invokes_base_approve(r#"base approve demo plan-approval ""#));
         assert_eq!(normalized_exec_name(r#"C:\Tools\Git.Exe"#), "git");
+    }
+
+    #[test]
+    fn trailing_fd_stripping_handles_multibyte_characters() {
+        // Regression for the hook_pre_tool fuzzer crash: slicing at idx + 1 inside a multi-byte
+        // character panicked the PreToolUse hook.
+        let mut multibyte = "é12".to_owned();
+        strip_trailing_fd_number(&mut multibyte);
+        assert_eq!(multibyte, "é12");
+
+        let mut spaced = "cmd 2".to_owned();
+        strip_trailing_fd_number(&mut spaced);
+        assert_eq!(spaced, "cmd ");
     }
 }

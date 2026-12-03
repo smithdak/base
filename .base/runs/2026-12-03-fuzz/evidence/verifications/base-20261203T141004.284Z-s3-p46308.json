@@ -1,0 +1,99 @@
+{
+  "suite": "base",
+  "description": "Full source, lint, test, specification, and generated-surface contract for Base.",
+  "verdict": "fail",
+  "started_at": "2026-12-03T14:09:43.427Z",
+  "finished_at": "2026-12-03T14:10:04.284Z",
+  "checks": [
+    {
+      "id": "format",
+      "argv": [
+        "cargo",
+        "fmt",
+        "--check"
+      ],
+      "cwd": ".",
+      "verdict": "pass",
+      "exit_code": 0,
+      "duration_ms": 1012,
+      "stdout_bytes": 0,
+      "stderr_bytes": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_retained": false,
+      "output_truncated": false,
+      "note": null
+    },
+    {
+      "id": "clippy",
+      "argv": [
+        "cargo",
+        "clippy",
+        "--all-targets",
+        "--all-features",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "cwd": ".",
+      "verdict": "pass",
+      "exit_code": 0,
+      "duration_ms": 6369,
+      "stdout_bytes": 0,
+      "stderr_bytes": 154,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "b066f08b8a5dfc8bfd2ac65d07553fa0dc4e57b2772539b022d979004cadd2ac",
+      "output_retained": false,
+      "output_truncated": false,
+      "note": null
+    },
+    {
+      "id": "tests",
+      "argv": [
+        "cargo",
+        "test",
+        "--all-targets",
+        "--all-features"
+      ],
+      "cwd": ".",
+      "verdict": "fail",
+      "exit_code": 101,
+      "duration_ms": 11623,
+      "stdout_bytes": 0,
+      "stderr_bytes": 290,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "aa73e5826f1f0f2dbd309a821951d8b37da9b22087dad012aaa190cfaa1eb01f",
+      "stdout": "",
+      "stderr": "   Compiling base-cli v3.0.1 (D:\\github\\base\\.agents\\worktrees\\dsh-8c435b37-fccf)\nerror: failed to remove file `D:\\github\\base\\.agents\\worktrees\\dsh-8c435b37-fccf\\target\\debug\\base.exe`\n\nCaused by:\n  Access is denied. (os error 5)\nwarning: build failed, waiting for other jobs to finish...\n",
+      "output_retained": true,
+      "output_truncated": false,
+      "note": "command exited with exit code: 101"
+    },
+    {
+      "id": "generated-surfaces",
+      "argv": [
+        "cargo",
+        "run",
+        "--quiet",
+        "--",
+        "sync",
+        "--check"
+      ],
+      "cwd": ".",
+      "verdict": "fail",
+      "exit_code": 101,
+      "duration_ms": 1781,
+      "stdout_bytes": 0,
+      "stderr_bytes": 149,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "b99e0356e3f40f6c996aabeea663ad9e66eddbed9a3e5ebaa75025515171a333",
+      "output_retained": false,
+      "output_truncated": false,
+      "note": "command exited with exit code: 101"
+    }
+  ],
+  "evidence_path": ".base/runs/2026-12-03-fuzz/evidence/verifications/base-20261203T141004.284Z-s3-p46308.json",
+  "sequence": 3,
+  "git_head": "6566c17b958e985743170752b26189ae16b231a0",
+  "suite_sha256": "a9a3b755ae1950c9689830097c08b5b11fae7ba2416ba6db37ab0546e903307a"
+}
