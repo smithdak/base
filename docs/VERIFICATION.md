@@ -57,8 +57,10 @@ the scoped run to 23 caught / 0 missed / 2 unviable (**1.000**, gate PASS). The 
 
 Targets live under `fuzz/` (currently `hook_pre_tool`, which drives the pre-tool evaluator on
 arbitrary JSON) with seeds under `fuzz/corpus/<target>/`. The `Fuzz` workflow runs them weekly and on
-demand on Linux. On the reference Windows machine the target **builds** with nightly + cargo-fuzz but
-cannot **run** (no ASan runtime DLL; WSL has no clang), so local execution is not claimed.
+demand on Linux. On the reference Windows machine the target **builds** with nightly + cargo-fuzz but cannot **run**
+(no ASan runtime DLL; WSL has no clang). CI execution is real: the first run found a panic in
+`strip_trailing_fd_number` on multibyte command text (fixed, crash seed committed), and the rerun
+passed (`Fuzz` run 47124417074).
 
 ```console
 cargo +nightly fuzz run hook_pre_tool -- -max_total_time=60
