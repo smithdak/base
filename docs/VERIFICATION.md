@@ -33,13 +33,18 @@ Scope: `src/config.rs`, `src/capability.rs`, `src/integrity.rs`, `src/pack.rs` â
 invariants the rest of the system trusts.
 
 ```console
-cargo mutants --file src/config.rs --file src/capability.rs \
-  --file src/integrity.rs --file src/pack.rs
+cargo mutants    # scope comes from .cargo/mutants.toml
 ```
 
-Configuration lives in `mutants.toml`. The scheduled workflow
+Configuration lives in `.cargo/mutants.toml`. The scheduled workflow
 (`.github/workflows/mutation.yml`) runs the full scope and enforces a **0.80** score through
 `scripts/mutation_gate.py`.
+
+**Recorded scoped run (2026-12-03, WSL Linux, cargo-mutants 27.1.0).** `src/capability.rs` first
+scored 14 caught / 9 missed / 2 unviable (**0.61**, below the floor). The nine survivors were real
+gaps: network-tool classification, MCP surface paths, and sandbox fidelity. Adding those tests moved
+the scoped run to 23 caught / 0 missed / 2 unviable (**1.000**, gate PASS). The full four-file scope is
+567 mutants and still runs only in the scheduled workflow.
 
 **Triage every survivor.** Do not exclude a mutant to make the score pass:
 
@@ -50,8 +55,8 @@ Configuration lives in `mutants.toml`. The scheduled workflow
 
 ## Fuzzing
 
-Targets live under `fuzz/` and run on a nightly toolchain (libFuzzer). The committed corpus under
-`fuzz/corpus/<target>/` is a permanent regression set: every fixed bypass or panic adds a seed.
+Targets are intended under `fuzz/` on a nightly toolchain (libFuzzer). **No fuzz targets or corpus are
+committed yet (`W-0053` is open)**, so this section describes the intended gate, not a proven one.
 
 ```console
 cargo +nightly fuzz run hook_pre_tool -- -max_total_time=60

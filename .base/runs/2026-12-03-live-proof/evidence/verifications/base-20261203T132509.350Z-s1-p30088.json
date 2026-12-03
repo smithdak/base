@@ -1,0 +1,97 @@
+{
+  "suite": "base",
+  "description": "Full source, lint, test, specification, and generated-surface contract for Base.",
+  "verdict": "fail",
+  "started_at": "2026-12-03T13:24:51.319Z",
+  "finished_at": "2026-12-03T13:25:09.350Z",
+  "checks": [
+    {
+      "id": "format",
+      "argv": [
+        "cargo",
+        "fmt",
+        "--check"
+      ],
+      "cwd": ".",
+      "verdict": "fail",
+      "exit_code": 1,
+      "duration_ms": 1265,
+      "stdout_bytes": 1407,
+      "stderr_bytes": 0,
+      "stdout_sha256": "0ecc3524dccdd656198d4c3eefba49c645299a7d52ff5a2d12aca495fe67c132",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_retained": false,
+      "output_truncated": false,
+      "note": "command exited with exit code: 1"
+    },
+    {
+      "id": "clippy",
+      "argv": [
+        "cargo",
+        "clippy",
+        "--all-targets",
+        "--all-features",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "cwd": ".",
+      "verdict": "pass",
+      "exit_code": 0,
+      "duration_ms": 6307,
+      "stdout_bytes": 0,
+      "stderr_bytes": 154,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "6c6246f7aef921a10158d3b4015eb2d785c1c6586664cbfff6b939dd308ed28d",
+      "output_retained": false,
+      "output_truncated": false,
+      "note": null
+    },
+    {
+      "id": "tests",
+      "argv": [
+        "cargo",
+        "test",
+        "--all-targets",
+        "--all-features"
+      ],
+      "cwd": ".",
+      "verdict": "fail",
+      "exit_code": 101,
+      "duration_ms": 8655,
+      "stdout_bytes": 0,
+      "stderr_bytes": 290,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "aa73e5826f1f0f2dbd309a821951d8b37da9b22087dad012aaa190cfaa1eb01f",
+      "output_retained": false,
+      "output_truncated": false,
+      "note": "command exited with exit code: 101"
+    },
+    {
+      "id": "generated-surfaces",
+      "argv": [
+        "cargo",
+        "run",
+        "--quiet",
+        "--",
+        "sync",
+        "--check"
+      ],
+      "cwd": ".",
+      "verdict": "fail",
+      "exit_code": 101,
+      "duration_ms": 1726,
+      "stdout_bytes": 0,
+      "stderr_bytes": 149,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "b99e0356e3f40f6c996aabeea663ad9e66eddbed9a3e5ebaa75025515171a333",
+      "output_retained": false,
+      "output_truncated": false,
+      "note": "command exited with exit code: 101"
+    }
+  ],
+  "evidence_path": ".base/runs/2026-12-03-live-proof/evidence/verifications/base-20261203T132509.350Z-s1-p30088.json",
+  "sequence": 1,
+  "git_head": "7e6f09af95fbdea496e519de9d14637d29995e7b",
+  "suite_sha256": "4dafb04e7921af8b6b36d0d28e3b146168e4264d2413c69a32d043aefa2c39f2"
+}

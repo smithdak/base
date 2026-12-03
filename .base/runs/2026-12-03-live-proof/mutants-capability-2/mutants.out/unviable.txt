@@ -1,0 +1,2 @@
+src/capability.rs:80:5: replace adapter_profile -> AdapterProfile with Default::default()
+src/capability.rs:178:5: replace classify_tool -> Capability with Default::default()

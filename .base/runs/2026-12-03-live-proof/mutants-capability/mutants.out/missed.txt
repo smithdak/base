@@ -1,0 +1,9 @@
+src/capability.rs:208:9: delete match arm "webfetch" | "web_fetch" | "fetch_url" in classify_tool
+src/capability.rs:209:9: delete match arm "websearch" | "google_web_search" | "search_web" in classify_tool
+src/capability.rs:231:5: replace mcp_output_path -> Option<&'static str> with None
+src/capability.rs:231:5: replace mcp_output_path -> Option<&'static str> with Some("")
+src/capability.rs:231:5: replace mcp_output_path -> Option<&'static str> with Some("xyzzy")
+src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with ("", "")
+src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with ("", "xyzzy")
+src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with ("xyzzy", "")
+src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with ("xyzzy", "xyzzy")

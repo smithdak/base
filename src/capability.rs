@@ -284,4 +284,54 @@ mod tests {
         assert_eq!(estimate_tokens("abcd"), 1);
         assert_eq!(estimate_tokens("abcde"), 2);
     }
+
+    #[test]
+    fn classifies_network_tools() {
+        for tool in ["webfetch", "web_fetch", "fetch_url", "WebFetch"] {
+            assert_eq!(classify_tool(tool), Capability::NetFetch, "tool {tool}");
+        }
+        for tool in ["websearch", "google_web_search", "search_web", "WebSearch"] {
+            assert_eq!(classify_tool(tool), Capability::WebSearch, "tool {tool}");
+        }
+    }
+
+    #[test]
+    fn mcp_surface_paths_match_profiles() {
+        assert_eq!(mcp_output_path(Target::Claude), Some(".mcp.json"));
+        assert_eq!(mcp_output_path(Target::Codex), Some(".codex/config.toml"));
+        assert_eq!(mcp_output_path(Target::Copilot), Some(".vscode/mcp.json"));
+        assert_eq!(mcp_output_path(Target::Cursor), Some(".cursor/mcp.json"));
+        assert_eq!(
+            mcp_output_path(Target::Gemini),
+            Some(".gemini/settings.json")
+        );
+        assert_eq!(mcp_output_path(Target::Antigravity), None);
+        assert_eq!(mcp_output_path(Target::Dsh), None);
+    }
+
+    #[test]
+    fn sandbox_fidelity_matches_profiles() {
+        assert_eq!(
+            sandbox_fidelity(Target::Claude),
+            ("native", ".claude/settings.json")
+        );
+        assert_eq!(
+            sandbox_fidelity(Target::Codex),
+            ("native", ".codex/config.toml")
+        );
+        assert_eq!(
+            sandbox_fidelity(Target::Copilot),
+            ("advisory", ".github/copilot-instructions.md")
+        );
+        assert_eq!(
+            sandbox_fidelity(Target::Cursor),
+            ("advisory", ".cursor/rules/base.mdc")
+        );
+        assert_eq!(sandbox_fidelity(Target::Gemini), ("advisory", "AGENTS.md"));
+        assert_eq!(
+            sandbox_fidelity(Target::Antigravity),
+            ("advisory", "AGENTS.md")
+        );
+        assert_eq!(sandbox_fidelity(Target::Dsh), ("advisory", "AGENTS.md"));
+    }
 }

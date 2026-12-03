@@ -1,0 +1,14 @@
+src/capability.rs:27:9: replace Capability::as_str -> &'static str with ""
+src/capability.rs:27:9: replace Capability::as_str -> &'static str with "xyzzy"
+src/capability.rs:187:9: replace || with && in classify_tool
+src/capability.rs:186:9: replace || with && in classify_tool
+src/capability.rs:185:9: replace || with && in classify_tool
+src/capability.rs:184:9: replace || with && in classify_tool
+src/capability.rs:183:14: replace == with != in classify_tool
+src/capability.rs:192:9: delete match arm "bash" | "pwsh" | "powershell" | "wsl" | "shell" | "run_command" | "run_shell_command" | "terminal" in classify_tool
+src/capability.rs:194:9: delete match arm "edit" | "multiedit" | "write" | "notebookedit" | "apply_patch" | "replace" | "write_file" | "write_to_file" | "create_file" | "edit_file" | "replace_file_content" | "multi_replace_file_content" in classify_tool
+src/capability.rs:206:9: delete match arm "read" | "grep" | "glob" | "read_file" | "view_file" | "view_file_outline" | "view_code_item" | "grep_search" | "find_by_name" | "list_dir" in classify_tool
+src/capability.rs:216:5: replace estimate_tokens -> usize with 0
+src/capability.rs:216:5: replace estimate_tokens -> usize with 1
+src/capability.rs:220:5: replace scoped_rule_path -> String with String::new()
+src/capability.rs:220:5: replace scoped_rule_path -> String with "xyzzy".into()

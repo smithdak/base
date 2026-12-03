@@ -25,6 +25,7 @@ checks:
       - --all-targets
       - --all-features
     timeout-seconds: 600
+    retain-output: true
   - id: generated-surfaces
     run:
       - cargo

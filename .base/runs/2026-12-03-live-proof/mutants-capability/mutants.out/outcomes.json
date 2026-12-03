@@ -1,0 +1,1629 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 23.677841028,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 13.029500372,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:27:9: replace Capability::as_str -> &'static str with \"\"",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "Capability::as_str",
+            "return_type": "-> &'static str",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 5
+              },
+              "end": {
+                "line": 37,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 27,
+              "column": 9
+            },
+            "end": {
+              "line": 36,
+              "column": 10
+            }
+          },
+          "replacement": "\"\"",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_27_col_9.log",
+      "diff_path": "diff/src__capability.rs_line_27_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.920178101,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.558485529,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:27:9: replace Capability::as_str -> &'static str with \"xyzzy\"",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "Capability::as_str",
+            "return_type": "-> &'static str",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 5
+              },
+              "end": {
+                "line": 37,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 27,
+              "column": 9
+            },
+            "end": {
+              "line": 36,
+              "column": 10
+            }
+          },
+          "replacement": "\"xyzzy\"",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_27_col_9_001.log",
+      "diff_path": "diff/src__capability.rs_line_27_col_9_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.062740369,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.506970958,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:80:5: replace adapter_profile -> AdapterProfile with Default::default()",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "adapter_profile",
+            "return_type": "-> AdapterProfile",
+            "span": {
+              "start": {
+                "line": 79,
+                "column": 1
+              },
+              "end": {
+                "line": 176,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 80,
+              "column": 5
+            },
+            "end": {
+              "line": 175,
+              "column": 6
+            }
+          },
+          "replacement": "Default::default()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__capability.rs_line_80_col_5.log",
+      "diff_path": "diff/src__capability.rs_line_80_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.355327706,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:178:5: replace classify_tool -> Capability with Default::default()",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "classify_tool",
+            "return_type": "-> Capability",
+            "span": {
+              "start": {
+                "line": 177,
+                "column": 1
+              },
+              "end": {
+                "line": 212,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 178,
+              "column": 5
+            },
+            "end": {
+              "line": 211,
+              "column": 6
+            }
+          },
+          "replacement": "Default::default()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__capability.rs_line_178_col_5.log",
+      "diff_path": "diff/src__capability.rs_line_178_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.405459567,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:187:9: replace || with && in classify_tool",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "classify_tool",
+            "return_type": "-> Capability",
+            "span": {
+              "start": {
+                "line": 177,
+                "column": 1
+              },
+              "end": {
+                "line": 212,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 187,
+              "column": 9
+            },
+            "end": {
+              "line": 187,
+              "column": 11
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_187_col_9.log",
+      "diff_path": "diff/src__capability.rs_line_187_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.830340897,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.204529185,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:186:9: replace || with && in classify_tool",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "classify_tool",
+            "return_type": "-> Capability",
+            "span": {
+              "start": {
+                "line": 177,
+                "column": 1
+              },
+              "end": {
+                "line": 212,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 186,
+              "column": 9
+            },
+            "end": {
+              "line": 186,
+              "column": 11
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_186_col_9.log",
+      "diff_path": "diff/src__capability.rs_line_186_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.245323835,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.254561415,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:185:9: replace || with && in classify_tool",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "classify_tool",
+            "return_type": "-> Capability",
+            "span": {
+              "start": {
+                "line": 177,
+                "column": 1
+              },
+              "end": {
+                "line": 212,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 185,
+              "column": 9
+            },
+            "end": {
+              "line": 185,
+              "column": 11
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_185_col_9.log",
+      "diff_path": "diff/src__capability.rs_line_185_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.473766756,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.203749719,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:184:9: replace || with && in classify_tool",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "classify_tool",
+            "return_type": "-> Capability",
+            "span": {
+              "start": {
+                "line": 177,
+                "column": 1
+              },
+              "end": {
+                "line": 212,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 184,
+              "column": 9
+            },
+            "end": {
+              "line": 184,
+              "column": 11
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_184_col_9.log",
+      "diff_path": "diff/src__capability.rs_line_184_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.461840251,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.203963271,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:183:14: replace == with != in classify_tool",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "classify_tool",
+            "return_type": "-> Capability",
+            "span": {
+              "start": {
+                "line": 177,
+                "column": 1
+              },
+              "end": {
+                "line": 212,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 183,
+              "column": 14
+            },
+            "end": {
+              "line": 183,
+              "column": 16
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_183_col_14.log",
+      "diff_path": "diff/src__capability.rs_line_183_col_14.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.409675515,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.253372939,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:192:9: delete match arm \"bash\" | \"pwsh\" | \"powershell\" | \"wsl\" | \"shell\" | \"run_command\" | \"run_shell_command\" | \"terminal\" in classify_tool",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "classify_tool",
+            "return_type": "-> Capability",
+            "span": {
+              "start": {
+                "line": 177,
+                "column": 1
+              },
+              "end": {
+                "line": 212,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 192,
+              "column": 9
+            },
+            "end": {
+              "line": 193,
+              "column": 47
+            }
+          },
+          "replacement": "",
+          "genre": "MatchArm"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_192_col_9.log",
+      "diff_path": "diff/src__capability.rs_line_192_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.214787611,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.203754885,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:194:9: delete match arm \"edit\" | \"multiedit\" | \"write\" | \"notebookedit\" | \"apply_patch\" | \"replace\" | \"write_file\" | \"write_to_file\" | \"create_file\" | \"edit_file\" | \"replace_file_content\" | \"multi_replace_file_content\" in classify_tool",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "classify_tool",
+            "return_type": "-> Capability",
+            "span": {
+              "start": {
+                "line": 177,
+                "column": 1
+              },
+              "end": {
+                "line": 212,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 194,
+              "column": 9
+            },
+            "end": {
+              "line": 205,
+              "column": 63
+            }
+          },
+          "replacement": "",
+          "genre": "MatchArm"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_194_col_9.log",
+      "diff_path": "diff/src__capability.rs_line_194_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.461641269,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.20411522,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:206:9: delete match arm \"read\" | \"grep\" | \"glob\" | \"read_file\" | \"view_file\" | \"view_file_outline\" | \"view_code_item\" | \"grep_search\" | \"find_by_name\" | \"list_dir\" in classify_tool",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "classify_tool",
+            "return_type": "-> Capability",
+            "span": {
+              "start": {
+                "line": 177,
+                "column": 1
+              },
+              "end": {
+                "line": 212,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 206,
+              "column": 9
+            },
+            "end": {
+              "line": 207,
+              "column": 96
+            }
+          },
+          "replacement": "",
+          "genre": "MatchArm"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_206_col_9.log",
+      "diff_path": "diff/src__capability.rs_line_206_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.638230173,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.254597303,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:208:9: delete match arm \"webfetch\" | \"web_fetch\" | \"fetch_url\" in classify_tool",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "classify_tool",
+            "return_type": "-> Capability",
+            "span": {
+              "start": {
+                "line": 177,
+                "column": 1
+              },
+              "end": {
+                "line": 212,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 208,
+              "column": 9
+            },
+            "end": {
+              "line": 208,
+              "column": 72
+            }
+          },
+          "replacement": "",
+          "genre": "MatchArm"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__capability.rs_line_208_col_9.log",
+      "diff_path": "diff/src__capability.rs_line_208_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.566621948,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 12.527684323,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:209:9: delete match arm \"websearch\" | \"google_web_search\" | \"search_web\" in classify_tool",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "classify_tool",
+            "return_type": "-> Capability",
+            "span": {
+              "start": {
+                "line": 177,
+                "column": 1
+              },
+              "end": {
+                "line": 212,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 209,
+              "column": 9
+            },
+            "end": {
+              "line": 209,
+              "column": 83
+            }
+          },
+          "replacement": "",
+          "genre": "MatchArm"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__capability.rs_line_209_col_9.log",
+      "diff_path": "diff/src__capability.rs_line_209_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.21062306,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 12.718014138000001,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:216:5: replace estimate_tokens -> usize with 0",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "estimate_tokens",
+            "return_type": "-> usize",
+            "span": {
+              "start": {
+                "line": 214,
+                "column": 1
+              },
+              "end": {
+                "line": 217,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 216,
+              "column": 5
+            },
+            "end": {
+              "line": 216,
+              "column": 37
+            }
+          },
+          "replacement": "0",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_216_col_5.log",
+      "diff_path": "diff/src__capability.rs_line_216_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.388553783,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.203512443,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:216:5: replace estimate_tokens -> usize with 1",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "estimate_tokens",
+            "return_type": "-> usize",
+            "span": {
+              "start": {
+                "line": 214,
+                "column": 1
+              },
+              "end": {
+                "line": 217,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 216,
+              "column": 5
+            },
+            "end": {
+              "line": 216,
+              "column": 37
+            }
+          },
+          "replacement": "1",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_216_col_5_001.log",
+      "diff_path": "diff/src__capability.rs_line_216_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.9649367570000003,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.203657945,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:220:5: replace scoped_rule_path -> String with String::new()",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "scoped_rule_path",
+            "return_type": "-> String",
+            "span": {
+              "start": {
+                "line": 219,
+                "column": 1
+              },
+              "end": {
+                "line": 228,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 220,
+              "column": 5
+            },
+            "end": {
+              "line": 227,
+              "column": 6
+            }
+          },
+          "replacement": "String::new()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_220_col_5.log",
+      "diff_path": "diff/src__capability.rs_line_220_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.322678782,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 3.010182319,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:220:5: replace scoped_rule_path -> String with \"xyzzy\".into()",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "scoped_rule_path",
+            "return_type": "-> String",
+            "span": {
+              "start": {
+                "line": 219,
+                "column": 1
+              },
+              "end": {
+                "line": 228,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 220,
+              "column": 5
+            },
+            "end": {
+              "line": 227,
+              "column": 6
+            }
+          },
+          "replacement": "\"xyzzy\".into()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__capability.rs_line_220_col_5_001.log",
+      "diff_path": "diff/src__capability.rs_line_220_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.111448671,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.517777266,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:231:5: replace mcp_output_path -> Option<&'static str> with None",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "mcp_output_path",
+            "return_type": "-> Option<&'static str>",
+            "span": {
+              "start": {
+                "line": 230,
+                "column": 1
+              },
+              "end": {
+                "line": 239,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 231,
+              "column": 5
+            },
+            "end": {
+              "line": 238,
+              "column": 6
+            }
+          },
+          "replacement": "None",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__capability.rs_line_231_col_5.log",
+      "diff_path": "diff/src__capability.rs_line_231_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.06081369,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 12.933456125,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:231:5: replace mcp_output_path -> Option<&'static str> with Some(\"\")",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "mcp_output_path",
+            "return_type": "-> Option<&'static str>",
+            "span": {
+              "start": {
+                "line": 230,
+                "column": 1
+              },
+              "end": {
+                "line": 239,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 231,
+              "column": 5
+            },
+            "end": {
+              "line": 238,
+              "column": 6
+            }
+          },
+          "replacement": "Some(\"\")",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__capability.rs_line_231_col_5_001.log",
+      "diff_path": "diff/src__capability.rs_line_231_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.161634299,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 12.476455379,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:231:5: replace mcp_output_path -> Option<&'static str> with Some(\"xyzzy\")",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "mcp_output_path",
+            "return_type": "-> Option<&'static str>",
+            "span": {
+              "start": {
+                "line": 230,
+                "column": 1
+              },
+              "end": {
+                "line": 239,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 231,
+              "column": 5
+            },
+            "end": {
+              "line": 238,
+              "column": 6
+            }
+          },
+          "replacement": "Some(\"xyzzy\")",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__capability.rs_line_231_col_5_002.log",
+      "diff_path": "diff/src__capability.rs_line_231_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.963508993,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 12.543541253,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with (\"\", \"\")",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "sandbox_fidelity",
+            "return_type": "-> (&'static str, &'static str)",
+            "span": {
+              "start": {
+                "line": 241,
+                "column": 1
+              },
+              "end": {
+                "line": 247,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 242,
+              "column": 5
+            },
+            "end": {
+              "line": 246,
+              "column": 6
+            }
+          },
+          "replacement": "(\"\", \"\")",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__capability.rs_line_242_col_5.log",
+      "diff_path": "diff/src__capability.rs_line_242_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.412565202,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 12.826346631,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with (\"\", \"xyzzy\")",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "sandbox_fidelity",
+            "return_type": "-> (&'static str, &'static str)",
+            "span": {
+              "start": {
+                "line": 241,
+                "column": 1
+              },
+              "end": {
+                "line": 247,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 242,
+              "column": 5
+            },
+            "end": {
+              "line": 246,
+              "column": 6
+            }
+          },
+          "replacement": "(\"\", \"xyzzy\")",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__capability.rs_line_242_col_5_001.log",
+      "diff_path": "diff/src__capability.rs_line_242_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.181364445,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 12.406540849,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with (\"xyzzy\", \"\")",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "sandbox_fidelity",
+            "return_type": "-> (&'static str, &'static str)",
+            "span": {
+              "start": {
+                "line": 241,
+                "column": 1
+              },
+              "end": {
+                "line": 247,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 242,
+              "column": 5
+            },
+            "end": {
+              "line": 246,
+              "column": 6
+            }
+          },
+          "replacement": "(\"xyzzy\", \"\")",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__capability.rs_line_242_col_5_002.log",
+      "diff_path": "diff/src__capability.rs_line_242_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.010978528,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 12.776017149,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/capability.rs:242:5: replace sandbox_fidelity -> (&'static str, &'static str) with (\"xyzzy\", \"xyzzy\")",
+          "package": "base-cli",
+          "file": "src/capability.rs",
+          "function": {
+            "function_name": "sandbox_fidelity",
+            "return_type": "-> (&'static str, &'static str)",
+            "span": {
+              "start": {
+                "line": 241,
+                "column": 1
+              },
+              "end": {
+                "line": 247,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 242,
+              "column": 5
+            },
+            "end": {
+              "line": 246,
+              "column": 6
+            }
+          },
+          "replacement": "(\"xyzzy\", \"xyzzy\")",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__capability.rs_line_242_col_5_003.log",
+      "diff_path": "diff/src__capability.rs_line_242_col_5_003.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.218700669,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 12.337126475,
+          "process_status": "Success",
+          "argv": [
+            "/home/dakota/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=base-cli@3.0.1"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 25,
+  "missed": 9,
+  "caught": 14,
+  "timeout": 0,
+  "unviable": 2,
+  "success": 0,
+  "start_time": "2026-12-03T13:16:52.356975029Z",
+  "end_time": "2026-12-03T13:21:20.886954313Z",
+  "cargo_mutants_version": "27.1.0"
+}
